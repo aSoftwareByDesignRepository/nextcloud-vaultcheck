@@ -1,0 +1,77 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Alexander Mäule <info@software-by-design.de>
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\VaultCheck\Repair;
+
+use OCP\IConfig;
+use OCP\IDBConnection;
+use OCP\Migration\IOutput;
+use OCP\Migration\IRepairStep;
+
+/**
+ * Post-migration invariant: every VaultCheck table must exist. Reports
+ * loudly when one is missing — migrations own schema, repair only verifies.
+ */
+class EnsureVaultCheckSchema implements IRepairStep
+{
+	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock'];
+
+	private const EXPECTED_COLUMNS = [
+		'vc_vault' => ['salt2', 'wrapped_sk', 'kdf_outlen', 'lockdown_at'],
+		'vc_item' => ['wrapped_cek', 'tombstone', 'deleted_at'],
+		'vc_audit' => ['salt', 'ip_hash'],
+		'vc_unlock' => ['session_hash', 'nonce_hash', 'expires_at'],
+	];
+
+	public function __construct(
+		private readonly IDBConnection $db,
+		private readonly IConfig $config,
+	) {
+	}
+
+	public function getName(): string
+	{
+		return 'Ensure VaultCheck schema is complete';
+	}
+
+	public function run(IOutput $output): void
+	{
+		$missing = [];
+		foreach (self::TABLES as $table) {
+			if (!$this->db->tableExists($table)) {
+				$missing[] = $table;
+			}
+		}
+		if ($missing !== []) {
+			$output->warning('VaultCheck: missing tables: ' . implode(', ', $missing));
+			return;
+		}
+
+		$schema = $this->db->createSchema();
+		$prefix = $this->config->getSystemValueString('dbtableprefix', 'oc_');
+		$missingCols = [];
+		foreach (self::EXPECTED_COLUMNS as $table => $columns) {
+			if (!$schema->hasTable($prefix . $table)) {
+				continue;
+			}
+			$t = $schema->getTable($prefix . $table);
+			foreach ($columns as $column) {
+				if (!$t->hasColumn($column)) {
+					$missingCols[] = $table . '.' . $column;
+				}
+			}
+		}
+		if ($missingCols !== []) {
+			$output->warning('VaultCheck: missing columns: ' . implode(', ', $missingCols));
+			return;
+		}
+
+		$output->info('VaultCheck: schema complete (' . count(self::TABLES) . ' tables)');
+	}
+}

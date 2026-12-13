@@ -1,0 +1,81 @@
+<?xml version="1.0"?>
+<!--
+  - SPDX-FileCopyrightText: 2026 Alexander Mäule <info@software-by-design.de>
+  - SPDX-License-Identifier: AGPL-3.0-or-later
+-->
+<info xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="https://apps.nextcloud.com/schema/apps/info.xsd">
+	<id>vaultcheck</id>
+	<name>VaultCheck</name>
+	<name lang="de">VaultCheck</name>
+	<summary>Zero-knowledge credential vault — client-side encrypted passwords, TOTP and notes</summary>
+	<summary lang="de">Zero-Knowledge-Tresor für Zugangsdaten — clientseitig verschlüsselte Passwörter, TOTP-Codes und Notizen</summary>
+	<description><![CDATA[
+# VaultCheck: zero-knowledge credential vault for Nextcloud
+
+VaultCheck stores credentials (logins, TOTP secrets, secure notes) as
+**client-side-encrypted ciphertext only** — the server never sees a master
+key, passphrase, or plaintext item.
+
+**Free AGPL web app.** Client-side encryption via libsodium (Argon2id +
+XChaCha20-Poly1305); the server stores vault key envelopes, items, and a
+peppered audit trail — never anything that can derive the vault master key.
+
+## Highlights
+
+- True zero-knowledge personal vault: passphrase + recovery-key wrapped master key
+- Lockdown mode with proof-verified unlock (sealed nonce challenge)
+- Idempotent item sync with HMAC-signed cursors and CAS versions
+- Peppered, salted audit log (90-day retention), no content ever logged
+
+## Requirements
+
+- Nextcloud 32–35 · PHP 8.2–8.5 with the sodium extension
+	]]></description>
+	<description lang="de"><![CDATA[
+# VaultCheck: Zero-Knowledge-Tresor für Zugangsdaten in Nextcloud
+
+VaultCheck speichert Zugangsdaten (Logins, TOTP-Geheimnisse, sichere Notizen) ausschließlich als **clientseitig verschlüsseltes Ciphertext** — der Server sieht niemals einen Hauptschlüssel, ein Passwort oder einen Klartext-Eintrag.
+
+**Kostenlose AGPL-Web-App.** Clientseitige Verschlüsselung mit libsodium (Argon2id + XChaCha20-Poly1305); der Server speichert lediglich Schlüssel-Umschläge, Einträge und ein gepfeffertes Audit-Protokoll — niemals etwas, woraus sich der Hauptschlüssel ableiten ließe.
+
+## Voraussetzungen
+
+- Nextcloud 32–35 · PHP 8.2–8.5 mit Sodium-Erweiterung
+	]]></description>
+	<version>1.0.0</version>
+	<licence>agpl</licence>
+	<author mail="info@software-by-design.de" homepage="https://nextcloud.software-by-design.de/">Alexander Mäule</author>
+	<namespace>VaultCheck</namespace>
+	<category>security</category>
+	<dependencies>
+		<php min-version="8.2" max-version="8.5"/>
+		<nextcloud min-version="32" max-version="35"/>
+		<database>mysql</database>
+		<database>pgsql</database>
+	</dependencies>
+	<background-jobs>
+		<job>OCA\VaultCheck\BackgroundJob\RetentionPurgeJob</job>
+	</background-jobs>
+	<keywords>
+		<keyword>vault</keyword>
+		<keyword>password-manager</keyword>
+		<keyword>encryption</keyword>
+		<keyword>zero-knowledge</keyword>
+		<keyword>totp</keyword>
+	</keywords>
+	<!-- No <navigation> here in slice 1: the menu entry is registered by the
+	     web UI slice, not statically. -->
+	<repair-steps>
+		<install>
+			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
+			<step>OCA\VaultCheck\Repair\EnsureVaultCheckDefaults</step>
+		</install>
+		<post-migration>
+			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
+			<step>OCA\VaultCheck\Repair\EnsureVaultCheckDefaults</step>
+		</post-migration>
+		<uninstall>
+			<step>OCA\VaultCheck\Repair\UninstallDropTables</step>
+		</uninstall>
+	</repair-steps>
+</info>
