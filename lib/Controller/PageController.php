@@ -36,9 +36,14 @@ class PageController extends Controller
 	#[NoCSRFRequired]
 	public function index(): TemplateResponse
 	{
-		return new TemplateResponse('vaultcheck', 'main', [
+		$res = new TemplateResponse('vaultcheck', 'main', [
 			'urlGenerator' => $this->urlGenerator,
 			'vc_uid' => $this->userSession->getUser()?->getUID() ?? '',
 		]);
+		// The vault page decrypts client-side — libsodium needs WASM.
+		$csp = $res->getContentSecurityPolicy();
+		$csp->addAllowedScriptDomain("'wasm-unsafe-eval'");
+		$res->setContentSecurityPolicy($csp);
+		return $res;
 	}
 }
