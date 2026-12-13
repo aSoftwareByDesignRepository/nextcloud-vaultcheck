@@ -56,6 +56,8 @@ class VaultKeyService
 	public const MAX_CIPHER_BYTES = 65552;
 	/** Wrapped 32-byte key material: 32 B key + 16 B Poly1305 tag. */
 	public const WRAPPED_KEY_BYTES = 48;
+	/** Sealed 32-byte collection key: 32 B key + 48 B box overhead. */
+	public const SEALED_CK_BYTES = 80;
 
 	private const SESSION_UID_KEY = 'vaultcheck_kv_uid';
 	private const SESSION_NONCE_KEY = 'vaultcheck_kv_nonce_hash';
@@ -189,6 +191,49 @@ class VaultKeyService
 				throw $fail();
 			}
 		} elseif ($cipherLen < self::MIN_CIPHER_BYTES || $cipherLen > self::MAX_CIPHER_BYTES) {
+			throw $fail();
+		}
+	}
+
+	/**
+	 * Strict intake gate for sealed-box envelopes (VC-08 member wraps):
+	 * exact keys {v,alg,c}, v===1, alg pinned to the seal alg, c strict
+	 * canonical base64 decoding to exactly $exactCipherBytes (80 B for a
+	 * sealed 32-byte collection key).
+	 *
+	 * @throws VaultException validation_failed (422)
+	 */
+	public static function assertValidSealEnvelope(string $json, string $field, ?int $exactCipherBytes = self::SEALED_CK_BYTES): void
+	{
+		$fail = static fn (): VaultException => new VaultException(
+			'validation_failed',
+			'Invalid seal envelope for ' . $field,
+			422,
+		);
+		if (strlen($json) > self::MAX_ENVELOPE_BYTES) {
+			throw $fail();
+		}
+		$env = json_decode($json, true);
+		if (!is_array($env)) {
+			throw $fail();
+		}
+		$keys = array_keys($env);
+		sort($keys);
+		if ($keys !== ['alg', 'c', 'v']
+			|| ($env['v'] ?? null) !== 1
+			|| ($env['alg'] ?? null) !== self::SEAL_ALG
+			|| !is_string($env['c'])) {
+			throw $fail();
+		}
+		$b64 = $env['c'];
+		if (preg_match('/^[A-Za-z0-9+\/]+={0,2}$/', $b64) !== 1 || strlen($b64) % 4 !== 0) {
+			throw $fail();
+		}
+		$cipher = base64_decode($b64, true);
+		if ($cipher === false) {
+			throw $fail();
+		}
+		if ($exactCipherBytes !== null && strlen($cipher) !== $exactCipherBytes) {
 			throw $fail();
 		}
 	}

@@ -28,6 +28,23 @@ class AuditMapper extends QBMapper
 		$qb->executeStatement();
 	}
 
+	/**
+	 * Manager audit view (VC-10): collection-scoped grant/revoke/rotate
+	 * rows (target_id = collection id), newest first, capped.
+ *
+	 * @return list<AuditEntity>
+	 */
+	public function findForCollection(int $collectionId, int $limit = 100): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')
+			->from($this->getTableName())
+			->where($qb->expr()->eq('target_id', $qb->createNamedParameter((string)$collectionId)))
+			->orderBy('created_at', 'DESC')
+			->setMaxResults($limit);
+		return $this->findEntities($qb);
+	}
+
 	/** 90-day retention purge (SEC-B02). */
 	public function deleteOlderThan(\DateTime $before): int
 	{

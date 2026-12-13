@@ -10,18 +10,26 @@ declare(strict_types=1);
 namespace OCA\VaultCheck\AppInfo;
 
 use OCA\VaultCheck\BackgroundJob\RetentionPurgeJob;
+use OCA\VaultCheck\Controller\CollectionController;
+use OCA\VaultCheck\Controller\DirectoryController;
 use OCA\VaultCheck\Controller\ItemController;
 use OCA\VaultCheck\Controller\PageController;
 use OCA\VaultCheck\Controller\VaultController;
 use OCA\VaultCheck\Db\AuditMapper;
+use OCA\VaultCheck\Db\CollectionMapper;
+use OCA\VaultCheck\Db\CollGroupMapper;
+use OCA\VaultCheck\Db\CollMemberMapper;
+use OCA\VaultCheck\Db\ItemRevMapper;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Db\UnlockMapper;
 use OCA\VaultCheck\Db\VaultMapper;
+use OCA\VaultCheck\Listener\GroupMembershipListener;
 use OCA\VaultCheck\Listener\UserDeletedListener;
 use OCA\VaultCheck\Repair\EnsureVaultCheckDefaults;
 use OCA\VaultCheck\Repair\EnsureVaultCheckSchema;
 use OCA\VaultCheck\Repair\UninstallDropTables;
 use OCA\VaultCheck\Service\AuditService;
+use OCA\VaultCheck\Service\CollectionService;
 use OCA\VaultCheck\Service\CursorService;
 use OCA\VaultCheck\Service\ItemService;
 use OCA\VaultCheck\Service\VaultKeyService;
@@ -36,6 +44,11 @@ use OCP\IRequest;
 use OCP\ISession;
 use OCP\IURLGenerator;
 use OCP\IUserSession;
+use OCP\Group\Events\GroupDeletedEvent;
+use OCP\Group\Events\UserAddedEvent;
+use OCP\Group\Events\UserRemovedEvent;
+use OCP\IGroupManager;
+use OCP\IUserManager;
 use OCP\User\Events\UserDeletedEvent;
 use Psr\Log\LoggerInterface;
 
@@ -91,6 +104,20 @@ class Application extends App implements IBootstrap
 				$c->get(ISession::class),
 			);
 		});
+		$context->registerService(CollectionService::class, function ($c): CollectionService {
+			$db = $c->get(IDBConnection::class);
+			return new CollectionService(
+				new CollectionMapper($db),
+				new CollMemberMapper($db),
+				new CollGroupMapper($db),
+				new ItemMapper($db),
+				$c->get(AuditService::class),
+				$c->get(VaultKeyService::class),
+				$c->get(IUserManager::class),
+				$c->get(IGroupManager::class),
+				$c->get(LoggerInterface::class),
+			);
+		});
 		$context->registerService(ItemService::class, function ($c): ItemService {
 			$db = $c->get(IDBConnection::class);
 			return new ItemService(
@@ -98,6 +125,8 @@ class Application extends App implements IBootstrap
 				$c->get(AuditService::class),
 				$c->get(CursorService::class),
 				$c->get(VaultKeyService::class),
+				$c->get(CollectionService::class),
+				new ItemRevMapper($db),
 			);
 		});
 		$context->registerService(RetentionPurgeJob::class, function ($c): RetentionPurgeJob {
@@ -107,6 +136,11 @@ class Application extends App implements IBootstrap
 				new AuditMapper($db),
 				new ItemMapper($db),
 				new UnlockMapper($db),
+				new CollMemberMapper($db),
+				new CollectionMapper($db),
+				new CollGroupMapper($db),
+				new ItemRevMapper($db),
+				$c->get(CollectionService::class),
 				$c->get(LoggerInterface::class),
 			);
 		});
@@ -117,6 +151,16 @@ class Application extends App implements IBootstrap
 				new ItemMapper($db),
 				new AuditMapper($db),
 				new UnlockMapper($db),
+				new ItemRevMapper($db),
+				$c->get(CollectionService::class),
+				$c->get(LoggerInterface::class),
+			);
+		});
+		$context->registerService(GroupMembershipListener::class, function ($c): GroupMembershipListener {
+			return new GroupMembershipListener(
+				$c->get(CollectionService::class),
+				$c->get(IGroupManager::class),
+				$c->get(IUserManager::class),
 				$c->get(LoggerInterface::class),
 			);
 		});
@@ -139,6 +183,23 @@ class Application extends App implements IBootstrap
 				$c->get(ISession::class),
 			);
 		});
+		$context->registerService(CollectionController::class, function ($c): CollectionController {
+			return new CollectionController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(CollectionService::class),
+				$c->get(ISession::class),
+			);
+		});
+		$context->registerService(DirectoryController::class, function ($c): DirectoryController {
+			return new DirectoryController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserManager::class),
+				$c->get(IGroupManager::class),
+			);
+		});
 		$context->registerService(PageController::class, function ($c): PageController {
 			return new PageController(
 				self::APP_ID,
@@ -149,6 +210,9 @@ class Application extends App implements IBootstrap
 		});
 
 		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);
+		$context->registerEventListener(UserAddedEvent::class, GroupMembershipListener::class);
+		$context->registerEventListener(UserRemovedEvent::class, GroupMembershipListener::class);
+		$context->registerEventListener(GroupDeletedEvent::class, GroupMembershipListener::class);
 	}
 
 	public function boot(IBootContext $context): void

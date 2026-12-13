@@ -33,6 +33,18 @@ class AuditService
 		'item_create',
 		'item_update',
 		'item_delete',
+		'coll_create',
+		'coll_rename',
+		'coll_delete',
+		'member_add',
+		'member_remove',
+		'member_ack',
+		'member_role',
+		'wrap_fulfilled',
+		'wrap_revoked',
+		'key_rotated',
+		'coll_group_link',
+		'coll_group_unlink',
 	];
 
 	public function __construct(
@@ -55,6 +67,16 @@ class AuditService
 		$entity->setIpHash($ip === null || $ip === '' ? null : $this->ipHash($saltHex, $ip));
 		$entity->setCreatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
 		return $this->mapper->insert($entity);
+	}
+
+	/**
+	 * Collection-scoped audit rows for the manager audit view (VC-10).
+	 *
+	 * @return list<AuditEntity>
+	 */
+	public function forCollection(int $collectionId, int $limit = 100): array
+	{
+		return $this->mapper->findForCollection($collectionId, $limit);
 	}
 
 	public function ipHash(string $saltHex, string $ip): string

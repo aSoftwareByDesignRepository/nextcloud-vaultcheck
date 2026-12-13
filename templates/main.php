@@ -107,6 +107,7 @@ require __DIR__ . '/common/page-start.php';
 		'Server error. Please try again later.', 'Something went wrong. Please try again.', 'That recovery key is not valid. Please check the characters and try again.', 'This one-time code setting is not supported.',
 		'Copying is not available in this browser context.', 'This item could not be decrypted. It may be damaged.', 'Your session has expired. Please unlock your vault again.', 'JavaScript is required to unlock and use your vault.',
 		'Select an item to view its details.',
+		'Add member', 'Add people or groups', 'All items in this collection will be removed for everyone. This cannot be undone.', 'Collection', 'Collection created.', 'Collection deleted.', 'Collection key rotated.', 'Collection name', 'Collection renamed.', 'Copy item (keep my copy)', 'Create collection', 'Delete collection', 'Delete this collection?', 'Done', 'Editor', 'Group', 'Group linked.', 'Group unlinked.', 'History', 'Invitation pending', 'Item history', 'Item shared.', 'Key rotation needed', 'Link group', 'Manage collection', 'Manage members', 'Manager', 'Member added.', 'Member removed.', 'Members', 'Move item (remove from My Vault)', 'New collection', 'New collection name', 'No earlier versions.', 'Remove member?', 'Restore', 'Role updated.', 'Rotate collection key', 'Save name', 'Save to', 'Share', 'Share into', 'Share item', 'Shared collection', 'Shared collections', 'The current version will be replaced by this earlier version. The current version stays in the history.', 'Type at least 2 characters', 'Unlink group', 'Version restored.', 'Waiting for key handover', 'You do not belong to any shared collection yet.', 'Version %s', 'Restore version %s?', 'Remove %s from this collection?', '1 month', '2 weeks', 'Access expires', 'Activity', 'Add at least one person or group.', 'Collection activity', 'Collection created', 'Collection deleted', 'Collection key rotated', 'Collection renamed', 'Expires', 'Group linked', 'Group unlinked', 'Invitation accepted', 'Key access revoked', 'Key handover completed', 'Member added', 'Member removed', 'Moving removes your personal copy.', 'Never', 'No activity yet.', 'Role updated', 'They keep whatever they could already read. The collection key will be rotated so they cannot read new changes.', '%s will be able to read this item.',
 	];
 	$vcErrorSentences = [
 		'vault_exists' => 'A vault already exists for your account.',
@@ -135,6 +136,12 @@ require __DIR__ . '/common/page-start.php';
 		'validation_failed' => 'The request could not be processed. Please check your input.',
 		'not_locked_down' => 'Key verification failed. Please try again.',
 		'unlock_challenge_invalid' => 'Key verification failed. Please try again.',
+		'member_exists' => 'That user is already a member of this collection.',
+		'last_manager' => 'Promote another manager before removing or demoting the last one.',
+		'key_version_conflict' => 'The collection key has changed. Reload and try again.',
+		'rotation_incomplete' => 'Key rotation is incomplete. Reload and try again.',
+		'wrap_not_ready' => 'The key handover has not arrived yet. Try again later.',
+		'wrap_not_pending' => 'That member already holds the collection key.',
 	];
 	$vcPlurals = [
 		['%n item', '%n items'],
@@ -380,6 +387,9 @@ $vcStringsJson = json_encode(
 				</div>
 
 				<div class="vc-security-row">
+					<button type="button" class="vc-btn vc-btn--secondary" id="vc-collections-btn">
+						<?php p($l->t('Shared collections')); ?>
+					</button>
 					<button type="button" class="vc-btn vc-btn--secondary" id="vc-change-passphrase-btn">
 						<?php p($l->t('Change passphrase')); ?>
 					</button>

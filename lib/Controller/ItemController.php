@@ -81,6 +81,15 @@ class ItemController extends Controller
 		));
 	}
 
+	/** VC-15: prior ciphertext versions, newest first (ciphertext-only). */
+	#[NoAdminRequired]
+	public function revisions(string $id): JSONResponse
+	{
+		return $this->respond(fn (): array => [
+			'revisions' => $this->items->revisions($this->uid(), $id),
+		]);
+	}
+
 	/** @return array<string,mixed> */
 	private function params(): array
 	{

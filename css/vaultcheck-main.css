@@ -385,6 +385,15 @@
 	padding: var(--vc-space-6) var(--vc-space-4);
 }
 
+/* ---------- collection sections (VC-08) ---------- */
+
+.vc-list-section {
+	padding: var(--vc-space-3, 0.75rem) var(--vc-space-2, 0.5rem) var(--vc-space-1, 0.25rem);
+	margin-top: var(--vc-space-3, 0.75rem);
+	border-bottom: 1px solid var(--color-border, #ccc);
+}
+.vc-list-section:first-child { margin-top: 0; }
+
 /* ---------- forced colors ---------- */
 
 @media (forced-colors: active) {

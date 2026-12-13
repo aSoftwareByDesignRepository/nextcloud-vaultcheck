@@ -11,17 +11,23 @@ namespace OCA\VaultCheck\Service;
 
 use OCA\VaultCheck\Db\ItemEntity;
 use OCA\VaultCheck\Db\ItemMapper;
+use OCA\VaultCheck\Db\ItemRevEntity;
+use OCA\VaultCheck\Db\ItemRevMapper;
 use OCA\VaultCheck\Exception\VaultException;
 
 /**
- * Personal-zone item store (VC-02).
+ * Item store (VC-02 personal zone + VC-08 collection zone).
  *
- * - POST is idempotent on item_id: a replay returns the existing row.
- * - PUT is CAS on base_version (409 version_conflict for the loser).
- * - Foreign and missing ids are indistinguishable (uniform 404 not_found).
- * - Ciphertext cap 64 KiB on the stored envelope string; 10k active-item
- *   quota per user.
- * - DELETE writes a tombstone (hard-purged after 90 d by RetentionPurgeJob).
+ * - POST is idempotent on item_id (per zone); PUT is CAS on
+ *   base_version (409 version_conflict for the loser).
+ * - Foreign and missing ids are indistinguishable (uniform 404
+ *   not_found); collection viewers attempting writes get 403
+ *   insufficient_role (VC-02 AC).
+ * - Every PUT/DELETE first writes the prior ciphertext to
+ *   vc_item_rev (VC-15, retention 10/item) inside the same
+ *   transaction as the CAS update.
+ * - DELETE writes a tombstone (hard-purged after 90 d by
+ *   RetentionPurgeJob, revisions purged with the parent).
  */
 class ItemService
 {
@@ -33,6 +39,8 @@ class ItemService
 		private readonly AuditService $audit,
 		private readonly CursorService $cursor,
 		private readonly ?VaultKeyService $vaultKeys = null,
+		private readonly ?CollectionService $collections = null,
+		private readonly ?ItemRevMapper $revisions = null,
 	) {
 	}
 
@@ -52,8 +60,62 @@ class ItemService
 		}
 	}
 
+	/** @return list<int> collections where uid is an active member */
+	private function activeCollectionIds(string $uid): array
+	{
+		return $this->collections?->activeCollectionIds($uid) ?? [];
+	}
+
 	/**
-	 * @param array<string,mixed> $params {item_id, ciphertext, wrapped_cek}
+	 * Resolve the item uid may see: own personal row, else a row in a
+	 * collection where uid is an active member. $minRole applies to
+	 * collection rows only (personal rows are owner-only by resolver).
+	 * Anything else is the uniform 404 — no existence oracle (VC-08).
+	 */
+	private function resolveVisible(string $uid, string $itemId, ?string $minRole = null): ItemEntity
+	{
+		$personal = $this->items->findByUidAndItemId($uid, $itemId);
+		if ($personal !== null) {
+			return $personal;
+		}
+		foreach ($this->activeCollectionIds($uid) as $collId) {
+			$item = $this->items->findByCollectionAndItemId($collId, $itemId);
+			if ($item !== null) {
+				if ($minRole !== null && $this->collections !== null) {
+					$role = $this->collections->effectiveRole($collId, $uid);
+					if ($role === null || CollectionService::roleRank($role) < CollectionService::roleRank($minRole)) {
+						throw new VaultException('insufficient_role', 'Insufficient role for this collection', 403);
+					}
+				}
+				return $item;
+			}
+		}
+		throw new VaultException('not_found', 'Item not found', 404);
+	}
+
+	/** Snapshot the pre-write state as a revision (VC-15). */
+	private function saveRevision(ItemEntity $item): void
+	{
+		if ($this->revisions === null) {
+			return;
+		}
+		$rev = new ItemRevEntity();
+		$rev->setCollectionId($item->getCollectionId());
+		$rev->setItemId($item->getItemId());
+		$rev->setVersion((int)$item->getVersion());
+		$rev->setAad((string)json_encode([
+			'item_id' => $item->getItemId(),
+			'version' => (int)$item->getVersion(),
+			'schema' => 1,
+		]));
+		$rev->setCiphertext($item->getCiphertext());
+		$rev->setWrappedCek($item->getWrappedCek());
+		$rev->setSavedAt(new \DateTime('now', new \DateTimeZone('UTC')));
+		$this->revisions->saveRevision($rev);
+	}
+
+	/**
+	 * @param array<string,mixed> $params {item_id, ciphertext, wrapped_cek, collection_id?}
 	 * @return array{item:ItemEntity,replayed:bool}
 	 */
 	public function create(string $uid, array $params, ?string $ip, string $sessionId = ''): array
@@ -65,15 +127,26 @@ class ItemService
 		VaultKeyService::assertValidEnvelope($ciphertext, 'ciphertext');
 		VaultKeyService::assertValidEnvelope($wrappedCek, 'wrapped_cek', VaultKeyService::WRAPPED_KEY_BYTES);
 
+		[, $collRaw] = VaultKeyService::pickParam($params, 'collection_id', 'collectionId');
+		$collectionId = null;
+		if ($collRaw !== null && $collRaw !== '') {
+			if (!is_int($collRaw) || $collRaw < 1 || $this->collections === null) {
+				throw new VaultException('validation_failed', 'Invalid collection_id', 422);
+			}
+			$collectionId = $collRaw;
+			// Non-members get the uniform 404; viewers 403 (VC-02 AC).
+			$this->collections->assertActiveRole($uid, $collectionId, 'editor');
+		}
+
 		// ADV-17a: existing-check + quota count + insert run inside one
-		// transaction that row-locks the user's vault row, so concurrent
-		// creates cannot both pass the 10k quota check (check-then-insert
-		// race). The audit record stays outside/after commit, and only
-		// for non-replayed creates.
-		$result = $this->items->transaction(function () use ($uid, $itemId, $ciphertext, $wrappedCek): array {
+		// transaction that row-locks the author's vault row, so
+		// concurrent creates cannot both pass the quota check.
+		$result = $this->items->transaction(function () use ($uid, $itemId, $ciphertext, $wrappedCek, $collectionId): array {
 			$this->items->lockUserVault($uid);
 
-			$existing = $this->items->findByUidAndItemId($uid, $itemId);
+			$existing = $collectionId === null
+				? $this->items->findByUidAndItemId($uid, $itemId)
+				: $this->items->findByCollectionAndItemId($collectionId, $itemId);
 			if ($existing !== null) {
 				return ['item' => $existing, 'replayed' => true];
 			}
@@ -84,6 +157,7 @@ class ItemService
 			$item = new ItemEntity();
 			$item->setItemId($itemId);
 			$item->setUid($uid);
+			$item->setCollectionId($collectionId);
 			$item->setVersion(1);
 			$item->setCiphertext($ciphertext);
 			$item->setWrappedCek($wrappedCek);
@@ -94,9 +168,11 @@ class ItemService
 			try {
 				$item = $this->items->insert($item);
 			} catch (\Throwable $e) {
-				// Lost a concurrent-create race on (uid,item_id): the replay
-				// path answers with the winner's row, never a second item.
-				$winner = $this->items->findByUidAndItemId($uid, $itemId);
+				// Lost a concurrent-create race on the zone unique index:
+				// the replay path answers with the winner's row.
+				$winner = $collectionId === null
+					? $this->items->findByUidAndItemId($uid, $itemId)
+					: $this->items->findByCollectionAndItemId($collectionId, $itemId);
 				if ($winner !== null) {
 					return ['item' => $winner, 'replayed' => true];
 				}
@@ -111,22 +187,58 @@ class ItemService
 	}
 
 	/**
-	 * @param array<string,mixed> $params {base_version, ciphertext?, wrapped_cek?}
+	 * CAS update. Optional `collection_id` (int) moves a personal item
+	 * into a collection the caller editors (VC-10 quick-share finish);
+	 * the client must re-wrap the CEK under the collection key in the
+	 * same PUT. Personal→shared only — no silent exfiltration path
+	 * back out of a shared zone.
+	 *
+	 * @param array<string,mixed> $params {base_version, ciphertext?, wrapped_cek?, collection_id?}
 	 */
 	public function update(string $uid, string $itemId, array $params, ?string $ip, string $sessionId = ''): ItemEntity
 	{
 		$this->assertMutationAllowed($uid, $sessionId);
-		$item = $this->items->findByUidAndItemId($uid, $itemId);
-		if ($item === null || (int)$item->getTombstone() === 1) {
-			throw new VaultException('not_found', 'Item not found', 404);
-		}
 		[, $baseVersion] = VaultKeyService::pickParam($params, 'base_version', 'baseVersion');
 		if (!is_int($baseVersion)) {
 			throw new VaultException('validation_failed', 'base_version (int) is required', 422);
 		}
+
+		[$hasMove, $moveRaw] = VaultKeyService::pickParam($params, 'collection_id', 'collectionId');
+		$moveTo = null;
+		if ($hasMove && $moveRaw !== null && $moveRaw !== '') {
+			if (!is_int($moveRaw) || $moveRaw < 1 || $this->collections === null) {
+				throw new VaultException('validation_failed', 'Invalid collection_id', 422);
+			}
+			$moveTo = $moveRaw;
+		}
+
+		$item = $this->resolveVisible($uid, $itemId, 'editor');
+		if ((int)$item->getTombstone() === 1) {
+			throw new VaultException('not_found', 'Item not found', 404);
+		}
+		if ($moveTo !== null) {
+			if ($item->getCollectionId() !== null) {
+				throw new VaultException('validation_failed', 'Item already belongs to a collection', 422);
+			}
+			$this->collections->assertActiveRole($uid, $moveTo, 'editor');
+			[$hasWrap] = VaultKeyService::pickParam($params, 'wrapped_cek', 'wrappedCek');
+			if (!$hasWrap) {
+				throw new VaultException('validation_failed', 'wrapped_cek is required when moving zones', 422);
+			}
+		}
 		if ($baseVersion !== (int)$item->getVersion()) {
 			throw new VaultException('version_conflict', 'Item version conflict — refresh and retry', 409);
 		}
+
+		// Revision snapshot = pre-write state (captured before setters).
+		$prior = new ItemEntity();
+		$prior->setItemId($item->getItemId());
+		$prior->setUid($item->getUid());
+		$prior->setCollectionId($item->getCollectionId());
+		$prior->setVersion((int)$item->getVersion());
+		$prior->setCiphertext($item->getCiphertext());
+		$prior->setWrappedCek($item->getWrappedCek());
+
 		[$hasCipher, $ciphertext] = VaultKeyService::pickParam($params, 'ciphertext');
 		if ($hasCipher) {
 			if (!is_string($ciphertext)) {
@@ -144,13 +256,19 @@ class ItemService
 			VaultKeyService::assertValidEnvelope($wrappedCek, 'wrapped_cek', VaultKeyService::WRAPPED_KEY_BYTES);
 			$item->setWrappedCek($wrappedCek);
 		}
+		if ($moveTo !== null) {
+			$item->setCollectionId($moveTo);
+		}
+
 		$expectedVersion = (int)$item->getVersion();
 		$item->setVersion($expectedVersion + 1);
 		$item->setUpdatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
-		if (!$this->items->updateCas($item, $expectedVersion)) {
-			// Lost a concurrent PUT/DELETE race — exactly one writer wins.
-			throw new VaultException('version_conflict', 'Item version conflict — refresh and retry', 409);
-		}
+		$this->items->transaction(function () use ($item, $expectedVersion, $prior): void {
+			$this->saveRevision($prior);
+			if (!$this->items->updateCas($item, $expectedVersion)) {
+				throw new VaultException('version_conflict', 'Item version conflict — refresh and retry', 409);
+			}
+		});
 		$this->audit->record($uid, 'item_update', $itemId, $ip);
 		return $item;
 	}
@@ -158,35 +276,47 @@ class ItemService
 	public function delete(string $uid, string $itemId, ?string $ip, string $sessionId = ''): ItemEntity
 	{
 		$this->assertMutationAllowed($uid, $sessionId);
-		$item = $this->items->findByUidAndItemId($uid, $itemId);
-		if ($item === null) {
-			throw new VaultException('not_found', 'Item not found', 404);
-		}
+		$item = $this->resolveVisible($uid, $itemId, 'editor');
 		if ((int)$item->getTombstone() === 1) {
 			return $item; // idempotent re-delete
 		}
 		$now = new \DateTime('now', new \DateTimeZone('UTC'));
-		$expectedVersion = (int)$item->getVersion();
-		$item->setTombstone(1);
-		$item->setDeletedAt($now);
-		$item->setVersion($expectedVersion + 1);
-		$item->setUpdatedAt($now);
-		if (!$this->items->updateCas($item, $expectedVersion)) {
-			// Lost one CAS race: reload once and retry the CAS once
-			// against the fresh version (a concurrent PUT bumped it).
-			$fresh = $this->items->findByUidAndItemId($uid, $itemId);
-			if ($fresh === null) {
-				throw new VaultException('not_found', 'Item not found', 404);
+		$prior = clone $item;
+		$attempt = function (ItemEntity $row) use ($now, $prior): bool {
+			$expected = (int)$row->getVersion();
+			$row->setTombstone(1);
+			$row->setDeletedAt($now);
+			$row->setVersion($expected + 1);
+			$row->setUpdatedAt($now);
+			$prior->setVersion($expected);
+			if (!$this->items->updateCas($row, $expected)) {
+				return false; // no revision for a write that lost the CAS race
 			}
+			$this->saveRevision($prior);
+			return true;
+		};
+		$won = $this->items->transaction(fn (): bool => $attempt($item));
+		if (!$won) {
+			// Lost one CAS race: reload once and retry once (concurrent PUT).
+			$fresh = $this->resolveVisible($uid, $itemId, 'editor');
 			if ((int)$fresh->getTombstone() === 1) {
 				return $fresh; // a concurrent delete won — same outcome
 			}
-			$retryVersion = (int)$fresh->getVersion();
-			$fresh->setTombstone(1);
-			$fresh->setDeletedAt($now);
-			$fresh->setVersion($retryVersion + 1);
-			$fresh->setUpdatedAt($now);
-			if (!$this->items->updateCas($fresh, $retryVersion)) {
+			$prior = clone $fresh;
+			$attempt2 = function (ItemEntity $row) use ($now, $prior): bool {
+				$expected = (int)$row->getVersion();
+				$row->setTombstone(1);
+				$row->setDeletedAt($now);
+				$row->setVersion($expected + 1);
+				$row->setUpdatedAt($now);
+				$prior->setVersion($expected);
+				if (!$this->items->updateCas($row, $expected)) {
+					return false; // no revision for a write that lost the CAS race
+				}
+				$this->saveRevision($prior);
+				return true;
+			};
+			if (!$this->items->transaction(fn (): bool => $attempt2($fresh))) {
 				throw new VaultException('version_conflict', 'Item version conflict — refresh and retry', 409);
 			}
 			$this->audit->record($uid, 'item_delete', $itemId, $ip);
@@ -197,15 +327,36 @@ class ItemService
 	}
 
 	/**
-	 * Delta stream. No cursor → full stream. Valid cursor → rows after it.
-	 * Forged/foreign cursor → full stream with sync_reset:true (restart).
+	 * Revision list (VC-15): newest first, ciphertext-only. Any active
+	 * member (incl. viewer) may read history they can decrypt.
+	 *
+	 * @return list<array<string,mixed>>
+	 */
+	public function revisions(string $uid, string $itemId): array
+	{
+		$item = $this->resolveVisible($uid, $itemId);
+		$fmt = static fn (?\DateTime $dt): ?string => $dt?->format(DATE_ATOM);
+		return array_map(static fn (ItemRevEntity $r): array => [
+			'version' => (int)$r->getVersion(),
+			'aad' => $r->getAad(),
+			'ciphertext' => $r->getCiphertext(),
+			'wrapped_cek' => $r->getWrappedCek(),
+			'saved_at' => $fmt($r->getSavedAt()),
+		], $this->revisions?->findForItem($item->getCollectionId(), $itemId) ?? []);
+	}
+
+	/**
+	 * Delta stream over the caller's zones (own personal + active
+	 * collections). Membership is re-validated per call (SEC-B05):
+	 * a removed member's collection rows vanish from their stream.
 	 *
 	 * @return array{items:list<ItemEntity>,next_cursor:?string,sync_reset:bool}
 	 */
 	public function list(string $uid, ?string $since): array
 	{
+		$collIds = $this->activeCollectionIds($uid);
 		if ($since === null || $since === '') {
-			$items = $this->items->findAllForUser($uid);
+			$items = $this->items->findAllVisible($uid, $collIds);
 			return [
 				'items' => $items,
 				'next_cursor' => $this->nextCursor($uid, $items, null),
@@ -214,14 +365,14 @@ class ItemService
 		}
 		$payload = $this->cursor->decode($since, $uid);
 		if ($payload === null) {
-			$items = $this->items->findAllForUser($uid);
+			$items = $this->items->findAllVisible($uid, $collIds);
 			return [
 				'items' => $items,
 				'next_cursor' => $this->nextCursor($uid, $items, null),
 				'sync_reset' => true,
 			];
 		}
-		$items = $this->items->findSince($uid, $payload['ts'], $payload['id']);
+		$items = $this->items->findVisibleSince($uid, $collIds, $payload['ts'], $payload['id']);
 		return [
 			'items' => $items,
 			'next_cursor' => $this->nextCursor($uid, $items, $since),
@@ -239,8 +390,14 @@ class ItemService
 		return $this->cursor->encode($uid, $last->getUpdatedAt(), (int)$last->getId());
 	}
 
+	/** Erasure: personal rows + their revisions (shared rows survive). */
 	public function eraseUser(string $uid): void
 	{
+		if ($this->revisions !== null) {
+			foreach ($this->items->findAllVisible($uid, []) as $item) {
+				$this->revisions->deleteForItem(null, $item->getItemId());
+			}
+		}
 		$this->items->deleteByUid($uid);
 	}
 
@@ -296,6 +453,7 @@ class ItemService
 		$fmt = static fn (?\DateTime $dt): ?string => $dt?->format(DATE_ATOM);
 		return [
 			'item_id' => $item->getItemId(),
+			'collection_id' => $item->getCollectionId() === null ? null : (int)$item->getCollectionId(),
 			'version' => (int)$item->getVersion(),
 			'ciphertext' => $item->getCiphertext(),
 			'wrapped_cek' => $item->getWrappedCek(),

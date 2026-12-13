@@ -20,13 +20,17 @@ use OCP\Migration\IRepairStep;
  */
 class EnsureVaultCheckSchema implements IRepairStep
 {
-	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock'];
+	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock', 'vc_collection', 'vc_coll_member', 'vc_coll_group', 'vc_item_rev'];
 
 	private const EXPECTED_COLUMNS = [
 		'vc_vault' => ['salt2', 'wrapped_sk', 'kdf_outlen', 'lockdown_at'],
-		'vc_item' => ['wrapped_cek', 'tombstone', 'deleted_at'],
+		'vc_item' => ['wrapped_cek', 'tombstone', 'deleted_at', 'collection_id'],
 		'vc_audit' => ['salt', 'ip_hash'],
 		'vc_unlock' => ['session_hash', 'nonce_hash', 'expires_at'],
+		'vc_collection' => ['name_ct', 'key_version', 'rotation_pending', 'idem_key', 'tombstone', 'deleted_at'],
+		'vc_coll_member' => ['collection_id', 'uid', 'role', 'wrapped_ck', 'status', 'source', 'expires_at', 'acked_at'],
+		'vc_coll_group' => ['collection_id', 'gid', 'role'],
+		'vc_item_rev' => ['collection_id', 'item_id', 'version', 'aad', 'ciphertext', 'wrapped_cek', 'saved_at'],
 	];
 
 	public function __construct(

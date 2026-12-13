@@ -73,11 +73,27 @@ class ItemMapper extends QBMapper
 		$result->closeCursor();
 	}
 
+	/** Personal-zone row only (collection_id IS NULL), VC-02/VC-08. */
 	public function findByUidAndItemId(string $uid, string $itemId): ?ItemEntity
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')->from($this->getTableName())
 			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->eq('item_id', $qb->createNamedParameter($itemId)))
+			->andWhere($qb->expr()->isNull('collection_id'));
+		try {
+			return $this->findEntity($qb);
+		} catch (DoesNotExistException) {
+			return null;
+		}
+	}
+
+	/** Collection-zone row by (collection_id, item_id), VC-08. */
+	public function findByCollectionAndItemId(int $collectionId, string $itemId): ?ItemEntity
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('collection_id', $qb->createNamedParameter($collectionId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('item_id', $qb->createNamedParameter($itemId)));
 		try {
 			return $this->findEntity($qb);
@@ -86,27 +102,56 @@ class ItemMapper extends QBMapper
 		}
 	}
 
-	/** @return list<ItemEntity> all rows (incl. tombstones), sync order */
-	public function findAllForUser(string $uid): array
+	/**
+	 * Visible stream (VC-02 zone union): own personal rows plus every
+	 * row of the given active collections, in sync order.
+	 *
+	 * @param list<int> $collectionIds
+	 * @return list<ItemEntity>
+	 */
+	public function findAllVisible(string $uid, array $collectionIds): array
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->select('*')->from($this->getTableName())
-			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->where($qb->expr()->orX(
+				$qb->expr()->andX(
+					$qb->expr()->eq('uid', $qb->createNamedParameter($uid)),
+					$qb->expr()->isNull('collection_id'),
+				),
+				...($collectionIds === [] ? [] : [
+					$qb->expr()->in('collection_id', $qb->createParameter('vcCollIds')),
+				]),
+			))
 			->orderBy('updated_at', 'ASC')->addOrderBy('id', 'ASC');
+		if ($collectionIds !== []) {
+			$qb->setParameter('vcCollIds', $collectionIds, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY);
+		}
 		return $this->findEntities($qb);
 	}
 
 	/**
-	 * Rows strictly after (ts,id) in sync order. $ts is 'Y-m-d H:i:s' UTC —
-	 * the same string format the HMAC cursor carries (F6).
+	 * Visible rows strictly after (ts,id) in sync order.
 	 *
+	 * @param list<int> $collectionIds
 	 * @return list<ItemEntity>
 	 */
-	public function findSince(string $uid, string $ts, int $id): array
+	public function findVisibleSince(string $uid, array $collectionIds, string $ts, int $id): array
 	{
 		$qb = $this->db->getQueryBuilder();
+		$zone = $collectionIds === []
+			? $qb->expr()->andX(
+				$qb->expr()->eq('uid', $qb->createNamedParameter($uid)),
+				$qb->expr()->isNull('collection_id'),
+			)
+			: $qb->expr()->orX(
+				$qb->expr()->andX(
+					$qb->expr()->eq('uid', $qb->createNamedParameter($uid)),
+					$qb->expr()->isNull('collection_id'),
+				),
+				$qb->expr()->in('collection_id', $qb->createParameter('vcCollIds')),
+			);
 		$qb->select('*')->from($this->getTableName())
-			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->where($zone)
 			->andWhere($qb->expr()->orX(
 				$qb->expr()->gt('updated_at', $qb->createNamedParameter($ts)),
 				$qb->expr()->andX(
@@ -115,7 +160,30 @@ class ItemMapper extends QBMapper
 				),
 			))
 			->orderBy('updated_at', 'ASC')->addOrderBy('id', 'ASC');
+		if ($collectionIds !== []) {
+			$qb->setParameter('vcCollIds', $collectionIds, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY);
+		}
 		return $this->findEntities($qb);
+	}
+
+	/** @return list<ItemEntity> every row of a collection (rotation, VC-09) */
+	public function findByCollection(int $collectionId): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('collection_id', $qb->createNamedParameter($collectionId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->orderBy('id', 'ASC');
+		return $this->findEntities($qb);
+	}
+
+	/** @return list<string> item_ids of non-tombstone rows in a collection */
+	public function findActiveItemIdsByCollection(int $collectionId): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('item_id')->from($this->getTableName())
+			->where($qb->expr()->eq('collection_id', $qb->createNamedParameter($collectionId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		return array_map(static fn (array $r): string => (string)$r['item_id'], $qb->executeQuery()->fetchAll());
 	}
 
 	public function countActiveByUid(string $uid): int
@@ -129,12 +197,40 @@ class ItemMapper extends QBMapper
 		return $row === false ? 0 : (int)($row['cnt'] ?? 0);
 	}
 
+	/**
+	 * Erasure scope for a deleted user (VC-02): personal-zone rows only.
+	 * Collection items they authored belong to the shared zone and must
+	 * survive under the remaining members (VC-08).
+	 */
 	public function deleteByUid(string $uid): void
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->delete($this->getTableName())
-			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)));
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->isNull('collection_id'));
 		$qb->executeStatement();
+	}
+
+	public function deleteByCollection(int $collectionId): void
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete($this->getTableName())
+			->where($qb->expr()->eq('collection_id', $qb->createNamedParameter($collectionId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+
+	/** @return list<array{collection_id:?int,item_id:string}> tombstones due for hard purge */
+	public function findTombstonesBefore(\DateTime $before): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('collection_id', 'item_id')->from($this->getTableName())
+			->where($qb->expr()->eq('tombstone', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->lt('deleted_at', $qb->createNamedParameter($before->format('Y-m-d H:i:s'))));
+		$rows = $qb->executeQuery()->fetchAll();
+		return array_map(static fn (array $r): array => [
+			'collection_id' => $r['collection_id'] === null ? null : (int)$r['collection_id'],
+			'item_id' => (string)$r['item_id'],
+		], $rows);
 	}
 
 	/**
@@ -148,6 +244,7 @@ class ItemMapper extends QBMapper
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())
+			->set('collection_id', $qb->createNamedParameter($item->getCollectionId(), $item->getCollectionId() === null ? \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_NULL : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('ciphertext', $qb->createNamedParameter($item->getCiphertext()))
 			->set('wrapped_cek', $qb->createNamedParameter($item->getWrappedCek()))
 			->set('version', $qb->createNamedParameter((int)$item->getVersion(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
@@ -158,6 +255,20 @@ class ItemMapper extends QBMapper
 			->andWhere($qb->expr()->eq('version', $qb->createNamedParameter($expectedVersion, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 		return (int)$qb->executeStatement() === 1;
+	}
+
+	/**
+	 * Re-wrap a collection item's CEK in place (CK rotation, VC-09):
+	 * ciphertext and version untouched (AAD-stable), only the wrap
+	 * moves from CK(n) to CK(n+1). Caller holds the collection lock.
+	 */
+	public function updateWrappedCek(int $rowId, string $wrappedCek): void
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('wrapped_cek', $qb->createNamedParameter($wrappedCek))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
 	}
 
 	/** Hard-purge tombstones deleted before $before ('Y-m-d H:i:s' UTC). */

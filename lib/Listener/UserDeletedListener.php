@@ -11,8 +11,10 @@ namespace OCA\VaultCheck\Listener;
 
 use OCA\VaultCheck\Db\AuditMapper;
 use OCA\VaultCheck\Db\ItemMapper;
+use OCA\VaultCheck\Db\ItemRevMapper;
 use OCA\VaultCheck\Db\UnlockMapper;
 use OCA\VaultCheck\Db\VaultMapper;
+use OCA\VaultCheck\Service\CollectionService;
 use OCP\EventDispatcher\Event;
 use OCP\EventDispatcher\IEventListener;
 use OCP\User\Events\UserDeletedEvent;
@@ -31,6 +33,8 @@ class UserDeletedListener implements IEventListener
 		private readonly ItemMapper $items,
 		private readonly AuditMapper $audit,
 		private readonly UnlockMapper $unlocks,
+		private readonly ItemRevMapper $revisions,
+		private readonly CollectionService $collections,
 		private readonly LoggerInterface $logger,
 	) {
 	}
@@ -42,6 +46,14 @@ class UserDeletedListener implements IEventListener
 		}
 		$uid = $event->getUser()->getUID();
 		try {
+			// Personal-zone revisions die with their items; collection
+			// items the user authored survive under remaining members.
+			foreach ($this->items->findAllVisible($uid, []) as $item) {
+				$this->revisions->deleteForItem(null, $item->getItemId());
+			}
+			// Memberships: wraps removed, rotation flagged, memberless
+			// collections tombstoned (VC-02 erasure / VC-09 evaluation).
+			$this->collections->eraseUserMemberships($uid);
 			$this->unlocks->deleteByUid($uid);
 			$this->items->deleteByUid($uid);
 			$this->audit->deleteByUid($uid);

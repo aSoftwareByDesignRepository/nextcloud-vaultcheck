@@ -215,7 +215,7 @@ final class ItemServiceTest extends TestCase
 
 	public function testListForgedCursorSyncReset(): void
 	{
-		$this->items->method('findAllForUser')->willReturn([$this->itemEntity()]);
+		$this->items->method('findAllVisible')->willReturn([$this->itemEntity()]);
 		$result = $this->svc->list('alice', 'forged.token');
 		$this->assertTrue($result['sync_reset']);
 		$this->assertCount(1, $result['items']);
@@ -233,7 +233,7 @@ final class ItemServiceTest extends TestCase
 			new \DateTime('2026-12-13 10:00:00', new \DateTimeZone('UTC')),
 			7,
 		);
-		$this->items->method('findSince')->willReturn([]);
+		$this->items->method('findVisibleSince')->willReturn([]);
 		$result = $this->svc->list('alice', $cursor);
 		$this->assertFalse($result['sync_reset']);
 		$this->assertSame([], $result['items']);
@@ -383,7 +383,7 @@ final class ItemServiceTest extends TestCase
 			403,
 		);
 		// Reads keep serving ciphertext during lockdown.
-		$this->items->method('findAllForUser')->willReturn([$this->itemEntity()]);
+		$this->items->method('findAllVisible')->willReturn([$this->itemEntity()]);
 		$result = $svc->list('alice', null);
 		$this->assertCount(1, $result['items']);
 	}

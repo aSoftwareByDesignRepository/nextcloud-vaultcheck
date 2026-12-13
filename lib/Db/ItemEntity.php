@@ -19,6 +19,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setItemId(string $v)
  * @method string getUid()
  * @method void setUid(string $v)
+ * @method int|null getCollectionId()
+ * @method void setCollectionId(?int $v)
  * @method int getVersion()
  * @method void setVersion(int $v)
  * @method string getCiphertext()
@@ -38,6 +40,7 @@ class ItemEntity extends Entity
 {
 	protected $itemId;
 	protected $uid;
+	protected $collectionId;
 	protected $version;
 	protected $ciphertext;
 	protected $wrappedCek;
@@ -49,6 +52,7 @@ class ItemEntity extends Entity
 	public function __construct()
 	{
 		$this->addType('id', 'integer');
+		$this->addType('collectionId', 'integer');
 		$this->addType('version', 'integer');
 		$this->addType('tombstone', 'integer');
 		$this->addType('deletedAt', 'datetime');

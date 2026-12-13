@@ -150,7 +150,9 @@
 		pendingInit: null, recoveryGroupIndex: 0,
 		totpTimer: null, lockTimer: null, clipboardTimer: null,
 		lastActivity: Date.now(), idleWarned: false, hiddenSince: 0,
-		lockdownRetried: false
+		lockdownRetried: false,
+		collections: new Map(),
+		rotating: new Set()
 	};
 
 	/* ---------- DOM helpers (textContent only for user data) ---------- */
@@ -249,6 +251,8 @@
 	function wipeKeys() {
 		if (state.vmk) CR.wipe(state.vmk);
 		if (state.secretKey) CR.wipe(state.secretKey);
+		state.collections.forEach(function (c) { if (c.ck) CR.wipe(c.ck); });
+		state.collections.clear();
 		state.vmk = null;
 		state.secretKey = null;
 		state.pubkeyB64 = null;
@@ -432,9 +436,22 @@
 
 	/* ---------- items: load + decrypt ---------- */
 	function plainOf(item) { return item && item.plain ? item.plain : null; }
+	function zoneKeyOf(rec) {
+		if (!rec.collectionId) return state.vmk;
+		var coll = state.collections.get(rec.collectionId);
+		return coll ? coll.ck : null;
+	}
+	function roleRank(role) {
+		return role === 'manager' ? 3 : role === 'editor' ? 2 : role === 'viewer' ? 1 : 0;
+	}
+	function roleLabelTop(role) {
+		return role === 'manager' ? S('Manager') : role === 'editor' ? S('Editor') : S('Viewer');
+	}
 	async function decryptRow(row) {
 		var rec = {
 			itemId: row.item_id || row.itemId,
+			collectionId: (row.collection_id !== undefined && row.collection_id !== null)
+				? Number(row.collection_id) : null,
 			version: Number(row.version) || 1,
 			ciphertext: row.ciphertext,
 			wrappedCek: row.wrapped_cek || row.wrappedCek,
@@ -442,13 +459,17 @@
 			updatedAt: row.updated_at || row.updatedAt || null,
 			plain: null
 		};
-		try {
-			var text = await CR.decryptItem(rec.ciphertext, rec.wrappedCek, state.vmk, rec.itemId, rec.version);
-			if (text !== null) rec.plain = JSON.parse(text);
-		} catch (e) { rec.plain = null; }
+		var zoneKey = zoneKeyOf(rec);
+		if (zoneKey) {
+			try {
+				var text = await CR.decryptItem(rec.ciphertext, rec.wrappedCek, zoneKey, rec.itemId, rec.version);
+				if (text !== null) rec.plain = JSON.parse(text);
+			} catch (e) { rec.plain = null; }
+		}
 		return rec;
 	}
 	async function loadItems() {
+		await loadCollections();
 		var data = await api('/items');
 		var rows = (data && data.items) || [];
 		state.items = new Map();
@@ -539,11 +560,13 @@
 		var all = sortedRecords();
 		var visible = all.filter(matchesFilter);
 		if (countEl) countEl.textContent = N('%n item', visible.length);
-		visible.forEach(function (rec) {
+		function appendRow(rec) {
 			var p = plainOf(rec);
 			var title = p ? String(p.title || '') : errText('decrypt_failed');
+			var collOfRec = rec.collectionId ? state.collections.get(rec.collectionId) : null;
 			var sub = p
-				? [typeLabel(p.type || 'login'), p.username || '', p.folder || ''].filter(Boolean).join(' · ')
+				? [typeLabel(p.type || 'login'), p.username || '', p.folder || '',
+					collOfRec ? (collOfRec.name || S('Shared collection')) : ''].filter(Boolean).join(' · ')
 				: errText('decrypt_failed');
 			var label = el('span', { class: 'vc-item-row__main' }, [
 				el('span', { class: 'vc-item-row__title', text: title }),
@@ -562,6 +585,28 @@
 			btn.addEventListener('click', function () { selectItem(rec.itemId, btn); });
 			var li = el('li', {}, [btn]);
 			list.appendChild(li);
+		}
+		var hasCollections = state.collections.size > 0;
+		function sectionHeading(text, badgeText) {
+			var kids = [el('span', { class: 'vc-item-row__title', text: text })];
+			if (badgeText) {
+				kids.push(el('span', { class: 'vc-badge vc-badge--neutral' }, [
+					el('span', { class: 'vc-badge__label', text: badgeText })
+				]));
+			}
+			return el('li', { class: 'vc-list-section', 'aria-hidden': 'true' }, [
+				el('span', { class: 'vc-item-row__main' }, kids)
+			]);
+		}
+		var personal = visible.filter(function (r) { return !r.collectionId; });
+		if (hasCollections && personal.length) list.appendChild(sectionHeading(S('My Vault')));
+		personal.forEach(appendRow);
+		state.collections.forEach(function (coll) {
+			if (coll.status !== 'active') return;
+			var recs = visible.filter(function (r) { return r.collectionId === coll.id; });
+			if (!recs.length) return;
+			list.appendChild(sectionHeading(coll.name || S('Shared collection'), roleLabelTop(coll.role)));
+			recs.forEach(appendRow);
 		});
 		if (empty) {
 			var isEmptyVault = state.items.size === 0;
@@ -766,17 +811,45 @@
 			class: 'vc-detail__title', id: 'vc-detail-title', tabindex: '-1',
 			text: String(p.title || '')
 		});
-		var editBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Edit') });
-		editBtn.addEventListener('click', function () { openEditor(p.type || 'login', rec); });
-		var delBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger', text: S('Delete') });
-		delBtn.addEventListener('click', function () { deleteItem(rec); });
+		var coll = rec.collectionId ? state.collections.get(rec.collectionId) : null;
+		var canEdit = !coll || (coll.ck && roleRank(coll.role) >= 2);
+		var canManage = !!coll && coll.status === 'active' && roleRank(coll.role) >= 3;
+		var actionBtns = [];
+		if (canEdit) {
+			var editBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Edit') });
+			editBtn.addEventListener('click', function () { openEditor(p.type || 'login', rec); });
+			actionBtns.push(editBtn);
+			var delBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger', text: S('Delete') });
+			delBtn.addEventListener('click', function () { deleteItem(rec); });
+			actionBtns.push(delBtn);
+		}
+		var histBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('History') });
+		histBtn.addEventListener('click', function () { openHistoryDialog(rec); });
+		actionBtns.push(histBtn);
+		if (!rec.collectionId) {
+			var shareBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Share') });
+			shareBtn.addEventListener('click', function () { openShareDialog(rec); });
+			actionBtns.push(shareBtn);
+		} else if (canManage) {
+			var manageBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Manage members') });
+			manageBtn.addEventListener('click', function () { openManageDialog(rec.collectionId); });
+			actionBtns.push(manageBtn);
+		}
+		if (coll && coll.rotationPending && coll.ck && roleRank(coll.role) >= 2) {
+			var rotBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Rotate collection key') });
+			rotBtn.addEventListener('click', function () {
+				rotateCollection(coll.id).then(function () { selectItem(rec.itemId, state.lastRowEl); })
+					.catch(function (e) { reportError(e); });
+			});
+			actionBtns.push(rotBtn);
+		}
 		var head = el('div', { class: 'vc-detail__head' }, [
 			backBtn,
 			titleEl,
 			el('span', { class: 'vc-badge vc-badge--neutral' }, [
 				el('span', { class: 'vc-badge__label', text: typeLabel(p.type || 'login') })
 			]),
-			el('span', { class: 'vc-detail__actions' }, [editBtn, delBtn])
+			el('span', { class: 'vc-detail__actions' }, actionBtns)
 		]);
 		body.appendChild(head);
 		var metaBits = [];
@@ -785,6 +858,7 @@
 		if (p.folder) metaBits.push(S('Folder') + ': ' + p.folder);
 		if (p.tags && p.tags.length) metaBits.push(S('Tag') + ': ' + p.tags.join(', '));
 		if (p.favorite) metaBits.push(S('Favorite'));
+		if (coll) metaBits.push(S('Collection') + ': ' + (coll.name || S('Shared collection')));
 		body.appendChild(el('p', { class: 'vc-detail__meta', text: metaBits.join(' · ') }));
 		var fields = el('div', { class: 'vc-detail-fields' });
 		var type = p.type || 'login';
@@ -940,6 +1014,25 @@
 			body.appendChild(envBox);
 			body.appendChild(el('div', { class: 'vc-gen-row' }, [addVar]));
 		}
+		var zoneSelect = null;
+		if (!existingRec) {
+			var writable = Array.from(state.collections.values()).filter(function (c) {
+				return c.status === 'active' && c.ck && roleRank(c.role) >= 2;
+			});
+			if (writable.length) {
+				zoneSelect = el('select', { class: 'vc-select', id: 'vc-ed-zone', name: 'vc-ed-zone' });
+				zoneSelect.appendChild(el('option', { value: '', text: S('My Vault') }));
+				writable.forEach(function (c) {
+					zoneSelect.appendChild(el('option', {
+						value: String(c.id), text: c.name || S('Shared collection')
+					}));
+				});
+				body.appendChild(el('div', { class: 'vc-field' }, [
+					el('label', { class: 'vc-label', 'for': 'vc-ed-zone', text: S('Save to') }),
+					zoneSelect
+				]));
+			}
+		}
 		var folderF = keep('folder', textField('vc-ed-folder', S('Folder'), p.folder || ''));
 		var tagsF = keep('tags', textField('vc-ed-tags', S('Tags (comma separated)'), (p.tags || []).join(', ')));
 		var favInput = el('input', { type: 'checkbox', id: 'vc-ed-favorite', name: 'vc-ed-favorite' });
@@ -1006,7 +1099,12 @@
 				plain.favorite = favInput.checked;
 				var itemId = existingRec ? existingRec.itemId : await newItemId();
 				var newVersion = existingRec ? (existingRec.version + 1) : 1;
-				var enc = await CR.encryptItem(JSON.stringify(plain), state.vmk, itemId, newVersion);
+				var targetCollId = existingRec ? (existingRec.collectionId || null)
+					: (zoneSelect && zoneSelect.value ? Number(zoneSelect.value) : null);
+				var zoneKey = targetCollId
+					? (state.collections.get(targetCollId) || {}).ck : state.vmk;
+				if (!zoneKey) fail('session_expired');
+				var enc = await CR.encryptItem(JSON.stringify(plain), zoneKey, itemId, newVersion);
 				var saved;
 				if (existingRec) {
 					saved = await api('/items/' + encodeURIComponent(itemId), {
@@ -1014,14 +1112,14 @@
 						json: { base_version: existingRec.version, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek }
 					});
 				} else {
-					var created = await api('/items', {
-						method: 'POST',
-						json: { item_id: itemId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek }
-					});
+					var payload = { item_id: itemId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek };
+					if (targetCollId) payload.collection_id = targetCollId;
+					var created = await api('/items', { method: 'POST', json: payload });
 					saved = (created && created.item) || created;
 				}
 				var rec = {
 					itemId: itemId,
+					collectionId: targetCollId,
 					version: Number(saved.version) || newVersion,
 					ciphertext: saved.ciphertext || enc.ciphertext,
 					wrappedCek: saved.wrapped_cek || saved.wrappedCek || enc.wrappedCek,
@@ -1063,6 +1161,741 @@
 		});
 	}
 
+	/* ---------- collections: load, ceremonies (VC-08/VC-09) ---------- */
+	var COLL_NAME_AAD = 'vaultcheck:collection-name:v1';
+	function myPubkeyBytes() { return CR.fromB64(state.pubkeyB64); }
+	async function collNameEncrypt(name, ck) {
+		return CR.sealAead(CR.utf8(name), ck, CR.utf8(COLL_NAME_AAD));
+	}
+	async function collNameDecrypt(nameCt, ck) {
+		try {
+			var bytes = await CR.openAead(nameCt, ck, CR.utf8(COLL_NAME_AAD));
+			return bytes ? await CR.decodeUtf8(bytes) : null;
+		} catch (e) { return null; }
+	}
+	async function fetchPubkey(uid) {
+		try {
+			var res = await api('/users/' + encodeURIComponent(uid) + '/pubkey');
+			return (res && res.pubkey) || null;
+		} catch (e) { return null; }
+	}
+	async function unsealCk(wrappedCk) {
+		if (!wrappedCk || !state.secretKey || !state.pubkeyB64) return null;
+		try {
+			var pub = await myPubkeyBytes();
+			return await CR.unsealFromPubkey(wrappedCk, pub, state.secretKey);
+		} catch (e) { return null; }
+	}
+	async function refreshCollectionMembers(coll) {
+		try {
+			var res = await api('/collections/' + coll.id + '/members');
+			coll.members = (res && res.members) || [];
+			coll.groups = (res && res.groups) || [];
+		} catch (e) { coll.members = coll.members || []; coll.groups = coll.groups || []; }
+		return coll;
+	}
+	async function fulfillWrapFor(coll, targetUid) {
+		var pubkey = await fetchPubkey(targetUid);
+		if (!pubkey || !coll.ck) return false;
+		var seal = await CR.sealToPubkey(coll.ck, pubkey);
+		await api('/collections/' + coll.id + '/wraps', {
+			method: 'POST',
+			json: { uid: targetUid, wrapped_ck: seal, key_version: coll.keyVersion }
+		});
+		return true;
+	}
+	async function loadCollections() {
+		var data = await api('/collections');
+		var rows = (data && data.collections) || [];
+		var fresh = new Map();
+		for (var i = 0; i < rows.length; i++) {
+			var row = rows[i];
+			var prev = state.collections.get(row.collection_id);
+			var coll = {
+				id: row.collection_id,
+				nameCt: row.name_ct,
+				name: null,
+				keyVersion: Number(row.key_version) || 1,
+				rotationPending: !!row.rotation_pending,
+				role: row.role,
+				status: row.status,
+				source: row.source,
+				ck: prev && prev.ck && prev.wrappedCk === row.wrapped_ck ? prev.ck : null,
+				wrappedCk: row.wrapped_ck || null,
+				members: prev ? prev.members : undefined,
+				groups: prev ? prev.groups : undefined
+			};
+			if (coll.wrappedCk && !coll.ck) coll.ck = await unsealCk(coll.wrappedCk);
+			if (coll.ck) coll.name = await collNameDecrypt(coll.nameCt, coll.ck);
+			fresh.set(coll.id, coll);
+		}
+		// Wipe keys of collections we no longer belong to.
+		state.collections.forEach(function (old, id) {
+			if (!fresh.has(id) && old.ck) CR.wipe(old.ck);
+		});
+		state.collections = fresh;
+		// Ack pending memberships whose wrap unseals (acceptance proof).
+		for (var c of state.collections.values()) {
+			if (c.status === 'pending' && c.ck && c.wrappedCk) {
+				try {
+					await api('/collections/' + c.id + '/ack', { method: 'POST', json: {} });
+					c.status = 'active';
+				} catch (e) { /* stays pending; next load retries */ }
+			}
+		}
+		// Fulfill pending members in collections we can edit (VC-09).
+		for (var c2 of state.collections.values()) {
+			if (c2.status === 'active' && c2.ck && roleRank(c2.role) >= 2) {
+				await refreshCollectionMembers(c2);
+				if (c2.members) {
+					for (var m of c2.members) {
+						if (m.status === 'pending' && !m.has_wrap) {
+							try { await fulfillWrapFor(c2, m.uid); } catch (e) { /* pubkey may arrive later */ }
+						}
+					}
+				}
+			}
+		}
+		// Mandatory rotation after a removal (VC-09): the next editor
+		// session holding the old CK re-seals everything under a fresh key.
+		for (var c3 of state.collections.values()) {
+			if (c3.rotationPending && c3.status === 'active' && c3.ck && roleRank(c3.role) >= 2) {
+				try { await rotateCollection(c3.id); }
+				catch (e) { /* manual ceremony stays available in the UI */ }
+			}
+		}
+	}
+	async function rotateCollection(collectionId) {
+		var coll = state.collections.get(collectionId);
+		if (!coll || !coll.ck || state.rotating.has(collectionId)) return;
+		state.rotating.add(collectionId);
+		try {
+			await refreshCollectionMembers(coll);
+			var active = (coll.members || []).filter(function (m) { return m.status === 'active'; });
+			if (!active.length) return;
+			var newCk = await CR.randomBytes(32);
+			var wraps = {};
+			for (var m of active) {
+				var pk = await fetchPubkey(m.uid);
+				if (!pk) { CR.wipe(newCk); fail('pubkey_not_found'); }
+				wraps[m.uid] = await CR.sealToPubkey(newCk, pk);
+			}
+			var itemWraps = {};
+			var collItems = Array.from(state.items.values())
+				.filter(function (r) { return r.collectionId === collectionId; });
+			for (var rec of collItems) {
+				var label = (await CR.decodeUtf8(CR.itemAad(rec.itemId, rec.version))) + '|cek-v1';
+				var cek = await CR.unwrapKey(rec.wrappedCek, coll.ck, label);
+				if (!cek) { CR.wipe(newCk); fail('decrypt_failed'); }
+				itemWraps[rec.itemId] = await CR.wrapKey(cek, newCk, label);
+				CR.wipe(cek);
+			}
+			await api('/collections/' + collectionId + '/rotate', {
+				method: 'POST',
+				json: { base_key_version: coll.keyVersion, wraps: wraps, item_wraps: itemWraps }
+			});
+			CR.wipe(coll.ck);
+			coll.ck = newCk;
+			coll.keyVersion += 1;
+			coll.rotationPending = false;
+			collItems.forEach(function (r) { r.wrappedCek = itemWraps[r.itemId]; });
+			await refreshCollectionMembers(coll);
+			renderList();
+			announce(S('Collection key rotated.'));
+		} finally {
+			state.rotating.delete(collectionId);
+		}
+	}
+
+
+	/* ---------- collections UI: list/create/manage/share (VC-10) ---------- */
+	function directorySearch(kind) {
+		return function (term) {
+			return api('/directory/' + kind + '?search=' + encodeURIComponent(term)).then(function (res) {
+				var rows = (kind === 'users' ? res.users : res.groups) || [];
+				return rows.map(function (r) {
+					return kind === 'users'
+						? { id: r.uid, label: r.displayname + ' (' + r.uid + ')' }
+						: { id: r.gid, label: r.displayname };
+				});
+			});
+		};
+	}
+	function pickerField(id, searchFn, onChange) {
+		var input = el('input', {
+			class: 'vc-input', id: id, type: 'search', autocomplete: 'off',
+			role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id + '-results',
+			'aria-autocomplete': 'list', placeholder: S('Type at least 2 characters')
+		});
+		var results = el('ul', {
+			class: 'vc-picker__results', id: id + '-results', role: 'listbox', hidden: 'hidden'
+		});
+		var chips = el('div', { class: 'vc-picker__chips', role: 'list' });
+		var node = el('div', { class: 'vc-field vc-picker' }, [
+			el('label', { class: 'vc-label', 'for': id, text: S('Add people or groups') }),
+			input, results, chips
+		]);
+		var picker = {
+			node: node,
+			input: input,
+			_ids: [],
+			_labels: {},
+			init: function () {
+				return VC.initPicker({
+					input: input, results: results, chips: chips,
+					search: function (term) {
+						return searchFn(term).then(function (rows) {
+							(rows || []).forEach(function (r) { picker._labels[r.id] = r.label; });
+							return rows;
+						});
+					},
+					onChange: function (ids) {
+						picker._ids = ids.slice();
+						if (onChange) onChange(ids);
+					}
+				});
+			}
+		};
+		return picker;
+	}
+	async function createCollectionFlow(name) {
+		var ck = await CR.randomBytes(32);
+		var nameCt = await collNameEncrypt(name, ck);
+		var wrappedCk = await CR.sealToPubkey(ck, state.pubkeyB64);
+		var idem = await newItemId();
+		var res = await api('/collections', {
+			method: 'POST',
+			json: { name_ct: nameCt, wrapped_ck: wrappedCk, idempotency_key: idem }
+		});
+		var entry = (res && res.collection) || {};
+		var coll = {
+			id: entry.collection_id, nameCt: nameCt, name: name,
+			keyVersion: Number(entry.key_version) || 1, rotationPending: false,
+			role: 'manager', status: 'active', source: 'direct',
+			ck: ck, wrappedCk: wrappedCk, members: undefined, groups: undefined
+		};
+		state.collections.set(coll.id, coll);
+		renderList();
+		return coll;
+	}
+	function openCollectionsDialog() {
+		if (!state.vmk) { announce(errText('session_expired')); return; }
+		var body = el('div', {});
+		var listBox = el('div', {});
+		function renderRows() {
+			while (listBox.firstChild) listBox.removeChild(listBox.firstChild);
+			if (!state.collections.size) {
+				listBox.appendChild(el('p', { class: 'vc-auth__hint', text: S('You do not belong to any shared collection yet.') }));
+				return;
+			}
+			state.collections.forEach(function (coll) {
+				var bits = [roleLabelTop(coll.role)];
+				if (coll.status === 'pending') bits.push(S('Invitation pending'));
+				if (coll.rotationPending) bits.push(S('Key rotation needed'));
+				var row = el('div', { class: 'vc-env-row' }, [
+					el('span', { class: 'vc-item-row__main' }, [
+						el('span', { class: 'vc-item-row__title', text: coll.name || S('Shared collection') }),
+						el('span', { class: 'vc-item-row__sub', text: bits.join(' · ') })
+					])
+				]);
+				if (coll.status === 'active' && roleRank(coll.role) >= 3) {
+					var mb = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Manage members') });
+					mb.addEventListener('click', function () { openManageDialog(coll.id); });
+					row.appendChild(mb);
+				}
+				if (coll.rotationPending && coll.ck && roleRank(coll.role) >= 2) {
+					var rb = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Rotate collection key') });
+					rb.addEventListener('click', function () {
+						rotateCollection(coll.id).then(renderRows).catch(function (e) { reportError(e); });
+					});
+					row.appendChild(rb);
+				}
+				listBox.appendChild(row);
+			});
+		}
+		renderRows();
+		var nameF = textField('vc-coll-new-name', S('Collection name'), '');
+		var createBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: S('Create collection') });
+		createBtn.addEventListener('click', function () {
+			var name = nameF.input.value.trim();
+			if (!name) { if (VC.markFieldError) VC.markFieldError(nameF.input, S('Item title is required.')); return; }
+			createBtn.disabled = true;
+			createCollectionFlow(name).then(function (coll) {
+				nameF.input.value = '';
+				renderRows();
+				announce(S('Collection created.'));
+				openManageDialog(coll.id);
+			}).catch(function (e) { reportError(e); }).then(function () { createBtn.disabled = false; });
+		});
+		body.appendChild(listBox);
+		body.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-coll-new-name', text: S('New collection name') }),
+			nameF.input
+		]));
+		body.appendChild(el('div', { class: 'vc-gen-row' }, [createBtn]));
+		VC.openDialog({
+			title: S('Shared collections'), body: body,
+			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true,
+			onSubmit: async function () {}
+		});
+	}
+	async function openManageDialog(collectionId) {
+		var coll = state.collections.get(collectionId);
+		if (!coll) return;
+		var body = el('div', {});
+		var membersBox = el('div', {});
+		var renameF = textField('vc-coll-rename', S('Collection name'), coll.name || '');
+		body.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-coll-rename', text: S('Collection name') }),
+			renameF.input
+		]));
+		var saveName = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Save name') });
+		saveName.addEventListener('click', function () {
+			var name = renameF.input.value.trim();
+			if (!name || !coll.ck) return;
+			collNameEncrypt(name, coll.ck).then(function (nameCt) {
+				return api('/collections/' + coll.id, { method: 'PUT', json: { name_ct: nameCt } });
+			}).then(function () {
+				coll.name = name;
+				renderList();
+				announce(S('Collection renamed.'));
+			}).catch(function (e) { reportError(e); });
+		});
+		var activityBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Activity') });
+		activityBtn.addEventListener('click', function () { openAuditDialog(coll); });
+		body.appendChild(el('div', { class: 'vc-gen-row' }, [saveName, activityBtn]));
+		body.appendChild(membersBox);
+		var userPicker = pickerField('vc-coll-add-user', directorySearch('users'));
+		var roleSel = el('select', { class: 'vc-select', id: 'vc-coll-add-role' });
+		['viewer', 'editor', 'manager'].forEach(function (r) {
+			roleSel.appendChild(el('option', { value: r, text: roleLabelTop(r) }));
+		});
+		var addUserBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Add member') });
+		var pickedUsers = [];
+		userPicker.init();
+		// re-wire onChange through a fresh picker is not possible; track via chips DOM ids
+		addUserBtn.addEventListener('click', function () {
+			var ids = [];
+			chipsIds(userPicker).forEach(function (id) { ids.push(id); });
+			if (!ids.length) return;
+			addUserBtn.disabled = true;
+			var expiresAt = expiryFromPreset(expirySel.value);
+			Promise.all(ids.map(function (uid) {
+				return addMemberAndFulfill(coll, uid, roleSel.value, expiresAt);
+			})).then(function () {
+				renderMembers();
+				announce(S('Member added.'));
+			}).catch(function (e) { reportError(e); renderMembers(); })
+			.then(function () { addUserBtn.disabled = false; });
+		});
+		body.appendChild(userPicker.node);
+		body.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-coll-add-role', text: S('Role') }), roleSel
+		]));
+		var expirySel = el('select', { class: 'vc-select', id: 'vc-coll-add-expiry' });
+		[['never', S('Never')], ['2w', S('2 weeks')], ['1m', S('1 month')]].forEach(function (pair) {
+			expirySel.appendChild(el('option', { value: pair[0], text: pair[1] }));
+		});
+		body.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-coll-add-expiry', text: S('Access expires') }), expirySel
+		]));
+		body.appendChild(el('div', { class: 'vc-gen-row' }, [addUserBtn]));
+		var groupPicker = pickerField('vc-coll-add-group', directorySearch('groups'));
+		groupPicker.init();
+		var groupRoleSel = el('select', { class: 'vc-select', id: 'vc-coll-add-group-role' });
+		['viewer', 'editor', 'manager'].forEach(function (r) {
+			groupRoleSel.appendChild(el('option', { value: r, text: roleLabelTop(r) }));
+		});
+		var linkBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Link group') });
+		linkBtn.addEventListener('click', function () {
+			var gids = chipsIds(groupPicker);
+			if (!gids.length) return;
+			linkBtn.disabled = true;
+			Promise.all(gids.map(function (gid) {
+				return api('/collections/' + coll.id + '/groups', {
+					method: 'POST', json: { gid: gid, role: groupRoleSel.value }
+				}).then(function () { return fulfillGroupMembers(coll, gid); });
+			})).then(function () {
+				renderMembers();
+				announce(S('Group linked.'));
+			}).catch(function (e) { reportError(e); renderMembers(); })
+			.then(function () { linkBtn.disabled = false; });
+		});
+		body.appendChild(groupPicker.node);
+		body.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-coll-add-group-role', text: S('Role') }), groupRoleSel
+		]));
+		body.appendChild(el('div', { class: 'vc-gen-row' }, [linkBtn]));
+		var deleteBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Delete collection') });
+		deleteBtn.addEventListener('click', function () {
+			VC.confirmDialog(S('Delete this collection?'),
+				S('All items in this collection will be removed for everyone. This cannot be undone.'),
+				{ confirmLabel: S('Delete collection'), danger: true }).then(function (ok) {
+				if (!ok) return null;
+				return api('/collections/' + coll.id, { method: 'DELETE' });
+			}).then(function (res) {
+				if (!res) return;
+				if (coll.ck) CR.wipe(coll.ck);
+				state.collections.delete(coll.id);
+				state.items.forEach(function (r, id) { if (r.collectionId === coll.id) state.items.delete(id); });
+				renderList();
+				renderDetailPlaceholder();
+				announce(S('Collection deleted.'));
+			}).catch(function (e) { reportError(e); });
+		});
+		body.appendChild(el('div', { class: 'vc-gen-row' }, [deleteBtn]));
+		function chipsIds(picker) {
+			return (picker._ids || []).slice();
+		}
+		async function renderMembers() {
+			await refreshCollectionMembers(coll);
+			while (membersBox.firstChild) membersBox.removeChild(membersBox.firstChild);
+			membersBox.appendChild(el('h3', { text: S('Members') }));
+			(coll.members || []).forEach(function (m) {
+				var row = el('div', { class: 'vc-env-row' });
+				var main = el('span', { class: 'vc-item-row__main' }, [
+					el('span', { class: 'vc-item-row__title', text: m.display_name + ' (' + m.uid + ')' }),
+					el('span', { class: 'vc-item-row__sub', text: [
+						roleLabelTop(m.effective_role), m.status, m.source,
+						m.status === 'pending' && !m.has_wrap ? S('Waiting for key handover') : '',
+						m.expires_at ? S('Expires') + ': ' + fmtDateTime(m.expires_at) : ''
+					].filter(Boolean).join(' · ') })
+				]);
+				row.appendChild(main);
+				var roleSelect = el('select', { class: 'vc-select', 'aria-label': S('Role') });
+				['viewer', 'editor', 'manager'].forEach(function (r) {
+					var opt = el('option', { value: r, text: roleLabelTop(r) });
+					if (r === m.role) opt.setAttribute('selected', 'selected');
+					roleSelect.appendChild(opt);
+				});
+				roleSelect.value = m.role;
+				roleSelect.addEventListener('change', function () {
+					api('/collections/' + coll.id + '/members/' + encodeURIComponent(m.uid), {
+						method: 'PUT', json: { role: roleSelect.value }
+					}).then(function () { announce(S('Role updated.')); renderMembers(); })
+						.catch(function (e) { reportError(e); renderMembers(); });
+				});
+				row.appendChild(roleSelect);
+				var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Remove') });
+				removeBtn.addEventListener('click', function () {
+					VC.confirmDialog(S('Remove member?'), Sf('Remove %s from this collection?', [m.display_name]) + ' ' + S('They keep whatever they could already read. The collection key will be rotated so they cannot read new changes.'),
+						{ confirmLabel: S('Remove'), danger: true }).then(function (ok) {
+						if (!ok) return null;
+						return api('/collections/' + coll.id + '/members/' + encodeURIComponent(m.uid), { method: 'DELETE' });
+					}).then(function (res) {
+						if (!res) return;
+						announce(S('Member removed.'));
+						return loadItems().then(renderMembers);
+					}).catch(function (e) { reportError(e); });
+				});
+				row.appendChild(removeBtn);
+				membersBox.appendChild(row);
+			});
+			(coll.groups || []).forEach(function (g) {
+				var row = el('div', { class: 'vc-env-row' }, [
+					el('span', { class: 'vc-item-row__main' }, [
+						el('span', { class: 'vc-item-row__title', text: g.gid }),
+						el('span', { class: 'vc-item-row__sub', text: S('Group') + ' · ' + g.role })
+					])
+				]);
+				var unlink = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Unlink group') });
+				unlink.addEventListener('click', function () {
+					api('/collections/' + coll.id + '/groups/' + encodeURIComponent(g.gid), { method: 'DELETE' })
+						.then(function () { announce(S('Group unlinked.')); return loadItems().then(renderMembers); })
+						.catch(function (e) { reportError(e); });
+				});
+				row.appendChild(unlink);
+				membersBox.appendChild(row);
+			});
+		}
+		renderMembers();
+		VC.openDialog({
+			title: S('Manage collection'), body: body,
+			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true, wide: true,
+			onSubmit: async function () {}
+		});
+	}
+	function expiryFromPreset(preset) {
+		var now = Date.now();
+		if (preset === '2w') return new Date(now + 14 * 24 * 3600 * 1000).toISOString();
+		if (preset === '1m') return new Date(now + 30 * 24 * 3600 * 1000).toISOString();
+		return null;
+	}
+	async function addMemberAndFulfill(coll, uid, role, expiresAt) {
+		var payload = { uid: uid, role: role };
+		if (expiresAt) payload.expires_at = expiresAt;
+		await api('/collections/' + coll.id + '/members', {
+			method: 'POST', json: payload
+		});
+		if (coll.ck) {
+			try { await fulfillWrapFor(coll, uid); }
+			catch (e) { /* no pubkey yet — stays pending until they join */ }
+		}
+	}
+	async function fulfillGroupMembers(coll, gid) {
+		if (!coll.ck) return;
+		var res = await api('/directory/groups/' + encodeURIComponent(gid) + '/members');
+		var users = (res && res.users) || [];
+		for (var u of users) {
+			try { await fulfillWrapFor(coll, u.uid); } catch (e) { /* pending stays */ }
+		}
+	}
+
+
+	function auditActionLabel(action) {
+		switch (action) {
+			case 'coll_create': return S('Collection created');
+			case 'coll_rename': return S('Collection renamed');
+			case 'coll_delete': return S('Collection deleted');
+			case 'member_add': return S('Member added');
+			case 'member_remove': return S('Member removed');
+			case 'member_role': return S('Role updated');
+			case 'member_ack': return S('Invitation accepted');
+			case 'wrap_fulfilled': return S('Key handover completed');
+			case 'wrap_revoked': return S('Key access revoked');
+			case 'key_rotated': return S('Collection key rotated');
+			case 'coll_group_link': return S('Group linked');
+			case 'coll_group_unlink': return S('Group unlinked');
+			default: return S('Collection activity');
+		}
+	}
+	function openAuditDialog(coll) {
+		var body = el('div', {});
+		VC.openDialog({
+			title: S('Activity'), body: body,
+			submitLabel: S('Close'), cancelLabel: S('Cancel'), noDirtyGuard: true, wide: true,
+			onSubmit: async function () {}
+		});
+		api('/collections/' + coll.id + '/audit').then(function (res) {
+			var rows = (res && res.activity) || [];
+			while (body.firstChild) body.removeChild(body.firstChild);
+			if (!rows.length) {
+				body.appendChild(el('p', { class: 'vc-auth__hint', text: S('No activity yet.') }));
+				return;
+			}
+			rows.forEach(function (row) {
+				var sub = [row.actor_uid || '', row.created_at ? fmtDateTime(row.created_at) : '']
+					.filter(Boolean).join(' · ');
+				body.appendChild(el('div', { class: 'vc-env-row' }, [
+					el('span', { class: 'vc-item-row__main' }, [
+						el('span', { class: 'vc-item-row__title', text: auditActionLabel(row.action) }),
+						el('span', { class: 'vc-item-row__sub', text: sub })
+					])
+				]));
+			});
+		}).catch(function (e) { reportError(e); });
+	}
+	/* ---------- quick share (VC-10) + history (VC-15) ---------- */
+	function openShareDialog(rec) {
+		if (!state.vmk || rec.collectionId) return;
+		var p = plainOf(rec) || {};
+		var body = el('div', {});
+		var collSel = el('select', { class: 'vc-select', id: 'vc-share-coll' });
+		collSel.appendChild(el('option', { value: '', text: S('New collection') }));
+		state.collections.forEach(function (c) {
+			if (c.status === 'active' && c.ck && roleRank(c.role) >= 2) {
+				collSel.appendChild(el('option', {
+					value: String(c.id), text: c.name || S('Shared collection')
+				}));
+			}
+		});
+		body.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-share-coll', text: S('Share into') }), collSel
+		]));
+		var gainersLive = el('p', { class: 'vc-auth__hint', role: 'status', text: '' });
+		function pickedGainerNames() {
+			var names = [];
+			var seen = {};
+			(userPicker._ids || []).forEach(function (id) {
+				var label = userPicker._labels[id] || id;
+				if (!seen[label]) { seen[label] = true; names.push(label); }
+			});
+			(groupPicker._ids || []).forEach(function (id) {
+				var label = (groupPicker._labels[id] || id) + ' (' + S('Group') + ')';
+				if (!seen[label]) { seen[label] = true; names.push(label); }
+			});
+			return names;
+		}
+		function refreshGainersLive() {
+			var names = pickedGainerNames();
+			gainersLive.textContent = names.length
+				? Sf('%s will be able to read this item.', [names.join(', ')]) : '';
+		}
+		var userPicker = pickerField('vc-share-users', directorySearch('users'), refreshGainersLive);
+		body.appendChild(userPicker.node);
+		var groupPicker = pickerField('vc-share-groups', directorySearch('groups'), refreshGainersLive);
+		body.appendChild(groupPicker.node);
+		var moveRadio = el('input', { type: 'radio', name: 'vc-share-action', value: 'move', id: 'vc-share-move' });
+		moveRadio.checked = true;
+		var copyRadio = el('input', { type: 'radio', name: 'vc-share-action', value: 'copy', id: 'vc-share-copy' });
+		body.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { 'for': 'vc-share-move' }, [moveRadio, document.createTextNode(' ' + S('Move item (remove from My Vault)'))]),
+			el('label', { 'for': 'vc-share-copy' }, [copyRadio, document.createTextNode(' ' + S('Copy item (keep my copy)'))])
+		]));
+		body.appendChild(gainersLive);
+		userPicker.init();
+		groupPicker.init();
+		VC.openDialog({
+			title: S('Share item'), body: body,
+			submitLabel: S('Share'), cancelLabel: S('Cancel'), wide: true,
+			onSubmit: async function () {
+				var plain = plainOf(rec);
+				if (!plain) fail('decrypt_failed');
+				var action = copyRadio.checked ? 'copy' : 'move';
+				// Explicit confirm naming every person who gains access
+				// (VC-10/OC-2): picked users/groups plus, for an existing
+				// collection, its current members who can now read this item.
+				var gainers = pickedGainerNames();
+				if (collSel.value) {
+					var existingColl = state.collections.get(Number(collSel.value));
+					if (existingColl) {
+						await refreshCollectionMembers(existingColl);
+						(existingColl.members || []).forEach(function (m) {
+							if (m.status !== 'removed' && gainers.indexOf(m.display_name + ' (' + m.uid + ')') === -1
+								&& gainers.indexOf(m.display_name) === -1) {
+								gainers.push(m.display_name + ' (' + m.uid + ')');
+							}
+						});
+					}
+				}
+				if (!gainers.length) {
+					announce(S('Add at least one person or group.'));
+					return false;
+				}
+				var confirmMsg = Sf('%s will be able to read this item.', [gainers.join(', ')]);
+				if (action === 'move') confirmMsg += ' ' + S('Moving removes your personal copy.');
+				var confirmed = await VC.confirmDialog(S('Share item'), confirmMsg,
+					{ confirmLabel: S('Share'), danger: false });
+				if (!confirmed) return false;
+				var coll;
+				if (collSel.value) {
+					coll = state.collections.get(Number(collSel.value));
+				} else {
+					coll = await createCollectionFlow(p.title || S('Shared collection'));
+				}
+				if (!coll || !coll.ck) fail('session_expired');
+				await refreshCollectionMembers(coll);
+				var existing = {};
+				(coll.members || []).forEach(function (m) { existing[m.uid] = m; });
+				for (var uid of (userPicker._ids || [])) {
+					if (!existing[uid]) {
+						await addMemberAndFulfill(coll, uid, 'viewer');
+					} else if (existing[uid].status === 'pending' && !existing[uid].has_wrap) {
+						try { await fulfillWrapFor(coll, uid); } catch (e) { /* pending until pubkey */ }
+					}
+				}
+				for (var gid of (groupPicker._ids || [])) {
+					await api('/collections/' + coll.id + '/groups', {
+						method: 'POST', json: { gid: gid, role: 'viewer' }
+					});
+					await fulfillGroupMembers(coll, gid);
+				}
+				if (action === 'move') {
+					var newVersion = rec.version + 1;
+					var enc = await CR.encryptItem(JSON.stringify(plain), coll.ck, rec.itemId, newVersion);
+					await api('/items/' + encodeURIComponent(rec.itemId), {
+						method: 'PUT',
+						json: {
+							base_version: rec.version, collection_id: coll.id,
+							ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek
+						}
+					});
+					rec.collectionId = coll.id;
+					rec.version = newVersion;
+					rec.ciphertext = enc.ciphertext;
+					rec.wrappedCek = enc.wrappedCek;
+				} else {
+					var copyId = await newItemId();
+					var enc2 = await CR.encryptItem(JSON.stringify(plain), coll.ck, copyId, 1);
+					var created = await api('/items', {
+						method: 'POST',
+						json: { item_id: copyId, collection_id: coll.id, ciphertext: enc2.ciphertext, wrapped_cek: enc2.wrappedCek }
+					});
+					var saved = (created && created.item) || created;
+					state.items.set(copyId, {
+						itemId: copyId, collectionId: coll.id,
+						version: Number(saved.version) || 1,
+						ciphertext: enc2.ciphertext, wrappedCek: enc2.wrappedCek,
+						createdAt: saved.created_at || null, updatedAt: saved.updated_at || null,
+						plain: plain
+					});
+				}
+				await loadItems();
+				announce(S('Item shared.'));
+			}
+		});
+	}
+	function openHistoryDialog(rec) {
+		var body = el('div', {});
+		VC.openDialog({
+			title: S('Item history'), body: body,
+			submitLabel: S('Close'), cancelLabel: S('Cancel'), noDirtyGuard: true, wide: true,
+			onSubmit: async function () {}
+		});
+		var zoneKey = zoneKeyOf(rec);
+		var coll = rec.collectionId ? state.collections.get(rec.collectionId) : null;
+		var canEdit = !!zoneKey && (!coll || roleRank(coll.role) >= 2);
+		api('/items/' + encodeURIComponent(rec.itemId) + '/revisions').then(async function (res) {
+			var revs = (res && res.revisions) || [];
+			while (body.firstChild) body.removeChild(body.firstChild);
+			if (!revs.length) {
+				body.appendChild(el('p', { class: 'vc-auth__hint', text: S('No earlier versions.') }));
+				return;
+			}
+			for (var rev of revs) {
+				var titleText = Sf('Version %s', [String(rev.version)])
+					+ (rev.saved_at ? ' · ' + fmtDateTime(rev.saved_at) : '');
+				var plainText = null;
+				if (zoneKey) {
+					try {
+						var text = await CR.decryptItem(rev.ciphertext, rev.wrapped_cek, zoneKey, rec.itemId, rev.version);
+						plainText = text ? JSON.parse(text) : null;
+					} catch (e) { plainText = null; }
+				}
+				var label = plainText ? String(plainText.title || '') : errText('decrypt_failed');
+				var row = el('div', { class: 'vc-env-row' }, [
+					el('span', { class: 'vc-item-row__main' }, [
+						el('span', { class: 'vc-item-row__title', text: titleText }),
+						el('span', { class: 'vc-item-row__sub', text: label })
+					])
+				]);
+				if (canEdit && plainText) {
+					var restoreBtn = el('button', {
+						type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Restore')
+					});
+					(function (capturedPlain) {
+						restoreBtn.addEventListener('click', function () {
+							restoreRevision(rec, capturedPlain, rev).catch(function (e) { reportError(e); });
+						});
+					})(plainText);
+					row.appendChild(restoreBtn);
+				}
+				body.appendChild(row);
+			}
+		}).catch(function (e) { reportError(e); });
+	}
+	async function restoreRevision(rec, plain, rev) {
+		var ok = await VC.confirmDialog(Sf('Restore version %s?', [String(rev.version)]),
+			S('The current version will be replaced by this earlier version. The current version stays in the history.'),
+			{ confirmLabel: S('Restore'), danger: false });
+		if (!ok) return;
+		var zoneKey = zoneKeyOf(rec);
+		if (!zoneKey) fail('session_expired');
+		var newVersion = rec.version + 1;
+		var enc = await CR.encryptItem(JSON.stringify(plain), zoneKey, rec.itemId, newVersion);
+		await api('/items/' + encodeURIComponent(rec.itemId), {
+			method: 'PUT',
+			json: { base_version: rec.version, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek }
+		});
+		rec.version = newVersion;
+		rec.ciphertext = enc.ciphertext;
+		rec.wrappedCek = enc.wrappedCek;
+		rec.plain = plain;
+		renderList();
+		selectItem(rec.itemId, state.lastRowEl);
+		announce(S('Version restored.'));
+	}
+
 	/* ---------- page actions / lock / idle ---------- */
 	function refreshPageActions() {
 		if (!VC || !VC.pageActions) return;
@@ -1073,6 +1906,7 @@
 			defs.push({ id: 'vc-page-new', label: S('New item'), primary: true, onClick: function () { openNewItem(); } });
 		}
 		if (unlocked) {
+			defs.push({ id: 'vc-page-collections', label: S('Shared collections'), onClick: function () { openCollectionsDialog(); } });
 			defs.push({ id: 'vc-page-lock', label: S('Lock vault'), onClick: function () { lockVault('manual'); } });
 		}
 		VC.pageActions(defs);
@@ -1428,6 +2262,7 @@
 			});
 		});
 		$('vc-empty-add').addEventListener('click', function () { openNewItem(); });
+		$('vc-collections-btn').addEventListener('click', function () { openCollectionsDialog(); });
 		$('vc-change-passphrase-btn').addEventListener('click', function () { openChangePassphrase(); });
 		$('vc-freeze-btn').addEventListener('click', function () { freezeVault(); });
 		document.addEventListener('keydown', function (ev) {

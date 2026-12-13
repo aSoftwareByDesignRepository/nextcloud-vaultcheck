@@ -1,0 +1,952 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Alexander Mäule <info@software-by-design.de>
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\VaultCheck\Service;
+
+use OCA\VaultCheck\Db\CollectionEntity;
+use OCA\VaultCheck\Db\CollectionMapper;
+use OCA\VaultCheck\Db\CollGroupEntity;
+use OCA\VaultCheck\Db\CollGroupMapper;
+use OCA\VaultCheck\Db\CollMemberEntity;
+use OCA\VaultCheck\Db\CollMemberMapper;
+use OCA\VaultCheck\Db\ItemMapper;
+use OCA\VaultCheck\Exception\VaultException;
+use OCP\IGroupManager;
+use OCP\IUserManager;
+use Psr\Log\LoggerInterface;
+
+/**
+ * Collections: store, membership, roles, wrap handover, CK rotation
+ * (VC-08 + VC-09). The server stores ciphertext and seals only; it
+ * never sees a collection key or plaintext name.
+ *
+ * AuthZ discipline (VC-08): non-members and tombstoned collections
+ * answer the uniform 404 not_found everywhere; role failures for
+ * members answer 403 insufficient_role (VC-02 AC).
+ */
+class CollectionService
+{
+	public const ROLES = ['viewer', 'editor', 'manager'];
+
+	public function __construct(
+		private readonly CollectionMapper $collections,
+		private readonly CollMemberMapper $members,
+		private readonly CollGroupMapper $groups,
+		private readonly ItemMapper $items,
+		private readonly AuditService $audit,
+		private readonly VaultKeyService $vaultKeys,
+		private readonly IUserManager $userManager,
+		private readonly IGroupManager $groupManager,
+		private readonly LoggerInterface $logger,
+	) {
+	}
+
+	public static function roleRank(string $role): int
+	{
+		return match ($role) {
+			'viewer' => 1,
+			'editor' => 2,
+			'manager' => 3,
+			default => 0,
+		};
+	}
+
+	private static function now(): \DateTime
+	{
+		return new \DateTime('now', new \DateTimeZone('UTC'));
+	}
+
+	private static function notFound(): VaultException
+	{
+		return new VaultException('not_found', 'Collection not found', 404);
+	}
+
+	// ── membership resolution ─────────────────────────────────────────────
+
+	private function isExpired(CollMemberEntity $m): bool
+	{
+		return $m->getExpiresAt() !== null && $m->getExpiresAt() <= self::now();
+	}
+
+	/**
+	 * Effective role for uid in a collection: stored row role elevated
+	 * by any linked-group grant the user currently holds (VC-09 max).
+	 * Returns null when there is no usable membership.
+	 */
+	public function effectiveRole(int $collectionId, string $uid): ?string
+	{
+		$row = $this->members->findMember($collectionId, $uid);
+		if ($row === null || $row->getStatus() === 'removed' || $this->isExpired($row)) {
+			return null;
+		}
+		$role = $row->getRole();
+		$user = $this->userManager->get($uid);
+		if ($user !== null) {
+			foreach ($this->groupManager->getUserGroups($user) as $group) {
+				$link = $this->groups->findLink($collectionId, $group->getGID());
+				if ($link !== null && self::roleRank($link->getRole()) > self::roleRank($role)) {
+					$role = $link->getRole();
+				}
+			}
+		}
+		return $role;
+	}
+
+	/** Active-member role or uniform 404 (no partial access pre-ack). */
+	public function assertActiveRole(string $uid, int $collectionId, string $minRole): array
+	{
+		$coll = $this->collections->findById($collectionId);
+		if ($coll === null || (int)$coll->getTombstone() === 1) {
+			throw self::notFound();
+		}
+		$role = $this->effectiveRole($collectionId, $uid);
+		if ($role === null) {
+			throw self::notFound();
+		}
+		$row = $this->members->findMember($collectionId, $uid);
+		if ($row === null || $row->getStatus() !== 'active') {
+			throw self::notFound();
+		}
+		if (self::roleRank($role) < self::roleRank($minRole)) {
+			throw new VaultException('insufficient_role', 'Insufficient role for this collection', 403);
+		}
+		return ['collection' => $coll, 'member' => $row, 'role' => $role];
+	}
+
+	/** @return list<int> collections where uid holds an active, unexpired membership */
+	public function activeCollectionIds(string $uid): array
+	{
+		return $this->members->findActiveCollectionIds($uid, self::now());
+	}
+
+	/** Any-status membership (own pending leg: ack, list) or uniform 404. */
+	private function ownMembership(string $uid, int $collectionId): array
+	{
+		$coll = $this->collections->findById($collectionId);
+		$row = $coll === null ? null : $this->members->findMember($collectionId, $uid);
+		if ($coll === null || (int)$coll->getTombstone() === 1 || $row === null
+			|| $row->getStatus() === 'removed' || $this->isExpired($row)) {
+			throw self::notFound();
+		}
+		return ['collection' => $coll, 'member' => $row];
+	}
+
+	// ── create / list ─────────────────────────────────────────────────────
+
+	/**
+	 * @param array<string,mixed> $params {name_ct, wrapped_ck, idempotency_key?}
+	 * @return array{collection:CollectionEntity,member:CollMemberEntity,replayed:bool}
+	 */
+	public function createCollection(string $uid, array $params, ?string $ip): array
+	{
+		[, $nameCt] = VaultKeyService::pickParam($params, 'name_ct', 'nameCt');
+		if (!is_string($nameCt) || $nameCt === '') {
+			throw new VaultException('validation_failed', 'Missing or invalid field: name_ct', 422);
+		}
+		VaultKeyService::assertValidEnvelope($nameCt, 'name_ct');
+		[, $wrappedCk] = VaultKeyService::pickParam($params, 'wrapped_ck', 'wrappedCk');
+		if (!is_string($wrappedCk) || $wrappedCk === '') {
+			throw new VaultException('validation_failed', 'Missing or invalid field: wrapped_ck', 422);
+		}
+		VaultKeyService::assertValidSealEnvelope($wrappedCk, 'wrapped_ck');
+
+		[, $idemRaw] = VaultKeyService::pickParam($params, 'idempotency_key', 'idempotencyKey');
+		$idemKey = is_string($idemRaw) && $idemRaw !== '' && strlen($idemRaw) <= 64 ? $idemRaw : null;
+		if ($idemKey !== null) {
+			$existing = $this->collections->findByIdemKey($uid, $idemKey);
+			if ($existing !== null && (int)$existing->getTombstone() !== 1) {
+				$member = $this->members->findMember((int)$existing->getId(), $uid);
+				if ($member !== null) {
+					return ['collection' => $existing, 'member' => $member, 'replayed' => true];
+				}
+			}
+		}
+
+		$now = self::now();
+		$coll = new CollectionEntity();
+		$coll->setNameCt($nameCt);
+		$coll->setKeyVersion(1);
+		$coll->setCreatedBy($uid);
+		$coll->setRotationPending(0);
+		$coll->setIdemKey($idemKey);
+		$coll->setTombstone(0);
+		$coll->setDeletedAt(null);
+		$coll->setCreatedAt($now);
+		$coll->setUpdatedAt($now);
+		$coll = $this->collections->insert($coll);
+
+		$member = new CollMemberEntity();
+		$member->setCollectionId((int)$coll->getId());
+		$member->setUid($uid);
+		$member->setRole('manager');
+		$member->setWrappedCk($wrappedCk);
+		$member->setStatus('active');
+		$member->setSource('direct');
+		$member->setAddedBy($uid);
+		$member->setExpiresAt(null);
+		$member->setVersion(1);
+		$member->setCreatedAt($now);
+		$member->setAckedAt($now);
+		$member->setUpdatedAt($now);
+		$member = $this->members->insert($member);
+
+		$this->audit->record($uid, 'coll_create', (string)$coll->getId(), $ip);
+		return ['collection' => $coll, 'member' => $member, 'replayed' => false];
+	}
+
+	/**
+	 * My memberships (pending + active) with collection envelope data.
+	 * Group links are included for collections the caller manages.
+	 *
+	 * @return list<array<string,mixed>>
+	 */
+	public function listForUser(string $uid): array
+	{
+		$out = [];
+		foreach ($this->members->findForUser($uid) as $row) {
+			if ($this->isExpired($row)) {
+				continue;
+			}
+			$coll = $this->collections->findById((int)$row->getCollectionId());
+			if ($coll === null || (int)$coll->getTombstone() === 1) {
+				continue;
+			}
+			$role = $this->effectiveRole((int)$coll->getId(), $uid) ?? $row->getRole();
+			$entry = self::serializeMembership($coll, $row, $role);
+			if ($row->getStatus() === 'active' && self::roleRank($role) >= self::roleRank('manager')) {
+				$entry['groups'] = array_map(
+					static fn (CollGroupEntity $g): array => ['gid' => $g->getGid(), 'role' => $g->getRole()],
+					$this->groups->findByCollection((int)$coll->getId()),
+				);
+				$entry['members'] = array_map(
+					fn (CollMemberEntity $m): array => $this->serializeMemberRow($m),
+					$this->members->findByCollection((int)$coll->getId()),
+				);
+			}
+			$out[] = $entry;
+		}
+		return $out;
+	}
+
+	/** Member roster for editor+ (wrap fulfillment VC-09, management VC-10). */
+	/**
+	 * Manager audit view (VC-10): grant/revoke/rotate history for one
+	 * collection. Metadata only — actions, actors, timestamps; audit
+	 * rows never carry payload secrets (SEC-B02 hashes IPs).
+	 */
+	public function listAudit(string $uid, int $collectionId): array
+	{
+		$this->assertActiveRole($uid, $collectionId, 'manager');
+		$rows = $this->audit->forCollection($collectionId);
+		$out = [];
+		foreach ($rows as $row) {
+			$out[] = [
+				'action' => $row->getAction(),
+				'actor_uid' => $row->getUid(),
+				'created_at' => $row->getCreatedAt()?->format('c'),
+			];
+		}
+		return ['activity' => $out];
+	}
+
+	public function listMembers(string $uid, int $collectionId): array
+	{
+		$this->assertActiveRole($uid, $collectionId, 'editor');
+		return [
+			'members' => array_map(
+				fn (CollMemberEntity $m): array => $this->serializeMemberRow($m),
+				$this->members->findByCollection($collectionId),
+			),
+			'groups' => array_map(
+				static fn (CollGroupEntity $g): array => ['gid' => $g->getGid(), 'role' => $g->getRole()],
+				$this->groups->findByCollection($collectionId),
+			),
+		];
+	}
+
+	// ── rename / delete ───────────────────────────────────────────────────
+
+	public function rename(string $uid, int $collectionId, array $params, ?string $ip): CollectionEntity
+	{
+		['collection' => $coll] = $this->assertActiveRole($uid, $collectionId, 'manager');
+		[, $nameCt] = VaultKeyService::pickParam($params, 'name_ct', 'nameCt');
+		if (!is_string($nameCt) || $nameCt === '') {
+			throw new VaultException('validation_failed', 'Missing or invalid field: name_ct', 422);
+		}
+		VaultKeyService::assertValidEnvelope($nameCt, 'name_ct');
+		$coll->setNameCt($nameCt);
+		$coll->setUpdatedAt(self::now());
+		$this->collections->update($coll);
+		$this->audit->record($uid, 'coll_rename', (string)$collectionId, $ip);
+		return $coll;
+	}
+
+	public function deleteCollection(string $uid, int $collectionId, ?string $ip): CollectionEntity
+	{
+		['collection' => $coll] = $this->assertActiveRole($uid, $collectionId, 'manager');
+		$this->tombstoneCollection($coll);
+		$this->audit->record($uid, 'coll_delete', (string)$collectionId, $ip);
+		return $coll;
+	}
+
+	/** Tombstone collection + all items (30 d grace, then purge). */
+	private function tombstoneCollection(CollectionEntity $coll): void
+	{
+		$now = self::now();
+		foreach ($this->items->findByCollection((int)$coll->getId()) as $item) {
+			if ((int)$item->getTombstone() === 1) {
+				continue;
+			}
+			$expected = (int)$item->getVersion();
+			$item->setTombstone(1);
+			$item->setDeletedAt($now);
+			$item->setVersion($expected + 1);
+			$item->setUpdatedAt($now);
+			$this->items->updateCas($item, $expected); // race loser already tombstoned it
+		}
+		$coll->setTombstone(1);
+		$coll->setDeletedAt($now);
+		$coll->setUpdatedAt($now);
+		$this->collections->update($coll);
+	}
+
+	// ── members ───────────────────────────────────────────────────────────
+
+	private function parseRole(mixed $raw, string $default): string
+	{
+		if ($raw === null || $raw === '') {
+			return $default;
+		}
+		if (!is_string($raw) || !in_array($raw, self::ROLES, true)) {
+			throw new VaultException('validation_failed', 'Invalid role', 422);
+		}
+		return $raw;
+	}
+
+	private function parseExpiry(mixed $raw): ?\DateTime
+	{
+		if ($raw === null || $raw === '') {
+			return null;
+		}
+		if (!is_string($raw)) {
+			throw new VaultException('validation_failed', 'Invalid expires_at', 422);
+		}
+		try {
+			$dt = new \DateTime($raw, new \DateTimeZone('UTC'));
+		} catch (\Throwable) {
+			throw new VaultException('validation_failed', 'Invalid expires_at', 422);
+		}
+		if ($dt <= self::now()) {
+			throw new VaultException('validation_failed', 'expires_at must be in the future', 422);
+		}
+		return $dt;
+	}
+
+	/**
+	 * Manager adds a member → pending row, wrapped_ck NULL (fulfilled
+	 * by a member client ceremony, VC-09). Resurrects removed rows.
+	 *
+	 * @return array<string,mixed>
+	 */
+	public function addMember(string $actor, int $collectionId, array $params, ?string $ip): array
+	{
+		$this->assertActiveRole($actor, $collectionId, 'manager');
+		[, $target] = VaultKeyService::pickParam($params, 'uid');
+		if (!is_string($target) || $target === '' || $this->userManager->get($target) === null) {
+			throw new VaultException('validation_failed', 'Unknown user', 422);
+		}
+		$role = $this->parseRole($params['role'] ?? null, 'viewer');
+		[, $expRaw] = VaultKeyService::pickParam($params, 'expires_at', 'expiresAt');
+		$expiresAt = $this->parseExpiry($expRaw);
+
+		$row = $this->members->findMember($collectionId, $target);
+		if ($row !== null && $row->getStatus() !== 'removed') {
+			throw new VaultException('member_exists', 'User is already a member of this collection', 409);
+		}
+		$now = self::now();
+		if ($row === null) {
+			$row = new CollMemberEntity();
+			$row->setCollectionId($collectionId);
+			$row->setUid($target);
+			$row->setCreatedAt($now);
+			$row->setVersion(1);
+		} else {
+			$row->setVersion((int)$row->getVersion() + 1);
+		}
+		$row->setRole($role);
+		$row->setWrappedCk(null);
+		$row->setStatus('pending');
+		$row->setSource('direct');
+		$row->setAddedBy($actor);
+		$row->setExpiresAt($expiresAt);
+		$row->setAckedAt(null);
+		$row->setUpdatedAt($now);
+		$row = $row->getId() === null ? $this->members->insert($row) : $this->members->update($row);
+
+		$this->audit->record($actor, 'member_add', (string)$collectionId, $ip);
+		$out = $this->serializeMemberRow($row);
+		$out['pubkey_pending'] = $this->vaultKeys->pubkeyFor($target) === null;
+		return $out;
+	}
+
+	/**
+	 * Remove a member (manager+) or leave (self). Last-manager removal
+	 * is blocked; removal of an active/wrapped member flags rotation.
+	 */
+	public function removeMember(string $actor, int $collectionId, string $target, ?string $ip): void
+	{
+		$coll = $this->collections->findById($collectionId);
+		if ($coll === null || (int)$coll->getTombstone() === 1) {
+			throw self::notFound();
+		}
+		$row = $this->members->findMember($collectionId, $target);
+		if ($row === null || $row->getStatus() === 'removed') {
+			throw self::notFound();
+		}
+		if ($target !== $actor) {
+			$this->assertActiveRole($actor, $collectionId, 'manager');
+		} elseif ($this->effectiveRole($collectionId, $actor) === null) {
+			throw self::notFound();
+		}
+
+		if ($row->getStatus() === 'active'
+			&& self::roleRank($this->effectiveRole($collectionId, $target) ?? $row->getRole()) >= self::roleRank('manager')
+			&& $this->members->countActiveManagers($collectionId, $target) === 0) {
+			throw new VaultException('last_manager', 'Promote another manager before removing the last one', 409);
+		}
+
+		$hadWrap = $row->getWrappedCk() !== null;
+		$wasActive = $row->getStatus() === 'active';
+		$row->setStatus('removed');
+		$row->setWrappedCk(null);
+		$row->setVersion((int)$row->getVersion() + 1);
+		$row->setUpdatedAt(self::now());
+		$this->members->update($row);
+
+		if ($wasActive || $hadWrap) {
+			$coll->setRotationPending(1);
+			$coll->setUpdatedAt(self::now());
+			$this->collections->update($coll);
+		}
+		$this->audit->record($actor, 'member_remove', (string)$collectionId, $ip);
+		if ($hadWrap) {
+			$this->audit->record($actor, 'wrap_revoked', (string)$collectionId, $ip);
+		}
+		$this->evaluateLastMember($coll);
+	}
+
+	private function evaluateLastMember(CollectionEntity $coll): void
+	{
+		if ($this->members->countActiveMembers((int)$coll->getId()) === 0) {
+			$this->tombstoneCollection($coll);
+		}
+	}
+
+	public function setMemberRole(string $actor, int $collectionId, string $target, array $params, ?string $ip): CollMemberEntity
+	{
+		$this->assertActiveRole($actor, $collectionId, 'manager');
+		$row = $this->members->findMember($collectionId, $target);
+		if ($row === null || $row->getStatus() === 'removed') {
+			throw self::notFound();
+		}
+		$role = $this->parseRole($params['role'] ?? null, 'viewer');
+		$current = $this->effectiveRole($collectionId, $target) ?? $row->getRole();
+		if ($row->getStatus() === 'active'
+			&& self::roleRank($current) >= self::roleRank('manager')
+			&& self::roleRank($role) < self::roleRank('manager')
+			&& $this->members->countActiveManagers($collectionId, $target) === 0) {
+			throw new VaultException('last_manager', 'Promote another manager before demoting the last one', 409);
+		}
+		$row->setRole($role);
+		$row->setVersion((int)$row->getVersion() + 1);
+		$row->setUpdatedAt(self::now());
+		$row = $this->members->update($row);
+		$this->audit->record($actor, 'member_role', (string)$collectionId, $ip);
+		return $row;
+	}
+
+	public function setMemberExpiry(string $actor, int $collectionId, string $target, array $params, ?string $ip): CollMemberEntity
+	{
+		$this->assertActiveRole($actor, $collectionId, 'manager');
+		$row = $this->members->findMember($collectionId, $target);
+		if ($row === null || $row->getStatus() === 'removed') {
+			throw self::notFound();
+		}
+		[, $expRaw] = VaultKeyService::pickParam($params, 'expires_at', 'expiresAt');
+		$row->setExpiresAt($this->parseExpiry($expRaw));
+		$row->setVersion((int)$row->getVersion() + 1);
+		$row->setUpdatedAt(self::now());
+		$row = $this->members->update($row);
+		$this->audit->record($actor, 'member_role', (string)$collectionId, $ip);
+		return $row;
+	}
+
+	// ── wrap handover + ack (VC-09 ceremony server legs) ──────────────────
+
+	/**
+	 * Editor+ submits a CK seal for a pending member. The server
+	 * cannot validate the seal against the pubkey; the recipient's
+	 * ack is the acceptance proof. Stale key_version → 409 refetch.
+	 */
+	public function submitWrap(string $actor, int $collectionId, array $params, ?string $ip): CollMemberEntity
+	{
+		['collection' => $coll] = $this->assertActiveRole($actor, $collectionId, 'editor');
+		[, $target] = VaultKeyService::pickParam($params, 'uid');
+		if (!is_string($target) || $target === '') {
+			throw new VaultException('validation_failed', 'Missing or invalid field: uid', 422);
+		}
+		$row = $this->members->findMember($collectionId, $target);
+		if ($row === null || $row->getStatus() === 'removed') {
+			throw self::notFound();
+		}
+		if ($row->getStatus() !== 'pending') {
+			throw new VaultException('wrap_not_pending', 'Member already holds the collection key', 409);
+		}
+		[, $keyVersion] = VaultKeyService::pickParam($params, 'key_version', 'keyVersion');
+		if (!is_int($keyVersion) || $keyVersion !== (int)$coll->getKeyVersion()) {
+			throw new VaultException('key_version_conflict', 'Collection key has rotated — refetch and re-seal', 409);
+		}
+		[, $wrappedCk] = VaultKeyService::pickParam($params, 'wrapped_ck', 'wrappedCk');
+		if (!is_string($wrappedCk) || $wrappedCk === '') {
+			throw new VaultException('validation_failed', 'Missing or invalid field: wrapped_ck', 422);
+		}
+		VaultKeyService::assertValidSealEnvelope($wrappedCk, 'wrapped_ck');
+		if ($this->vaultKeys->pubkeyFor($target) === null) {
+			throw new VaultException('pubkey_not_found', 'Recipient has no VaultCheck pubkey yet', 404);
+		}
+		$row->setWrappedCk($wrappedCk);
+		$row->setVersion((int)$row->getVersion() + 1);
+		$row->setUpdatedAt(self::now());
+		$row = $this->members->update($row);
+		$this->audit->record($actor, 'wrap_fulfilled', (string)$collectionId, $ip);
+		return $row;
+	}
+
+	/** Recipient acknowledges a fulfilled wrap → active (VC-08 ack gate). */
+	public function ack(string $uid, int $collectionId, ?string $ip): CollMemberEntity
+	{
+		['member' => $row] = $this->ownMembership($uid, $collectionId);
+		if ($row->getStatus() === 'active') {
+			return $row; // idempotent
+		}
+		if ($row->getWrappedCk() === null) {
+			throw new VaultException('wrap_not_ready', 'No key handover has arrived yet', 409);
+		}
+		$now = self::now();
+		$row->setStatus('active');
+		$row->setAckedAt($now);
+		$row->setVersion((int)$row->getVersion() + 1);
+		$row->setUpdatedAt($now);
+		$row = $this->members->update($row);
+		$this->audit->record($uid, 'member_ack', (string)$collectionId, $ip);
+		return $row;
+	}
+
+	// ── group linkage (VC-09) ─────────────────────────────────────────────
+
+	public function linkGroup(string $actor, int $collectionId, array $params, ?string $ip): CollGroupEntity
+	{
+		$this->assertActiveRole($actor, $collectionId, 'manager');
+		[, $gid] = VaultKeyService::pickParam($params, 'gid');
+		if (!is_string($gid) || $gid === '' || !$this->groupManager->groupExists($gid)) {
+			throw new VaultException('validation_failed', 'Unknown group', 422);
+		}
+		$role = $this->parseRole($params['role'] ?? null, 'viewer');
+		$link = $this->groups->findLink($collectionId, $gid);
+		if ($link === null) {
+			$link = new CollGroupEntity();
+			$link->setCollectionId($collectionId);
+			$link->setGid($gid);
+			$link->setCreatedAt(self::now());
+			$link = $this->groups->insert($link);
+		}
+		$link->setRole($role);
+		$link->setAddedBy($actor);
+		$link = $this->groups->update($link);
+		$this->syncGroupMembers($collectionId, $gid, $role, $actor);
+		$this->audit->record($actor, 'coll_group_link', (string)$collectionId, $ip);
+		return $link;
+	}
+
+	public function unlinkGroup(string $actor, int $collectionId, string $gid, ?string $ip): void
+	{
+		$this->assertActiveRole($actor, $collectionId, 'manager');
+		$link = $this->groups->findLink($collectionId, $gid);
+		if ($link === null) {
+			throw self::notFound();
+		}
+		$this->groups->delete($link);
+		$this->revokeGroupRows($collectionId, $gid);
+		$this->audit->record($actor, 'coll_group_unlink', (string)$collectionId, $ip);
+	}
+
+	/** Create/refresh pending group-sourced rows for current group members. */
+	private function syncGroupMembers(int $collectionId, string $gid, string $role, string $addedBy): void
+	{
+		$group = $this->groupManager->get($gid);
+		if ($group === null) {
+			return;
+		}
+		$now = self::now();
+		foreach ($group->getUsers() as $user) {
+			$uid = $user->getUID();
+			$row = $this->members->findMember($collectionId, $uid);
+			if ($row !== null && $row->getSource() === 'direct' && $row->getStatus() !== 'removed') {
+				continue; // direct membership kept (effective role = max)
+			}
+			if ($row === null) {
+				$row = new CollMemberEntity();
+				$row->setCollectionId($collectionId);
+				$row->setUid($uid);
+				$row->setCreatedAt($now);
+				$row->setVersion(1);
+			} elseif ($row->getStatus() === 'removed') {
+				$row->setVersion((int)$row->getVersion() + 1);
+			} else {
+				continue; // already a group member (active/pending keeps wrap)
+			}
+			$row->setRole($role);
+			$row->setWrappedCk(null);
+			$row->setStatus('pending');
+			$row->setSource('group');
+			$row->setAddedBy($addedBy);
+			$row->setAckedAt(null);
+			$row->setUpdatedAt($now);
+			if ($row->getId() === null) {
+				$this->members->insert($row);
+			} else {
+				$this->members->update($row);
+			}
+		}
+	}
+
+	/** Flip group-sourced rows (one group) to removed + rotation flag. */
+	private function revokeGroupRows(int $collectionId, string $gid): void
+	{
+		$group = $this->groupManager->get($gid);
+		$now = self::now();
+		$needRotation = false;
+		foreach ($this->members->findGroupRows($collectionId) as $row) {
+			// Only rows whose membership came from THIS group leave; a
+			// row sourced by another group keeps its path in.
+			if ($group !== null && $group->getUsers() !== []) {
+				$inGroup = false;
+				foreach ($group->getUsers() as $u) {
+					if ($u->getUID() === $row->getUid()) {
+						$inGroup = true;
+						break;
+					}
+				}
+				if (!$inGroup) {
+					continue;
+				}
+			}
+			$coll = $this->collections->findById($collectionId);
+			if ($coll === null || (int)$coll->getTombstone() === 1) {
+				return;
+			}
+			$needRotation = $needRotation || $row->getStatus() === 'active' || $row->getWrappedCk() !== null;
+			$row->setStatus('removed');
+			$row->setWrappedCk(null);
+			$row->setVersion((int)$row->getVersion() + 1);
+			$row->setUpdatedAt($now);
+			$this->members->update($row);
+		}
+		if ($needRotation) {
+			$coll = $this->collections->findById($collectionId);
+			if ($coll !== null) {
+				$coll->setRotationPending(1);
+				$coll->setUpdatedAt($now);
+				$this->collections->update($coll);
+			}
+		}
+	}
+
+	/**
+	 * Group-event sync entry points (called by the listener AFTER its
+	 * IManager cross-check, SEC-A03 — payloads are never trusted here).
+	 */
+	public function applyGroupJoin(string $uid, string $gid): void
+	{
+		foreach ($this->groups->findByGid($gid) as $link) {
+			$collId = (int)$link->getCollectionId();
+			$coll = $this->collections->findById($collId);
+			if ($coll === null || (int)$coll->getTombstone() === 1) {
+				continue;
+			}
+			$row = $this->members->findMember($collId, $uid);
+			if ($row !== null && $row->getStatus() !== 'removed') {
+				continue; // direct or existing group membership stands
+			}
+			$now = self::now();
+			$isNew = $row === null;
+			if ($isNew) {
+				$row = new CollMemberEntity();
+				$row->setCollectionId($collId);
+				$row->setUid($uid);
+				$row->setCreatedAt($now);
+				$row->setVersion(1);
+			} else {
+				$row->setVersion((int)$row->getVersion() + 1);
+			}
+			$row->setRole($link->getRole());
+			$row->setWrappedCk(null);
+			$row->setStatus('pending');
+			$row->setSource('group');
+			$row->setAddedBy(null);
+			$row->setExpiresAt(null);
+			$row->setAckedAt(null);
+			$row->setUpdatedAt($now);
+			if ($isNew) {
+				$this->members->insert($row);
+			} else {
+				$this->members->update($row);
+			}
+		}
+	}
+
+	public function applyGroupLeave(string $uid, string $gid): void
+	{
+		foreach ($this->groups->findByGid($gid) as $link) {
+			$collId = (int)$link->getCollectionId();
+			$row = $this->members->findMember($collId, $uid);
+			if ($row === null || $row->getSource() !== 'group' || $row->getStatus() === 'removed') {
+				continue;
+			}
+			$needRotation = $row->getStatus() === 'active' || $row->getWrappedCk() !== null;
+			$row->setStatus('removed');
+			$row->setWrappedCk(null);
+			$row->setVersion((int)$row->getVersion() + 1);
+			$row->setUpdatedAt(self::now());
+			$this->members->update($row);
+			if ($needRotation) {
+				$coll = $this->collections->findById($collId);
+				if ($coll !== null && (int)$coll->getTombstone() !== 1) {
+					$coll->setRotationPending(1);
+					$coll->setUpdatedAt(self::now());
+					$this->collections->update($coll);
+				}
+			}
+		}
+	}
+
+	/** NC group deleted → treated as all-removed for its links (VC-09). */
+	public function applyGroupDeleted(string $gid): void
+	{
+		foreach ($this->groups->findByGid($gid) as $link) {
+			$collId = (int)$link->getCollectionId();
+			$this->groups->delete($link);
+			$now = self::now();
+			$needRotation = false;
+			foreach ($this->members->findGroupRows($collId) as $row) {
+				$needRotation = $needRotation || $row->getStatus() === 'active' || $row->getWrappedCk() !== null;
+				$row->setStatus('removed');
+				$row->setWrappedCk(null);
+				$row->setVersion((int)$row->getVersion() + 1);
+				$row->setUpdatedAt($now);
+				$this->members->update($row);
+			}
+			if ($needRotation) {
+				$coll = $this->collections->findById($collId);
+				if ($coll !== null && (int)$coll->getTombstone() !== 1) {
+					$coll->setRotationPending(1);
+					$coll->setUpdatedAt($now);
+					$this->collections->update($coll);
+					$this->evaluateLastMember($coll);
+				}
+			}
+		}
+	}
+
+	// ── CK rotation (VC-09, ARCH-14/16) ───────────────────────────────────
+
+	/**
+	 * Atomic rotation commit: CAS key_version, apply new member seals
+	 * and item CEK re-wraps in ONE transaction under the collection
+	 * row lock (lock order: collection before items). The server
+	 * requires wraps for exactly the active member set and item wraps
+	 * for exactly the live item set — a partial ceremony never commits.
+	 *
+	 * @param array<string,mixed> $params {base_key_version, wraps:{uid:seal}, item_wraps:{item_id:envelope}}
+	 */
+	public function rotate(string $actor, int $collectionId, array $params, ?string $ip): CollectionEntity
+	{
+		$this->assertActiveRole($actor, $collectionId, 'editor');
+		[, $baseRaw] = VaultKeyService::pickParam($params, 'base_key_version', 'baseKeyVersion');
+		if (!is_int($baseRaw)) {
+			throw new VaultException('validation_failed', 'base_key_version (int) is required', 422);
+		}
+		[, $wrapsRaw] = VaultKeyService::pickParam($params, 'wraps');
+		[, $itemWrapsRaw] = VaultKeyService::pickParam($params, 'item_wraps', 'itemWraps');
+		if (!is_array($wrapsRaw) || !is_array($itemWrapsRaw)) {
+			throw new VaultException('validation_failed', 'wraps and item_wraps objects are required', 422);
+		}
+
+		return $this->items->transaction(function () use ($actor, $collectionId, $baseRaw, $wrapsRaw, $itemWrapsRaw, $ip): CollectionEntity {
+			$this->collections->lockCollection($collectionId);
+			$coll = $this->collections->findById($collectionId);
+			if ($coll === null || (int)$coll->getTombstone() === 1) {
+				throw self::notFound();
+			}
+			if ($baseRaw !== (int)$coll->getKeyVersion()) {
+				throw new VaultException('key_version_conflict', 'Collection key has rotated — refetch and re-rotate', 409);
+			}
+
+			$activeMembers = [];
+			foreach ($this->members->findByCollection($collectionId) as $m) {
+				if ($m->getStatus() === 'active' && !$this->isExpired($m)) {
+					$activeMembers[$m->getUid()] = $m;
+				}
+			}
+			foreach (array_keys($wrapsRaw) as $uid) {
+				if (!isset($activeMembers[(string)$uid])) {
+					throw new VaultException('validation_failed', 'Wrap for non-active member', 422);
+				}
+			}
+			if (count($wrapsRaw) !== count($activeMembers)) {
+				throw new VaultException('rotation_incomplete', 'Rotation must seal the new key to every active member', 422);
+			}
+			foreach ($wrapsRaw as $uid => $seal) {
+				if (!is_string($seal)) {
+					throw new VaultException('validation_failed', 'Invalid wrap seal', 422);
+				}
+				VaultKeyService::assertValidSealEnvelope($seal, 'wraps.' . $uid);
+			}
+
+			$liveItemIds = $this->items->findActiveItemIdsByCollection($collectionId);
+			$wrapIds = array_map(strval(...), array_keys($itemWrapsRaw));
+			$sortedA = $liveItemIds;
+			$sortedB = $wrapIds;
+			sort($sortedA);
+			sort($sortedB);
+			if ($sortedA !== $sortedB) {
+				throw new VaultException('rotation_incomplete', 'Rotation must re-wrap every live item', 422);
+			}
+			foreach ($itemWrapsRaw as $itemId => $env) {
+				if (!is_string($env)) {
+					throw new VaultException('validation_failed', 'Invalid item wrap', 422);
+				}
+				VaultKeyService::assertValidEnvelope($env, 'item_wraps.' . $itemId, VaultKeyService::WRAPPED_KEY_BYTES);
+			}
+
+			$now = self::now();
+			foreach ($wrapsRaw as $uid => $seal) {
+				$m = $activeMembers[(string)$uid];
+				$m->setWrappedCk($seal);
+				$m->setVersion((int)$m->getVersion() + 1);
+				$m->setUpdatedAt($now);
+				$this->members->update($m);
+			}
+			foreach ($itemWrapsRaw as $itemId => $env) {
+				$item = $this->items->findByCollectionAndItemId($collectionId, (string)$itemId);
+				if ($item !== null) {
+					$this->items->updateWrappedCek((int)$item->getId(), $env);
+				}
+			}
+
+			$coll->setKeyVersion((int)$coll->getKeyVersion() + 1);
+			$coll->setRotationPending(0);
+			$coll->setUpdatedAt($now);
+			if (!$this->collections->updateKeyVersionCas($coll, $baseRaw)) {
+				throw new VaultException('key_version_conflict', 'Collection key has rotated — refetch and re-rotate', 409);
+			}
+			return $coll;
+		});
+	}
+
+	// ── retention + erasure helpers ───────────────────────────────────────
+
+	/** Flip expired memberships (daily job leg); sets rotation flags. */
+	public function expireDueMemberships(): int
+	{
+		$now = self::now();
+		$collIds = $this->members->expireDue($now);
+		foreach ($collIds as $collId) {
+			$coll = $this->collections->findById($collId);
+			if ($coll !== null && (int)$coll->getTombstone() !== 1) {
+				$coll->setRotationPending(1);
+				$coll->setUpdatedAt($now);
+				$this->collections->update($coll);
+			}
+		}
+		return count($collIds);
+	}
+
+	/**
+	 * User-deletion leg (VC-02): evaluate last-member/last-manager
+	 * consequences, flag rotation where the deleted user held a wrap,
+	 * then delete their membership rows. Collections they managed
+	 * keep living under remaining members.
+	 */
+	public function eraseUserMemberships(string $uid): void
+	{
+		$affected = [];
+		foreach ($this->members->findAllByUid($uid) as $row) {
+			$collId = (int)$row->getCollectionId();
+			$affected[$collId] = true;
+			$coll = $this->collections->findById($collId);
+			$wasHolder = $row->getStatus() === 'active' || $row->getWrappedCk() !== null;
+			if ($coll !== null && (int)$coll->getTombstone() !== 1 && $wasHolder) {
+				$coll->setRotationPending(1);
+				$coll->setUpdatedAt(self::now());
+				$this->collections->update($coll);
+			}
+		}
+		$this->members->deleteByUid($uid);
+		// Collections whose last active member was the deleted user:
+		// their ciphertext is unreadable now — tombstone path (30 d).
+		foreach (array_keys($affected) as $collId) {
+			$coll = $this->collections->findById($collId);
+			if ($coll !== null && (int)$coll->getTombstone() !== 1) {
+				$this->evaluateLastMember($coll);
+			}
+		}
+	}
+
+	// ── serialization ─────────────────────────────────────────────────────
+
+	/** @return array<string,mixed> */
+	public static function serializeMembership(CollectionEntity $coll, CollMemberEntity $row, string $effectiveRole): array
+	{
+		$fmt = static fn (?\DateTime $dt): ?string => $dt?->format(DATE_ATOM);
+		return [
+			'collection_id' => (int)$coll->getId(),
+			'name_ct' => $coll->getNameCt(),
+			'key_version' => (int)$coll->getKeyVersion(),
+			'rotation_pending' => (int)$coll->getRotationPending() === 1,
+			'role' => $effectiveRole,
+			'status' => $row->getStatus(),
+			'source' => $row->getSource(),
+			'wrapped_ck' => $row->getWrappedCk(),
+			'expires_at' => $fmt($row->getExpiresAt()),
+			'created_at' => $fmt($coll->getCreatedAt()),
+			'acked_at' => $fmt($row->getAckedAt()),
+			'member_since' => $fmt($row->getCreatedAt()),
+		];
+	}
+
+	/** @return array<string,mixed> */
+	public function serializeMemberRow(CollMemberEntity $m): array
+	{
+		$fmt = static fn (?\DateTime $dt): ?string => $dt?->format(DATE_ATOM);
+		$user = $this->userManager->get($m->getUid());
+		return [
+			'uid' => $m->getUid(),
+			'display_name' => $user?->getDisplayName() ?? $m->getUid(),
+			'role' => $m->getRole(),
+			'effective_role' => $this->effectiveRole((int)$m->getCollectionId(), $m->getUid()) ?? $m->getRole(),
+			'status' => $m->getStatus(),
+			'source' => $m->getSource(),
+			'has_wrap' => $m->getWrappedCk() !== null,
+			'expires_at' => $fmt($m->getExpiresAt()),
+			'created_at' => $fmt($m->getCreatedAt()),
+			'acked_at' => $fmt($m->getAckedAt()),
+		];
+	}
+}

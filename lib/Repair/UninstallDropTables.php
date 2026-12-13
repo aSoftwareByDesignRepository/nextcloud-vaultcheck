@@ -26,6 +26,10 @@ final class UninstallDropTables implements IRepairStep
 
 	/** Every table this app has ever created across all migrations. */
 	public const TABLES = [
+		'vc_item_rev',
+		'vc_coll_member',
+		'vc_coll_group',
+		'vc_collection',
 		'vc_audit',
 		'vc_item',
 		'vc_unlock',
