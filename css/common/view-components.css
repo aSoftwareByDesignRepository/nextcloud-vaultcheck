@@ -1,0 +1,310 @@
+/*
+ * Check family — view components (canonical, vc-templated).
+ * Implements DESIGN-SYSTEM §3.2 badges, §3.4 callouts, §3.5 stat tiles,
+ * §3.6b filter panels (recipe A), §3.6c quick-filter pills (recipe B),
+ * §3.7 table card-rows, §3.8 empty/loading, §3.11 pagination.
+ *
+ * Every var() carries a literal fallback so the pack still renders sanely
+ * in an app whose token layer is thinner than §1 requires.
+ */
+
+/* ---------- §3.5 Stat strip / tiles ---------- */
+.vc-stat-strip {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(11rem, 100%), 1fr));
+	gap: var(--vc-space-3, 12px);
+	margin: 0 0 var(--vc-space-5, 24px);
+}
+.vc-stat-tile {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1, 4px);
+	padding: var(--vc-space-3, 12px) var(--vc-space-4, 16px);
+	background: var(--vc-bg-card, var(--color-main-background));
+	border: 1px solid var(--vc-border, var(--color-border));
+	border-inline-start: 3px solid var(--vc-border-strong, var(--color-border-maxcontrast));
+	border-radius: var(--vc-radius-md, 12px);
+	color: var(--vc-text, var(--color-main-text));
+	text-decoration: none;
+}
+a.vc-stat-tile:hover, a.vc-stat-tile:focus-visible,
+button.vc-stat-tile:hover, button.vc-stat-tile:focus-visible {
+	background: var(--color-background-hover);
+}
+.vc-stat-tile--primary { border-inline-start-color: var(--color-primary-element); }
+.vc-stat-tile--success { border-inline-start-color: var(--color-success-text, var(--color-success)); }
+.vc-stat-tile--warning { border-inline-start-color: var(--color-warning-text, var(--color-warning)); }
+.vc-stat-tile--danger  { border-inline-start-color: var(--vc-danger-fill, var(--color-error)); }
+.vc-stat-tile__label {
+	font-size: var(--vc-fs-xs, 0.75rem);
+	font-weight: 700;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+}
+.vc-stat-tile__value {
+	font-size: clamp(1.25rem, 2vw, 1.6rem);
+	font-weight: 700;
+	font-variant-numeric: var(--vc-tab-num, tabular-nums);
+	line-height: var(--vc-line-tight, 1.2);
+}
+.vc-stat-tile__meta { font-size: var(--vc-fs-xs, 0.75rem); color: var(--vc-muted, var(--color-text-maxcontrast)); }
+
+/* ---------- Card grid ---------- */
+.vc-card-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+	gap: var(--vc-space-4, 16px);
+	margin: 0 0 var(--vc-space-4, 16px);
+}
+
+/* ---------- §3.6b Filter panel — recipe A ---------- */
+.vc-filter-panel {
+	background: var(--vc-bg-card, var(--color-main-background));
+	border: 1px solid var(--vc-border, var(--color-border));
+	border-inline-start: 4px solid var(--color-primary-element);
+	border-radius: var(--vc-radius-md, 12px);
+	padding: 0;
+	margin: 0 0 var(--vc-space-4, 16px);
+	overflow: hidden;
+}
+.vc-filter-panel[hidden] { display: none !important; }
+.vc-filter-panel__head {
+	background: var(--vc-bg-soft, var(--color-background-dark));
+	border-bottom: 1px solid var(--vc-border, var(--color-border));
+	padding: var(--vc-space-3, 12px) var(--vc-space-5, 24px);
+}
+.vc-filter-panel__head > h2,
+.vc-filter-panel__head > h3 {
+	margin: 0;
+	font-size: var(--vc-fs-lg, 1.125rem);
+	font-weight: 600;
+}
+.vc-filter-panel__intro {
+	margin: var(--vc-space-1, 4px) 0 0;
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+	font-size: var(--vc-fs-sm, 0.875rem);
+	max-width: 65ch;
+}
+.vc-filter-panel__body { padding: var(--vc-space-4, 16px) var(--vc-space-5, 24px); }
+.vc-filter-panel__form { margin: 0; }
+.vc-filter-grid {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(13rem, 100%), 1fr));
+	gap: var(--vc-space-3, 12px);
+	align-items: end;
+}
+/* Single-search variant: one wide field, actions beside it — never an
+   empty 4-column grid (DS §3.6b do/don't). */
+.vc-filter-grid--search { grid-template-columns: minmax(min(16rem, 100%), 28rem) auto; }
+.vc-filter-field { display: flex; flex-direction: column; gap: var(--vc-space-1, 4px); min-width: 0; }
+.vc-filter-field__label {
+	font-size: var(--vc-fs-sm, 0.875rem);
+	font-weight: 600;
+	color: var(--vc-text, var(--color-main-text));
+}
+.vc-filter-field__control { display: flex; min-width: 0; }
+.vc-filter-field__control > :is(input, select) { flex: 1 1 auto; min-width: 0; width: 100%; }
+.vc-filter-field--actions { flex-direction: row; gap: var(--vc-space-2, 8px); align-items: flex-end; }
+/* Filter controls are interactive targets (DS §3.6.0): touch height +
+   real control border, regardless of whether the app's form scope hits. */
+#app-content .vc-filter-panel :is(input, select, textarea):not([type='checkbox'], [type='radio'], [type='hidden'], [type='range'], [type='file']) {
+	min-height: var(--vc-touch, 44px);
+	border-color: var(--vc-form-border, var(--color-border-maxcontrast));
+}
+@media (max-width: 768.98px) {
+	.vc-filter-grid--search { grid-template-columns: 1fr; }
+	.vc-filter-field--actions { flex-direction: column; align-items: stretch; }
+	.vc-filter-field--actions > * { width: 100%; }
+	.vc-filter-panel__head, .vc-filter-panel__body { padding-inline: var(--vc-space-4, 16px); }
+}
+
+/* ---------- §3.6c recipe B — quick-filter pills ---------- */
+.vc-quick-filters {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-3, 12px);
+	flex-wrap: wrap;
+	margin: 0 0 var(--vc-space-4, 16px);
+}
+.vc-quick-filters__label {
+	font-size: var(--vc-fs-sm, 0.875rem);
+	font-weight: 600;
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+}
+.vc-filter-bar { display: flex; gap: var(--vc-space-1, 4px); flex-wrap: wrap; }
+#app-content .vc-filter {
+	/* inline-flex is load-bearing: an <a>/<button> stays inline without it
+	   and the 44px min-height silently dies (WCAG 2.5.8 target size). */
+	display: inline-flex;
+	align-items: center;
+	min-height: var(--vc-touch, 44px);
+	padding: var(--vc-space-1, 4px) var(--vc-space-3, 12px);
+	border: 1px solid var(--vc-form-border, var(--color-border-maxcontrast));
+	border-radius: var(--vc-radius-pill, 999px);
+	background: var(--vc-bg-card, var(--color-main-background));
+	color: var(--vc-text, var(--color-main-text));
+	font-size: var(--vc-fs-sm, 0.875rem);
+	font-weight: 500;
+	cursor: pointer;
+}
+.vc-filter:hover { background: var(--color-background-hover); }
+/* anchors must not carry aria-pressed (axe aria-allowed-attr) — link
+   pills mark the active item with aria-current instead */
+.vc-filter[aria-pressed='true'],
+.vc-filter[aria-current='true'] {
+	background: var(--vc-tint-info, var(--color-primary-element-light));
+	border-color: var(--color-primary-element);
+	color: var(--vc-text, var(--color-main-text));
+	font-weight: 600;
+}
+
+/* ---------- §3.2 Badges / status pills (leading dot + text, never colour alone) ---------- */
+.vc-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: 6px;
+	padding: 2px var(--vc-space-2, 8px);
+	border-radius: var(--vc-radius-pill, 999px);
+	font-size: var(--vc-fs-xs, 0.75rem);
+	font-weight: 600;
+	white-space: nowrap;
+	background: var(--vc-bg-soft, var(--color-background-dark));
+	color: var(--vc-text, var(--color-main-text));
+}
+.vc-badge__dot { width: 0.5em; height: 0.5em; border-radius: 50%; background: currentColor; flex: 0 0 auto; }
+.vc-badge--success { background: var(--vc-tint-success, var(--color-background-dark)); }
+.vc-badge--success .vc-badge__dot { color: var(--color-success-text, var(--color-success)); }
+.vc-badge--warning { background: var(--vc-tint-warning, var(--color-background-dark)); }
+.vc-badge--warning .vc-badge__dot { color: var(--color-warning-text, var(--color-warning)); }
+.vc-badge--danger { background: var(--vc-tint-danger, var(--color-background-dark)); }
+.vc-badge--danger .vc-badge__dot { color: var(--vc-danger-ink, var(--color-error)); }
+.vc-badge--info { background: var(--vc-tint-info, var(--color-primary-element-light)); }
+.vc-badge--info .vc-badge__dot { color: var(--color-primary-element); }
+
+/* ---------- §3.4 Callouts ---------- */
+.vc-callout {
+	border: 1px solid var(--vc-border, var(--color-border));
+	border-inline-start: 4px solid var(--vc-border-strong, var(--color-border-maxcontrast));
+	border-radius: var(--vc-radius-md, 12px);
+	padding: var(--vc-space-4, 16px);
+	margin: 0 0 var(--vc-space-4, 16px);
+	background: var(--vc-bg-card, var(--color-main-background));
+}
+.vc-callout__title { margin: 0 0 var(--vc-space-2, 8px); font-size: var(--vc-fs-lg, 1.125rem); font-weight: 600; }
+.vc-callout--info    { border-inline-start-color: var(--color-primary-element); background: var(--vc-tint-info, var(--color-primary-element-light)); }
+.vc-callout--success { border-inline-start-color: var(--color-success-text, var(--color-success)); background: var(--vc-tint-success, var(--color-background-dark)); }
+.vc-callout--warning { border-inline-start-color: var(--color-warning-text, var(--color-warning)); background: var(--vc-tint-warning, var(--color-background-dark)); }
+.vc-callout--danger  { border-inline-start-color: var(--vc-danger-fill, var(--color-error)); background: var(--vc-tint-danger, var(--color-background-dark)); }
+
+/* ---------- List head (title + count + primary action row) ---------- */
+.vc-list-head {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-3, 12px);
+	flex-wrap: wrap;
+	margin: 0 0 var(--vc-space-3, 12px);
+}
+/* Inside a gap'd flex panel the head's own margin doubles the spacing —
+   the parent's gap already supplies the rhythm. */
+.vc-panel > .vc-list-head { margin-bottom: 0; }
+.vc-list-head__title { margin: 0; font-size: var(--vc-fs-lg, 1.125rem); font-weight: 600; }
+.vc-list-head__count { color: var(--vc-muted, var(--color-text-maxcontrast)); font-size: var(--vc-fs-sm, 0.875rem); font-variant-numeric: var(--vc-tab-num, tabular-nums); }
+.vc-list-head__actions { margin-inline-start: auto; display: flex; gap: var(--vc-space-2, 8px); flex-wrap: wrap; }
+
+/* ---------- §3.8 Empty & loading ---------- */
+.vc-empty-state { text-align: center; padding: var(--vc-space-7, 48px) var(--vc-space-4, 16px); }
+.vc-empty-state__title { margin: 0 0 var(--vc-space-2, 8px); font-size: var(--vc-fs-lg, 1.125rem); font-weight: 600; }
+.vc-empty-state__text { margin: 0 auto var(--vc-space-4, 16px); max-width: 42ch; color: var(--vc-muted, var(--color-text-maxcontrast)); }
+.vc-loading {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-2, 8px);
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+	padding: var(--vc-space-4, 16px);
+}
+.vc-loading::before {
+	content: '';
+	width: 1rem;
+	height: 1rem;
+	border-radius: 50%;
+	border: 2px solid var(--vc-border-strong, var(--color-border-maxcontrast));
+	border-top-color: var(--color-primary-element);
+	animation: vc-vc-spin 0.8s linear infinite;
+}
+@keyframes vc-vc-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) {
+	.vc-loading::before { animation: none; }
+}
+
+/* ---------- §3.11 Pagination ---------- */
+.vc-pagination {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-3, 12px);
+	margin: var(--vc-space-4, 16px) 0 0;
+}
+.vc-pagination__info { font-variant-numeric: var(--vc-tab-num, tabular-nums); color: var(--vc-muted, var(--color-text-maxcontrast)); }
+@media (max-width: 480px) {
+	.vc-pagination { flex-wrap: wrap; }
+	.vc-pagination > * { flex: 1 1 auto; }
+	.vc-pagination__info { text-align: center; order: -1; flex-basis: 100%; }
+}
+
+/* ---------- §3.7 Table → stacked card rows (mobile) ----------
+ * Add `.vc-table--cards` to a table whose `td`s carry `data-cell="Label"`.
+ * Below 768 px the table becomes a card list; each cell gets its header
+ * label back via ::before — no horizontal scroll, no clipped columns.
+ * Cells without data-cell (action columns) render label-free.
+ * The table keeps its normal scroll wrap; on desktop the modifier
+ * changes nothing. */
+@media (max-width: 768.98px) {
+	.vc-table--cards thead {
+		position: absolute;
+		width: 1px; height: 1px;
+		padding: 0; margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+	.vc-table--cards,
+	.vc-table--cards tbody { display: block; width: 100%; }
+	.vc-table--cards tr {
+		display: block;
+		border: 1px solid var(--vc-border, var(--color-border));
+		border-radius: var(--vc-radius-md, 12px);
+		padding: var(--vc-space-2, 8px) var(--vc-space-3, 12px);
+		margin-bottom: var(--vc-space-3, 12px);
+		background: var(--vc-bg-card, var(--color-main-background));
+	}
+	.vc-table--cards td {
+		display: flex;
+		justify-content: space-between;
+		align-items: center;
+		gap: var(--vc-space-3, 12px);
+		/* Long unbreakable values (uids, refs) must not force the card row
+		   wider than the viewport — core `td` nowrap must also be undone. */
+		overflow-wrap: anywhere;
+		white-space: normal;
+		padding: var(--vc-space-2, 8px) 0;
+		border: 0;
+		border-bottom: 1px solid var(--vc-border, var(--color-border));
+		text-align: end;
+	}
+	.vc-table--cards td:last-child { border-bottom: 0; }
+	.vc-table--cards td[data-cell]::before {
+		content: attr(data-cell);
+		font-weight: 600;
+		font-size: var(--vc-fs-sm, 0.875rem);
+		color: var(--vc-muted, var(--color-text-maxcontrast));
+		text-align: start;
+		flex: 0 0 auto;
+	}
+	/* Action cells (no data-cell): keep buttons right-aligned, wrap if long */
+	.vc-table--cards td:not([data-cell]) { justify-content: flex-end; flex-wrap: wrap; }
+	/* Empty-state / loading rows must not render as fake cards */
+	.vc-table--cards td[colspan] { display: block; text-align: center; }
+	.vc-table--cards td[colspan]::before { content: none; }
+}

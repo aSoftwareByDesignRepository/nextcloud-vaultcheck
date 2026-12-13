@@ -1,0 +1,55 @@
+/*
+ * VaultCheck badges — SnackCheck/AZC info pill + leading cue (WCAG 1.4.1).
+ */
+#content.app-vaultcheck .vc-badge,
+:is(#app-content.vc-app, .vc-dialog) .vc-badge {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vc-space-1, 4px);
+	min-height: 0;
+	padding: var(--vc-space-1, 4px) var(--vc-space-2, 8px);
+	font-size: var(--vc-fs-xs, 0.75rem);
+	font-weight: 700;
+	line-height: 1.35;
+	border-radius: var(--vc-radius-pill, 999px);
+	border: none;
+	background: var(--vc-tint-info);
+	color: var(--vc-text, var(--color-main-text));
+	box-sizing: border-box;
+}
+
+/* Leading dot for brand / scope pills (status badges use .vc-badge__dot) */
+#content.app-vaultcheck .vc-brand .vc-badge::before,
+#content.app-vaultcheck .vc-scope-strip__badge::before,
+#app-content.vc-app .vc-scope-strip__badge::before {
+	content: '';
+	display: inline-block;
+	width: 0.45em;
+	height: 0.45em;
+	border-radius: 50%;
+	flex-shrink: 0;
+	/* brand badge is inline-block (wraps) so flex `gap` does not apply —
+	   keep the dot off the first glyph */
+	margin-inline-end: var(--vc-space-1, 4px);
+	background: var(--vc-primary, var(--color-primary-element));
+}
+
+#content.app-vaultcheck .vc-badge--neutral,
+:is(#app-content.vc-app, .vc-dialog) .vc-badge--neutral {
+	background: var(--vc-tint-info);
+	color: var(--vc-text, var(--color-main-text));
+}
+
+#content.app-vaultcheck .vc-badge__dot,
+:is(#app-content.vc-app, .vc-dialog) .vc-badge__dot {
+	width: 0.5rem;
+	height: 0.5rem;
+	border-radius: 50%;
+	flex: 0 0 auto;
+	background: var(--color-border-maxcontrast, var(--vc-muted));
+}
+
+#content.app-vaultcheck .vc-scope-strip__badge,
+#app-content.vc-app .vc-scope-strip__badge {
+	font-size: var(--vc-fs-xs, 0.75rem);
+}

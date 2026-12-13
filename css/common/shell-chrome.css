@@ -1,0 +1,883 @@
+/* Shell chrome parity with arbeitszeitcheck (prefix dc-). */
+/* ── Skip link / live regions ─────────────────────────────── */
+.vc-skip-link {
+	min-height: var(--vc-touch, 44px);
+	position: absolute;
+	left: -9999px;
+	top: var(--vc-space-2);
+	padding: var(--vc-space-2) var(--vc-space-4);
+	background: var(--color-primary-element);
+	color: var(--color-primary-element-text);
+	border-radius: var(--vc-radius-sm);
+	z-index: 1000;
+	font-weight: 600;
+	text-decoration: none;
+}
+.vc-skip-link:focus,
+.vc-skip-link:focus-visible {
+	left: var(--vc-space-3);
+	outline: 3px solid var(--color-primary-element-text);
+	outline-offset: 2px;
+}
+
+/* ===== Skip links (AZ parity) — CRITICAL =====
+ * The nav skip link is the first child of the flex app wrapper. Without
+ * position:absolute it becomes a full-height flex column and destroys the
+ * sidebar/content layout. Hide off-screen until :focus / :focus-visible.
+ */
+#content.app-vaultcheck .skip-link,
+#content.app-vaultcheck a.vc-skip-link--nav {
+	position: absolute !important;
+	left: -9999px;
+	top: var(--vc-space-2, 8px);
+	z-index: 10000;
+	display: inline-flex;
+	align-items: center;
+	gap: 0.35rem;
+	min-height: 44px;
+	width: max-content;
+	max-width: calc(100vw - 1rem);
+	height: auto;
+	margin: 0;
+	padding: var(--vc-space-2, 8px) var(--vc-space-4, 16px);
+	flex: none;
+	align-self: flex-start;
+	box-sizing: border-box;
+	background: var(--color-primary-element);
+	color: var(--color-primary-element-text);
+	border-radius: var(--vc-radius-sm, 6px);
+	font-weight: 600;
+	text-decoration: none;
+	line-height: 1.3;
+}
+#content.app-vaultcheck .skip-link:focus,
+#content.app-vaultcheck .skip-link:focus-visible,
+#content.app-vaultcheck a.vc-skip-link--nav:focus,
+#content.app-vaultcheck a.vc-skip-link--nav:focus-visible {
+	left: 6px;
+	top: 6px;
+	outline: 3px solid var(--color-primary-element-text);
+	outline-offset: 2px;
+}
+#content.app-vaultcheck #vaultcheck-app,
+#content.app-vaultcheck .vaultcheck-app {
+	position: relative;
+}
+
+/* Buttons — AZ components.css touch targets (WCAG 2.5.5) */
+#content.app-vaultcheck .vc-btn,
+#content.app-vaultcheck .button,
+#content.app-vaultcheck button.button,
+#content.app-vaultcheck a.button {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--vc-space-2, 0.5rem);
+	/* px token, not rem: NC root font-size can be 15px → 2.75rem = 41.25px,
+	 * below the 44px touch floor. --vc-touch is an absolute guarantee. */
+	min-height: var(--vc-touch, 44px);
+	min-width: var(--vc-touch, 44px);
+	padding: 0.625rem 1.15rem;
+	box-sizing: border-box;
+	border-radius: var(--vc-radius-md, 12px);
+	font-weight: 600;
+	line-height: 1.25;
+	text-decoration: none;
+	cursor: pointer;
+}
+#content.app-vaultcheck .vc-btn--sm,
+#content.app-vaultcheck .button.small,
+#content.app-vaultcheck .button--sm {
+	/* WCAG / product: touch targets ≥44×44 — never ship 36px “compact” chrome */
+	min-height: var(--vc-touch, 44px);
+	min-width: var(--vc-touch, 44px);
+	padding: 0.35rem 0.75rem;
+}
+/* ===== END AZ skip/btn parity ===== */
+
+/* ===== AZ content surfaces — cards/sections/buttons (match azc-card / azc-btn) ===== */
+#content.app-vaultcheck #app-content .vc-card,
+#content.app-vaultcheck #app-content .vc-section,
+#content.app-vaultcheck #app-content .vc-filter-panel {
+	background: var(--vc-bg-card, var(--color-main-background));
+	border: 1px solid var(--vc-border, var(--vc-form-border));
+	border-radius: var(--vc-radius-md, 12px);
+	box-shadow: var(--vc-shadow-sm, 0 1px 2px color-mix(in srgb, var(--color-main-text) 8%, transparent));
+	box-sizing: border-box;
+}
+#content.app-vaultcheck #app-content .vc-card,
+#content.app-vaultcheck #app-content .vc-section {
+	padding: var(--vc-space-5, 24px);
+	margin-top: var(--vc-space-5, 24px);
+}
+#content.app-vaultcheck #app-content .vc-section:first-child,
+#content.app-vaultcheck #app-content .vc-main > .vc-section:first-of-type,
+#content.app-vaultcheck #app-content .vc-main > .vc-card:first-of-type,
+#content.app-vaultcheck #app-content .vc-main > .vc-filter-panel:first-of-type {
+	margin-top: 0;
+}
+#content.app-vaultcheck #app-content .vc-section__title,
+#content.app-vaultcheck #app-content .vc-card__title {
+	margin: 0 0 var(--vc-space-3, 12px);
+	font-size: var(--vc-fs-lg, 1.125rem);
+	font-weight: 600;
+	line-height: var(--vc-line-tight, 1.2);
+	color: var(--vc-text, var(--color-main-text));
+}
+/*
+ * Bachus / AZ parity: structured cards must match Filter panel chrome.
+ * Plain .vc-card { padding } above is (2,2,0) — without this peer rule, list
+ * headers stay inset on white and look nothing like dc-filter-panel__head.
+ */
+#content.app-vaultcheck #app-content .vc-card:has(.vc-card__header),
+#content.app-vaultcheck #app-content .vc-card:has(.vc-card__body),
+#content.app-vaultcheck #app-content .vc-filter-panel {
+	padding: 0;
+	overflow: hidden;
+}
+#content.app-vaultcheck #app-content .vc-filter-panel__head,
+#content.app-vaultcheck #app-content .vc-filter-panel > header,
+#content.app-vaultcheck #app-content .vc-card__header {
+	padding: var(--vc-space-5, 24px);
+	border-bottom: 1px solid var(--vc-border, var(--color-border));
+	background: var(--vc-bg-soft, color-mix(in srgb, var(--color-main-background) 96%, var(--color-main-text) 4%));
+}
+#content.app-vaultcheck #app-content .vc-card__header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--vc-space-3, 12px) var(--vc-space-4, 16px);
+}
+#content.app-vaultcheck #app-content .vc-card__header .vc-card__title {
+	margin: 0;
+}
+#content.app-vaultcheck #app-content .vc-card__header .vc-card__lead {
+	margin: var(--vc-space-2, 8px) 0 0;
+	max-width: 65ch;
+	font-size: var(--vc-fs-sm, 0.875rem);
+	line-height: var(--vc-line-base, 1.5);
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+}
+#content.app-vaultcheck #app-content .vc-card__body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-4, 16px);
+	padding: var(--vc-space-5, 24px);
+}
+/* Empty JS mount points must not consume a gap slot — an empty list region
+   would add a phantom band inside the card body. :empty un-matches as soon
+   as JS fills the node. */
+#content.app-vaultcheck #app-content .vc-card__body > :empty {
+	display: none;
+}
+#content.app-vaultcheck #app-content .vc-card__body--table {
+	padding: 0;
+}
+#content.app-vaultcheck #app-content .vc-filter-panel__form,
+#content.app-vaultcheck #app-content .vc-filter-panel__body,
+#content.app-vaultcheck #app-content .vc-filter-panel > form,
+#content.app-vaultcheck #app-content .vc-filter-panel > .form {
+	padding: var(--vc-space-5, 24px);
+}
+/* Body already pads — nested form must not double the inset (Claim / Assets). */
+#content.app-vaultcheck #app-content .vc-filter-panel__body > .vc-filter-panel__form,
+#content.app-vaultcheck #app-content .vc-filter-panel__body > form.vc-filter-panel__form,
+#content.app-vaultcheck #app-content .vc-filter-panel__body > form {
+	padding: 0;
+}
+/* Buttons — AZ azc-btn uses radius-md (12px), not sm */
+#content.app-vaultcheck #app-content .vc-btn,
+#content.app-vaultcheck #app-content .button,
+#content.app-vaultcheck #app-content button.button,
+#content.app-vaultcheck #app-content a.button {
+	border-radius: var(--vc-radius-md, 12px);
+	min-height: var(--vc-touch, 44px);
+	padding: 0.625rem 1.15rem;
+	font-weight: 600;
+}
+#content.app-vaultcheck #app-content .vc-btn--sm,
+#content.app-vaultcheck #app-content .button.small,
+#content.app-vaultcheck #app-content .button--sm {
+	border-radius: var(--vc-radius-sm, 6px);
+	min-height: 44px;
+	min-width: 44px;
+	padding: 0.35rem 0.75rem;
+}
+#content.app-vaultcheck #app-content .vc-table-wrap {
+	border: 1px solid var(--vc-border, var(--color-border));
+	border-radius: var(--vc-radius-md, 12px);
+	overflow-x: auto;
+	overflow-y: visible;
+	background: var(--vc-bg-card, var(--color-main-background));
+}
+/* §3.7 one frame: inside a card/section/dialog the wrap drops its own
+   box — the outer frame is the only frame. Dialog rules stay bare:
+   <dialog> renders in the top layer outside #content. */
+#content.app-vaultcheck #app-content .vc-card .vc-table-wrap,
+#content.app-vaultcheck #app-content .section .vc-table-wrap,
+#content.app-vaultcheck #app-content .vc-card .table-container,
+#content.app-vaultcheck #app-content .vc-card .table-responsive,
+.vc-dialog .vc-table-wrap {
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+/* Empty states — AZ-like bordered soft panel (never page how-to guides) */
+#content.app-vaultcheck #app-content .vc-empty:not(.vc-page-guide),
+#content.app-vaultcheck #app-content .vc-empty-state {
+	border: 1px solid var(--vc-border-strong, var(--color-border));
+	border-radius: var(--vc-radius-md, 12px);
+	padding: var(--vc-space-7, 48px) var(--vc-space-5, 24px);
+	text-align: center;
+	background: var(--vc-bg-soft, transparent);
+}
+/* ===== END AZ content surfaces ===== */
+
+
+/* ===== AZ table parity (prefix dc) =====
+ * Matches arbeitszeitcheck/css/common/components.css table chrome.
+ * Covers both .vc-table and legacy .table / .grid-table.
+ */
+#content.app-vaultcheck .vc-table-wrap,
+#content.app-vaultcheck .table-container,
+#content.app-vaultcheck .table-responsive {
+	overflow-x: auto;
+	overflow-y: visible;
+	border: 1px solid var(--vc-border, var(--color-border));
+	border-radius: var(--vc-radius-md, 12px);
+	background-color: var(--vc-bg-card, var(--color-main-background));
+	-webkit-overflow-scrolling: touch;
+	width: 100%;
+	box-sizing: border-box;
+}
+/* Same one-frame rule for the flat wrap selectors above (1-ID tier). */
+#content.app-vaultcheck .vc-card .vc-table-wrap,
+#content.app-vaultcheck .section .vc-table-wrap,
+#content.app-vaultcheck .vc-card .table-container,
+#content.app-vaultcheck .vc-card .table-responsive,
+.vc-dialog .vc-table-wrap,
+.vc-dialog .table-container,
+.vc-dialog .table-responsive {
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+#content.app-vaultcheck .vc-table,
+#content.app-vaultcheck .table,
+#content.app-vaultcheck .grid-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--vc-fs-sm, 0.875rem);
+	margin-bottom: 0;
+}
+#content.app-vaultcheck .vc-table thead,
+#content.app-vaultcheck .table thead,
+#content.app-vaultcheck .grid-table thead {
+	background-color: var(--color-background-dark, var(--vc-bg-stripe, transparent));
+}
+#content.app-vaultcheck .vc-table th,
+#content.app-vaultcheck .table th,
+#content.app-vaultcheck .grid-table th {
+	padding: var(--vc-space-3, 0.75rem) var(--vc-space-4, 1rem);
+	text-align: left;
+	font-weight: 600;
+	color: var(--vc-text, var(--color-main-text));
+	border-bottom: 1px solid var(--vc-border, var(--color-border));
+	white-space: normal;
+	overflow-wrap: break-word;
+	vertical-align: middle;
+	background-color: var(--color-background-dark, var(--vc-bg-stripe, color-mix(in srgb, var(--color-main-text) 12%, transparent)));
+}
+#content.app-vaultcheck .vc-table td,
+#content.app-vaultcheck .table td,
+#content.app-vaultcheck .grid-table td {
+	padding: var(--vc-space-3, 0.75rem) var(--vc-space-4, 1rem);
+	border-bottom: 1px solid var(--vc-border, var(--color-border));
+	color: var(--vc-text, var(--color-main-text));
+	vertical-align: middle;
+}
+#content.app-vaultcheck .vc-table tbody tr:last-child td,
+#content.app-vaultcheck .table tbody tr:last-child td,
+#content.app-vaultcheck .grid-table tbody tr:last-child td {
+	border-bottom: none;
+}
+#content.app-vaultcheck .vc-table.table--hover tbody tr:hover,
+#content.app-vaultcheck .vc-table--hover tbody tr:hover,
+#content.app-vaultcheck .table--hover tbody tr:hover,
+#content.app-vaultcheck .grid-table.table--hover tbody tr:hover {
+	background-color: var(--color-background-hover);
+}
+/* ===== END AZ table parity ===== */
+
+
+.vc-sr-only {
+	position: absolute !important;
+	width: 1px !important;
+	height: 1px !important;
+	min-width: 0 !important;
+	min-height: 0 !important;
+	max-width: 1px !important;
+	max-height: 1px !important;
+	margin: -1px !important;
+	padding: 0 !important;
+	border: 0 !important;
+	overflow: hidden !important;
+	clip: rect(0 0 0 0) !important;
+	clip-path: inset(50%) !important;
+	white-space: nowrap !important;
+	inset-inline-start: 0 !important;
+	inset-block-start: 0 !important;
+}
+
+/* ── App shell ─────────────────────────────────────────────── */
+/* Sidebar alignment: see navigation.css (canonical); keep minimal guard here too */
+#content.app-vaultcheck #app-navigation .nav-menu a,
+#content.app-vaultcheck #app-navigation .nav-submenu a,
+#content.app-vaultcheck #app-navigation .nav-parent-toggle {
+	justify-content: flex-start;
+	text-align: left;
+}
+
+#app-content.vc-app {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	text-align: left;
+	min-height: 100%;
+	background: var(--vc-bg-soft);
+}
+#app-content.vc-app #app-content-wrapper.vc-shell {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	text-align: left;
+	width: 100%;
+	max-width: none;
+	/* The wrapper is a flex item of the scrollport's column above. Default
+	   flex-shrink:1 + NC core's explicit min-height:100% let it shrink to
+	   exactly one viewport when content is taller — the bottom padding then
+	   sits inside the shrunken box while main overflows past it, painting
+	   pages flush to the scrollport edge (shell_wrapper_shrink_bottom_gap).
+	   flex:0 0 auto keeps the item at max(content, min-height:100%) so the
+	   space-7 bottom padding is real on every page. */
+	flex: 0 0 auto;
+	margin: 0;
+	padding: var(--vc-space-5) var(--vc-space-5) var(--vc-space-7);
+	/* Notched phones: keep CTAs clear of home indicator (NC mobile) */
+	padding-left: max(var(--vc-space-5), env(safe-area-inset-left, 0px));
+	padding-right: max(var(--vc-space-5), env(safe-area-inset-right, 0px));
+	padding-bottom: max(var(--vc-space-7), env(safe-area-inset-bottom, 0px));
+	box-sizing: border-box;
+}
+#app-content.vc-app--dashboard .vc-dashboard-alerts .vc-callout {
+	margin: 0;
+}
+#app-content.vc-app #vc-main-content.vc-main,
+#app-content.vc-app #vc-main-content.vc-main {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	text-align: left;
+	gap: var(--vc-space-5);
+	outline: none;
+}
+#app-content.vc-app--admin-notifications #vc-main-content,
+#app-content.vc-app--admin-settings #vc-main-content {
+	gap: var(--vc-space-4);
+}
+#vc-main-content.vc-main:focus-visible,
+#vc-main-content.vc-main:focus-visible {
+	outline: var(--vc-focus, 3px solid var(--color-primary-element));
+	outline-offset: var(--vc-focus-offset, 2px);
+}
+
+/* Heading contrast in all NC themes */
+#app-content.vc-app h1,
+#app-content.vc-app h2,
+#app-content.vc-app h3 {
+	color: var(--vc-text) !important;
+	opacity: 1 !important;
+}
+
+/* ── Header / breadcrumb ───────────────────────────────────── */
+.vc-page-header {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-3);
+	margin-bottom: var(--vc-space-5);
+}
+#app-content.vc-app .vc-breadcrumb {
+	font-size: var(--vc-fs-sm);
+	line-height: var(--vc-line-tight);
+	color: var(--vc-muted);
+}
+#app-content.vc-app .vc-breadcrumb__list {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 0;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+}
+#app-content.vc-app .vc-breadcrumb__item {
+	display: inline-flex;
+	align-items: center;
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	max-width: 100%;
+}
+#app-content.vc-app .vc-breadcrumb__item:not(:last-child)::after {
+	content: '/';
+	margin-inline: var(--vc-space-2);
+	color: var(--vc-muted);
+	font-weight: 400;
+	opacity: 0.65;
+	pointer-events: none;
+	user-select: none;
+}
+#app-content.vc-app .vc-breadcrumb__link {
+	color: var(--color-primary-element);
+	font-weight: 600;
+	text-decoration: none;
+	border-radius: var(--vc-radius-sm);
+	padding-block: 2px;
+	/* WCAG 2.5.8: the anchor is the target — give it a >=24px box
+	   (was ~20px text-line; ds_chrome sweep touch probe). */
+	display: inline-flex;
+	align-items: center;
+	min-block-size: 24px;
+}
+#app-content.vc-app .vc-breadcrumb__link:hover {
+	text-decoration: underline;
+}
+#app-content.vc-app .vc-breadcrumb__link:focus-visible {
+	outline: var(--vc-focus);
+	outline-offset: var(--vc-focus-offset);
+}
+#app-content.vc-app .vc-breadcrumb__text {
+	color: var(--vc-muted);
+	font-weight: 500;
+}
+#app-content.vc-app .vc-breadcrumb__item--current {
+	color: var(--vc-text);
+	min-width: 0;
+}
+#app-content.vc-app .vc-breadcrumb__current {
+	font-weight: 600;
+	color: var(--vc-text);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	max-width: min(100%, 28rem);
+}
+/* Mobile-first: icon + title; actions full-width below (no 3-col squeeze at 320px) */
+.vc-page-header__main {
+	display: grid;
+	grid-template-columns: 56px minmax(0, 1fr);
+	gap: var(--vc-space-3) var(--vc-space-4);
+	align-items: start;
+}
+.vc-page-header__actions {
+	grid-column: 1 / -1;
+	justify-content: flex-start;
+}
+/* ≥768px tablet+: icon | title | actions on one row (NC tablet / desktop) */
+@media (min-width: 769px) {
+	.vc-page-header__main {
+		/* minmax(0,…) — the title column must be able to shrink below its
+		   min-content (long compounds, inline chips), else it shoves the
+		   actions column off the card. Same rule as the mobile track. */
+		grid-template-columns: 56px minmax(0, 1fr) auto;
+		gap: var(--vc-space-4);
+	}
+	.vc-page-header__actions {
+		grid-column: auto;
+		justify-content: flex-end;
+	}
+}
+.vc-page-header__icon {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	width: 56px;
+	height: 56px;
+	border-radius: var(--vc-radius-md);
+	background: var(--vc-tint-info);
+	color: var(--color-primary-element);
+}
+.vc-page-header__icon-svg {
+	width: 28px;
+	height: 28px;
+	max-width: none;
+	stroke: currentColor;
+	fill: none;
+	color: inherit;
+	stroke-width: var(--vc-icon-stroke, 2);
+}
+.vc-page-header__text h1 {
+	margin: 0 0 var(--vc-space-1);
+	font-size: var(--vc-fs-2xl);
+	line-height: var(--vc-line-tight);
+	/* Long compounds (de "Zugriffssteuerung") must wrap or hyphenate —
+	   never clip mid-glyph at the 320px viewport edge. break-word (not
+	   anywhere): headings keep normal word breaks and only split as a
+	   last resort — anywhere tears mid-word on full lines. */
+	overflow-wrap: break-word;
+	hyphens: auto;
+}
+/* ≤480px phone: the title track is ~200px (viewport − shell padding − 56px
+   icon − gap). fs-2xl brand compounds ("NachweisCheck" ≈ 215px) overflow
+   it and break-word tears mid-word — family defect
+   nw-vis-mobile-h1-midword-break. fs-xl keeps the word inside the track;
+   break-word stays last-resort for genuinely overlong words. */
+@media (max-width: 480px) {
+	.vc-page-header__text h1 {
+		font-size: var(--vc-fs-xl);
+	}
+}
+.vc-page-header__lead {
+	margin: 0;
+	color: var(--vc-muted);
+	font-size: var(--vc-fs-md);
+	line-height: var(--vc-line-base);
+	max-width: 60ch;
+}
+.vc-page-header__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2);
+	align-items: center;
+	/* grid-column / justify set with .vc-page-header__main (mobile-first above) */
+}
+
+/* ── Scope strip ───────────────────────────────────────────── */
+.vc-scope-strip {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vc-space-2);
+	padding: var(--vc-space-2) var(--vc-space-3);
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-sm);
+	background: var(--vc-bg-card);
+	font-size: var(--vc-fs-sm);
+}
+.vc-scope-strip--quiet {
+	padding: var(--vc-space-1) var(--vc-space-3);
+	border-style: dashed;
+	/* Never dim the whole strip — opacity tanks WCAG contrast on muted labels. */
+}
+.vc-scope-strip__label {
+	color: var(--vc-text, var(--color-main-text));
+	font-weight: 600;
+}
+.vc-scope-strip__value {
+	font-weight: 600;
+	color: var(--vc-text);
+}
+.vc-scope-strip__sep {
+	color: var(--vc-muted);
+}
+.vc-scope-strip__chip {
+	text-decoration: none;
+}
+.vc-scope-strip__select {
+	min-height: 44px;
+	min-width: min(12rem, 100%);
+	padding: 0.5rem 2.25rem 0.5rem 0.75rem;
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-sm);
+	background-color: var(--vc-bg-card);
+	color: var(--vc-text);
+	font: inherit;
+	font-weight: 600;
+}
+.vc-scope-strip__select:focus-visible {
+	outline: 3px solid var(--color-primary-element);
+	outline-offset: 2px;
+}
+
+/* ── Buttons (dc-btn taxonomy) ──────────────────────────────── */
+.vc-btn,
+.vc-app .btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--vc-space-2);
+	min-height: 44px;
+	min-width: 44px;
+	padding: var(--vc-space-2) var(--vc-space-4);
+	border-radius: var(--vc-radius-sm);
+	font-size: var(--vc-fs-md);
+	font-weight: 600;
+	line-height: 1.2;
+	text-decoration: none;
+	cursor: pointer;
+	border: 1px solid transparent;
+	transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+.vc-btn:focus-visible,
+.vc-app .btn:focus-visible {
+	outline: var(--vc-focus, 3px solid var(--color-primary-element));
+	outline-offset: var(--vc-focus-offset, 2px);
+}
+.vc-btn--primary,
+.vc-app .btn--primary {
+	background: var(--color-primary-element);
+	color: var(--color-primary-element-text);
+	/* Border == fill: painted edge like .vc-btn--danger — the boundary is the
+	   fill vs the surface (WCAG 1.4.11), never a transparent border. */
+	border-color: var(--color-primary-element);
+}
+.vc-btn--secondary,
+.vc-app .btn--secondary {
+	background: color-mix(in srgb, var(--color-main-background) 82%, var(--color-main-text) 18%);
+	color: var(--vc-text);
+	border-color: var(--vc-control-border, var(--vc-border-strong));
+}
+/* NC core `button:not(.button-vue)` (0-1-1) repaints every <button> with
+   --color-primary-element-light + border:none, and its :hover/:focus leg
+   (0-2-1) repaints again — every single-class variant rule (0-1-0) loses,
+   so all <button> elements collapse to the identical pale tint. Same fix
+   as .vc-btn--danger: ID-scope + !important, full border shorthand (core
+   sets border-style:none, so border-color alone would paint nothing).
+   `#content.app-vaultcheck` also reaches guest/public pages — layout.public.php
+   has no #app-content wrapper. */
+
+/* Base .vc-btn: same core-repaint guard as the variants — an unguarded
+   single-class base collapses to --color-primary-element-light on <button>
+   while <a> siblings stay transparent (button_variant_specificity_collapse).
+   .vc-dialog scope included: JS-built dialogs mount on document.body,
+   outside every ID-scoped root.
+   ORDER MATTERS: this block must precede the variant blocks — same
+   specificity, so the variant fill/border rules below must win the
+   declaration order for `.vc-btn .vc-btn--*` composites. */
+#app-content.vc-app .vc-btn,
+#app-content-wrapper .vc-btn,
+#content.app-vaultcheck .vc-btn,
+.vc-dialog .vc-btn,
+#app-content.vc-app .btn,
+#app-content-wrapper .btn,
+#content.app-vaultcheck .btn {
+	background: transparent !important;
+	color: var(--vc-text) !important;
+	border: 1px solid transparent !important;
+	/* NC core `button:not(.button-vue)` (0-1-1) also forces margin:3px — in a
+	   flex `gap` row that inflates the line box and stretches margin-less
+	   <a.vc-btn> siblings taller (anchor buttons render 6px oversize). */
+	margin: 0 !important;
+}
+#app-content.vc-app .vc-btn--primary,
+#app-content-wrapper .vc-btn--primary,
+#content.app-vaultcheck .vc-btn--primary,
+.vc-dialog .vc-btn--primary,
+#app-content.vc-app .btn--primary,
+#app-content-wrapper .btn--primary,
+#content.app-vaultcheck .btn--primary {
+	background: var(--color-primary-element) !important;
+	color: var(--color-primary-element-text) !important;
+	border: 1px solid var(--color-primary-element) !important;
+}
+#app-content.vc-app .vc-btn--secondary,
+#app-content-wrapper .vc-btn--secondary,
+#content.app-vaultcheck .vc-btn--secondary,
+.vc-dialog .vc-btn--secondary,
+#app-content.vc-app .btn--secondary,
+#app-content-wrapper .btn--secondary,
+#content.app-vaultcheck .btn--secondary {
+	background: color-mix(in srgb, var(--color-main-background) 82%, var(--color-main-text) 18%) !important;
+	color: var(--vc-text) !important;
+	border: 1px solid var(--vc-control-border, var(--vc-border-strong)) !important;
+}
+#app-content.vc-app .vc-btn--ghost,
+#app-content-wrapper .vc-btn--ghost,
+#content.app-vaultcheck .vc-btn--ghost,
+.vc-dialog .vc-btn--ghost {
+	background: transparent !important;
+	color: var(--vc-text) !important;
+	border: 1px solid var(--vc-control-border, var(--vc-border-strong)) !important;
+}
+.vc-btn--flat {
+	background: transparent;
+	color: var(--vc-text);
+	border-color: transparent;
+}
+#app-content.vc-app .vc-btn--flat,
+#app-content-wrapper .vc-btn--flat,
+#content.app-vaultcheck .vc-btn--flat,
+.vc-dialog .vc-btn--flat {
+	background: transparent !important;
+	color: var(--vc-text) !important;
+	border: 1px solid transparent !important;
+}
+/* Core hover repaint is also blocked by !important — restore hover feedback
+   the way .vc-btn--danger does (filter survives because core sets none). */
+.vc-btn--primary:hover,
+.vc-app .btn--primary:hover,
+.vc-btn--secondary:hover,
+.vc-app .btn--secondary:hover,
+.vc-btn--ghost:hover,
+.vc-btn--flat:hover {
+	filter: brightness(0.94);
+}
+#app-content.vc-app .vc-btn--danger,
+#app-content-wrapper .vc-btn--danger,
+#content.app-vaultcheck .vc-btn--danger,
+.vc-dialog .vc-btn--danger,
+.vc-app .btn--danger {
+	/* Solid fill — never pale --color-error tint (WCAG 1.4.3 / design-system §3.3).
+	   ID-scoped + !important: NC core button:not(...) (0-1-1) otherwise paints
+	   --color-primary-element-light over the danger fill. */
+	background: var(--vc-danger-fill) !important;
+	color: var(--vc-danger-on-fill) !important;
+	/* Border == fill so the control keeps a painted edge (boundary = fill vs
+	   surface, WCAG 1.4.11) instead of a transparent border. Full shorthand:
+	   core's `border:none` wins border-style at 0-1-1, so border-color alone
+	   paints nothing. */
+	border: 1px solid var(--vc-danger-fill) !important;
+}
+.vc-btn--danger:hover,
+.vc-app .btn--danger:hover {
+	filter: brightness(0.92);
+}
+.vc-btn--danger:focus-visible,
+.vc-app .btn--danger:focus-visible {
+	filter: brightness(0.92);
+	outline: 3px solid var(--vc-danger-fill);
+	outline-offset: var(--vc-focus-offset);
+}
+.vc-btn--ghost {
+	background: transparent;
+	color: var(--vc-text);
+	border-color: var(--vc-control-border, var(--vc-border-strong));
+}
+.vc-btn--sm {
+	min-height: 44px;
+	min-width: 44px;
+	padding: var(--vc-space-1) var(--vc-space-3);
+	font-size: var(--vc-fs-sm);
+}
+.vc-btn[aria-busy="true"] {
+	opacity: 0.7;
+	pointer-events: none;
+}
+
+/* Badges: css/common/badges.css (loaded after app-vanilla to override legacy rules) */
+
+/* ── Cards / callouts ──────────────────────────────────────── */
+.vc-card {
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-md);
+	padding: var(--vc-space-5);
+	box-shadow: var(--vc-shadow-sm);
+}
+#app-content.vc-app .vc-card:has(.vc-card__header),
+#app-content.vc-app .vc-card:has(.vc-card__body) {
+	padding: 0;
+}
+#app-content.vc-app .vc-card__header {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--vc-space-3) var(--vc-space-4);
+	padding: var(--vc-space-5);
+	border-bottom: 1px solid var(--vc-border);
+	background: var(--vc-bg-soft);
+}
+#app-content.vc-app .vc-card__header-text {
+	flex: 1 1 14rem;
+	min-width: 0;
+}
+#app-content.vc-app .vc-card__header-actions {
+	flex: 0 0 auto;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: flex-end;
+	gap: var(--vc-space-2);
+}
+#app-content.vc-app .vc-card__title {
+	margin: 0;
+	font-size: var(--vc-fs-lg);
+	font-weight: 600;
+	line-height: var(--vc-line-tight);
+	color: var(--vc-text);
+}
+#app-content.vc-app .vc-card__lead {
+	margin: var(--vc-space-2) 0 0;
+	max-width: 52rem;
+	font-size: var(--vc-fs-sm);
+	line-height: var(--vc-line-base);
+	color: var(--vc-muted);
+}
+#app-content.vc-app .vc-card__body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-4);
+	padding: var(--vc-space-5);
+}
+/* Empty JS mount points must not consume a gap slot — otherwise an empty
+   list region adds a phantom space-4 band inside every card body. :empty
+   un-matches automatically once JS fills the node. */
+#app-content.vc-app .vc-card__body > :empty {
+	display: none;
+}
+#app-content.vc-app .vc-btn .vc-btn__icon,
+#app-content.vc-app .vc-btn .vc-icon {
+	width: var(--vc-icon-md);
+	height: var(--vc-icon-md);
+	flex-shrink: 0;
+}
+#app-content.vc-app .vc-btn--sm .vc-btn__icon,
+#app-content.vc-app .vc-btn--sm .vc-icon {
+	width: var(--vc-icon-sm);
+	height: var(--vc-icon-sm);
+}
+/* Legacy card header shim (compliance/dashboard until fully migrated) */
+#app-content.vc-app .card-header--with-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vc-space-3) var(--vc-space-4);
+	padding: var(--vc-space-4) var(--vc-space-5);
+	margin-bottom: 0;
+	border-bottom: 1px solid var(--vc-border);
+	background: var(--vc-bg-soft);
+}
+#app-content.vc-app .card-header--with-actions .card-title {
+	margin: 0;
+	font-size: var(--vc-fs-lg);
+	font-weight: 600;
+	color: var(--vc-text);
+}
+#app-content.vc-app .card-header--with-actions .vc-btn {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+#app-content.vc-app .vc-card + .vc-card {
+	margin-top: var(--vc-space-5);
+}
+/* Gap-managed grids own their spacing: the stacked-card margin must not leak
+   into grid cells, otherwise every card after the first is pushed down inside
+   its row (floating/staggered tiles — ticketcheck setup cards, 2026-12-07).
+   Scoped to app-prefixed *grid* containers so plain stacked sections keep the
+   rhythm. The unconditional .vc-card margin-top carries #content.app-vaultcheck
+   specificity, so the reset must repeat that ID pair to actually win. */
+#content.app-vaultcheck #app-content [class*="vc-"][class*="grid"] > .vc-card,
+#app-content.vc-app [class*="vc-"][class*="grid"] > .vc-card + .vc-card {
+	margin-top: 0;
+}
+#app-content.vc-app .compliance-dashboard__status .vc-callout {
+	margin-bottom: 0;
+}
+

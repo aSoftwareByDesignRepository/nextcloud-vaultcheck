@@ -1,0 +1,30 @@
+// @ts-check
+const { defineConfig, devices } = require('@playwright/test')
+
+/**
+ * VaultCheck slice-1 E2E. Config lives in the owned tests/E2E tree;
+ * invoke from the app dir:
+ *   npx playwright test -c tests/E2E/playwright.config.js
+ * @playwright/test resolves from a sibling app's node_modules when this
+ * app has none yet (NODE_PATH) — see the slice report.
+ */
+const baseURL = process.env.NC_BASE_URL || 'http://localhost:8081'
+
+module.exports = defineConfig({
+	testDir: '.',
+	outputDir: './test-results',
+	testMatch: '**/*.spec.js',
+	timeout: 180_000,
+	expect: { timeout: 15_000 },
+	fullyParallel: false,
+	workers: 1,
+	retries: 0,
+	use: {
+		baseURL,
+		trace: 'retain-on-failure',
+		screenshot: 'only-on-failure',
+	},
+	projects: [
+		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+	],
+})

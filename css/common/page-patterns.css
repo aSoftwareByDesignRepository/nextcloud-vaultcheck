@@ -1,0 +1,1103 @@
+/* Auto-adapted from arbeitszeitcheck/css/common/page-patterns.css for the Check-family shell. Do not invent divergent layout rules here. */
+/**
+ * Shared page layout patterns (stack, grid, filters, empty states).
+ * Shell width modifiers live here; #app-content-wrapper.vc-shell in
+ * shell-chrome.css sets base padding.
+ */
+
+/* ── Shell width ───────────────────────────────────────────── */
+#app-content.vc-app #app-content-wrapper.vc-shell--wide {
+	max-width: none;
+	margin-inline: 0;
+}
+
+#app-content.vc-app #app-content-wrapper.vc-shell--constrained {
+	max-width: 72rem;
+	margin-inline: auto;
+}
+
+#app-content.vc-app #app-content-wrapper.vc-shell--minimal {
+	max-width: 40rem;
+	margin-inline: auto;
+	/* Compact top/sides, but the space-7 bottom + safe-area contract is the
+	   same as the default shell — shrinking it here re-creates the flush
+	   bottom edge the shell padding exists to prevent. */
+	padding: var(--vc-space-6) var(--vc-space-5)
+		max(var(--vc-space-7), env(safe-area-inset-bottom, 0px));
+}
+
+/* ── Page stack (vertical rhythm inside main) ───────────────── */
+#app-content.vc-app .vc-page-stack {
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: var(--vc-space-5);
+	width: 100%;
+	min-width: 0;
+}
+
+/* Reset flow-children margins for the stack rhythm — but never while a
+   child renders :modal: a top-layer <dialog> relies on UA/pack
+   margin:auto centering and this reset at higher specificity would pin
+   it to the viewport top-left (native_dialog_margin_reset_uncentered).
+   :not(:modal) keeps the reset for flow children only — a closed dialog
+   is display:none anyway. */
+#app-content.vc-app .vc-page-stack > *:not(:modal) {
+	margin: 0;
+}
+/* Same reset at the card rule's own specificity: shell-chrome carries
+   #content.app-vaultcheck #app-content .vc-card { margin-top } (two IDs),
+   which outranks the single-ID universal reset above — cards stacked
+   directly in a page-stack then double-space (row-gap + margin-top,
+   atlas-rendered-surface card-sibling-margin, nachweischeck dashboard
+   2026-12-10). */
+#content.app-vaultcheck #app-content .vc-page-stack > .vc-card,
+#content.app-vaultcheck #app-content .vc-page-stack > .vc-section,
+#content.app-vaultcheck #app-content .vc-page-stack > .vc-filter-panel {
+	margin-top: 0;
+}
+
+/* ── Two-column page grid (admin stats, side-by-side cards) ─── */
+/* Mobile-first: single column; ≥769px restores 2-col desktop grid */
+#app-content.vc-app .vc-page-grid {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: var(--vc-space-5);
+	width: 100%;
+	min-width: 0;
+}
+
+@media (min-width: 769px) {
+	#app-content.vc-app .vc-page-grid {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+/* ── Legacy .section reset inside app shell ─────────────────── */
+#app-content.vc-app #vc-main-content .section {
+	margin: 0;
+	padding: 0;
+	border: none;
+	border-radius: 0;
+	background-color: transparent;
+	box-shadow: none;
+}
+
+#app-content.vc-app #vc-main-content .section::before {
+	display: none;
+}
+
+/* ── Filter panel (list pages — AZC parity, fluid ProjectCheck grid) ── */
+#app-content.vc-app .vc-filter-panel {
+	border-left: 4px solid var(--color-primary-element);
+}
+
+#app-content.vc-app .vc-filter-panel__head {
+	margin-bottom: 0;
+}
+
+#app-content.vc-app .vc-filter-panel__head h2 {
+	margin: 0 0 var(--vc-space-2);
+	font-size: var(--vc-fs-lg);
+	font-weight: 600;
+	line-height: var(--vc-line-tight);
+}
+
+#app-content.vc-app .vc-filter-panel__intro {
+	margin: 0;
+	max-width: 65ch;
+	font-size: var(--vc-fs-sm);
+	line-height: var(--vc-line-base);
+	color: var(--vc-muted);
+}
+
+/*
+ * Filter body: padded stack for panel chrome. The form itself is a CSS
+ * grid (not flex column) so nested .vc-form-grid / field grids keep their
+ * columns — ID-scoped flex on __form used to flatten every child to 1 col.
+ */
+#app-content.vc-app .vc-filter-panel__body {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-4);
+	min-width: 0;
+}
+
+#app-content.vc-app .vc-filter-panel__form {
+	display: grid;
+	gap: var(--vc-space-4);
+	min-width: 0;
+	align-content: start;
+}
+
+/*
+ * Filter field grid — one even responsive grid for every Filters panel
+ * (Claim, Assets, Utilisation, On-site report). ProjectCheck pattern:
+ * auto-fit + minmax(…, 1fr) so columns share the full width with equal
+ * gaps — no capped tracks leaving a dead strip on the right, no empty
+ * auto-fill ghost columns. AZC subgrid keeps labels/controls on one baseline.
+ * Legacy modifiers (--fill/--record/--compact/--extended) resolve to the
+ * same grid so old markup cannot drift into a second layout.
+ * Fallback without subgrid: top-align cells (same as .vc-fieldset__grid).
+ */
+#app-content.vc-app .vc-filter-grid,
+#app-content.vc-app .vc-filter-grid--compact,
+#app-content.vc-app .vc-filter-grid--extended,
+#app-content.vc-app .vc-filter-grid--fill,
+#app-content.vc-app .vc-filter-grid--record {
+	display: grid;
+	/* Mobile-first: one field per row (<768); auto-fit from tablet up */
+	grid-template-columns: 1fr;
+	grid-auto-rows: auto minmax(44px, auto);
+	column-gap: var(--vc-space-3);
+	row-gap: var(--vc-space-3);
+	justify-content: stretch;
+	align-items: stretch;
+	width: 100%;
+	min-width: 0;
+	margin: 0;
+	padding: 0;
+	box-sizing: border-box;
+}
+
+/* ≥769px: even auto-fit columns (NC tablet+ / desktop filter panels) */
+@media (min-width: 769px) {
+	#app-content.vc-app .vc-filter-grid,
+	#app-content.vc-app .vc-filter-grid--compact,
+	#app-content.vc-app .vc-filter-grid--extended,
+	#app-content.vc-app .vc-filter-grid--fill,
+	#app-content.vc-app .vc-filter-grid--record {
+		grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr));
+		column-gap: var(--vc-space-4);
+		row-gap: var(--vc-space-4);
+	}
+}
+
+/*
+ * Exact two-field toolbars (Assets Site|Name). auto-fit can still wrap under
+ * ~24rem+gutter and look like a broken stacked form — pin two equal columns
+ * from tablet up; mobile stays 1fr from base rule.
+ */
+#app-content.vc-app .vc-filter-grid--pair {
+	grid-template-columns: 1fr;
+}
+
+@media (min-width: 769px) {
+	#app-content.vc-app .vc-filter-grid--pair {
+		grid-template-columns: repeat(2, minmax(0, 1fr));
+	}
+}
+
+#app-content.vc-app .vc-filter-field {
+	display: grid;
+	grid-template-rows: subgrid;
+	grid-row: span 2;
+	gap: var(--vc-space-2);
+	min-width: 0;
+	margin: 0;
+	align-self: stretch;
+}
+
+#app-content.vc-app .vc-filter-field__label {
+	display: block;
+	margin: 0;
+	padding: 0;
+	font-size: 0.8125rem;
+	font-weight: 700;
+	line-height: 1.3;
+	color: var(--color-text-maxcontrast, var(--vc-muted));
+	min-height: 1.3em;
+}
+
+#app-content.vc-app .vc-filter-field__control {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+	min-width: 0;
+	min-height: 44px;
+	/* Top of the shared control track — never flex-end (hints would shove siblings down). */
+	justify-content: flex-start;
+}
+
+#app-content.vc-app .vc-filter-field__control > .vc-input,
+#app-content.vc-app .vc-filter-field__control > input,
+#app-content.vc-app .vc-filter-field__control > select,
+#app-content.vc-app .vc-filter-field__control > textarea {
+	width: 100%;
+	max-width: 100%;
+	min-width: 0;
+	box-sizing: border-box;
+	min-height: 44px;
+}
+
+#app-content.vc-app .vc-filter-field__control > .vc-form-row__hint {
+	margin: 0;
+	font-size: var(--vc-fs-xs, 0.75rem);
+	line-height: 1.35;
+	color: var(--vc-muted);
+}
+
+#app-content.vc-app .vc-filter-field.has-error .vc-form-row__error {
+	display: block;
+}
+
+#app-content.vc-app .vc-filter-field.has-error input,
+#app-content.vc-app .vc-filter-field.has-error select,
+#app-content.vc-app .vc-filter-field.has-error textarea {
+	border-color: var(--color-error-text, var(--color-element-error));
+	box-shadow: 0 0 0 1px var(--color-error-text, var(--color-element-error));
+}
+
+/* Checkbox: spacer label keeps the control on the shared input row */
+#app-content.vc-app .vc-filter-field--checkbox .vc-filter-field__control {
+	min-height: 44px;
+	justify-content: flex-start;
+}
+
+#app-content.vc-app .vc-filter-field--checkbox .vc-checkbox-row {
+	min-height: 44px;
+	align-items: center;
+}
+
+/*
+ * Actions field (Apply + Clear) — §3.6b. The base .vc-filter-field is a
+ * label/control subgrid pair; the actions field has no label, so it leaves
+ * the subgrid and becomes a bottom-aligned button row in the control
+ * track. Buttons keep touch height, shrink to content on desktop and
+ * stack full-width on narrow screens.
+ */
+#app-content.vc-app .vc-filter-field--actions {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2, 0.5rem);
+	align-items: flex-end;
+	grid-row: span 2;
+}
+
+#app-content.vc-app .vc-filter-field--actions > .vc-btn,
+#app-content.vc-app .vc-filter-field--actions > .button {
+	flex: 0 0 auto;
+	min-height: 44px;
+}
+
+@media (max-width: 768.98px) {
+	#app-content.vc-app .vc-filter-field--actions {
+		flex-direction: column;
+		align-items: stretch;
+	}
+
+	#app-content.vc-app .vc-filter-field--actions > * {
+		width: 100%;
+	}
+}
+
+#app-content.vc-app .vc-filter-field--wide,
+#app-content.vc-app .vc-filter-field--full,
+#app-content.vc-app .vc-filter-grid > .vc-choice-group {
+	grid-column: 1 / -1;
+}
+
+/* Choice groups are not label/control pairs — still occupy one logical field row */
+#app-content.vc-app .vc-filter-grid > .vc-choice-group {
+	grid-row: span 2;
+}
+
+#app-content.vc-app .vc-filter-actions {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vc-space-3);
+	min-height: 44px;
+	min-width: 0;
+	/* Mobile: full-width action row */
+	width: 100%;
+}
+
+#app-content.vc-app .vc-filter-actions .vc-btn,
+#app-content.vc-app .vc-filter-actions .button {
+	min-height: 44px;
+	min-width: 44px;
+	flex: 1 1 auto;
+}
+
+/* ≥769px: actions shrink to content beside filter fields */
+@media (min-width: 769px) {
+	#app-content.vc-app .vc-filter-actions {
+		width: auto;
+	}
+
+	#app-content.vc-app .vc-filter-actions .vc-btn,
+	#app-content.vc-app .vc-filter-actions .button {
+		flex: 0 0 auto;
+	}
+}
+
+/* Action row under the field grid — even separator, never jammed against inputs */
+#app-content.vc-app .vc-filter-panel__form > .vc-filter-actions {
+	margin-top: var(--vc-space-2);
+	padding-top: var(--vc-space-4);
+	border-top: 1px solid var(--vc-border, var(--color-border));
+}
+
+#app-content.vc-app .vc-filter-grid > .vc-filter-actions {
+	grid-row: span 2;
+	align-self: end;
+	margin-top: 0;
+	padding-top: 0;
+	border-top: 0;
+}
+
+@supports not (grid-template-rows: subgrid) {
+	#app-content.vc-app .vc-filter-grid {
+		grid-auto-rows: auto;
+		align-items: start;
+	}
+
+	#app-content.vc-app .vc-filter-field {
+		display: flex;
+		flex-direction: column;
+		grid-row: auto;
+		gap: var(--vc-space-2);
+	}
+
+	#app-content.vc-app .vc-filter-grid > .vc-choice-group,
+	#app-content.vc-app .vc-filter-grid > .vc-filter-actions {
+		grid-row: auto;
+	}
+}
+
+#app-content.vc-app .vc-filter-field__control .form-input[aria-invalid='true'],
+#app-content.vc-app .vc-filter-field__control .form-select[aria-invalid='true'],
+#app-content.vc-app .vc-filter-field__control [aria-invalid='true'] {
+	border-color: var(--color-error-text, var(--color-element-error));
+	outline-color: var(--color-error-text, var(--color-element-error));
+}
+
+/* Claim / multi-section filters: calm fieldsets inside the panel body */
+#app-content.vc-app .vc-filter-panel__form .vc-fieldset {
+	border: 0;
+	margin: 0;
+	padding: 0;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-3);
+	background-color: transparent;
+}
+
+#app-content.vc-app .vc-filter-panel__form .vc-fieldset > .vc-fieldset__legend {
+	font-size: 0.9375rem;
+	font-weight: 700;
+	padding-bottom: var(--vc-space-2);
+	margin: 0;
+	border-bottom: 1px solid var(--vc-border);
+	color: var(--vc-text);
+}
+
+#app-content.vc-app .vc-date-range {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--vc-space-2) var(--vc-space-3);
+}
+
+#app-content.vc-app .vc-date-range__part {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+	min-width: 0;
+	flex: 1 1 8rem;
+}
+
+#app-content.vc-app .vc-date-range__sublabel {
+	font-size: var(--vc-fs-xs);
+	font-weight: 500;
+	color: var(--vc-muted);
+}
+
+#app-content.vc-app .vc-date-range__sep {
+	align-self: flex-end;
+	padding-bottom: 0.65rem;
+	color: var(--vc-muted);
+	font-size: var(--vc-fs-sm);
+}
+
+/* ── Empty / loading states ─────────────────────────────────── */
+#app-content.vc-app .vc-empty-state {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	justify-content: center;
+	gap: var(--vc-space-3);
+	padding: var(--vc-space-7) var(--vc-space-5);
+	text-align: center;
+	color: var(--vc-muted);
+}
+
+#app-content.vc-app .vc-empty-state__title {
+	margin: 0;
+	font-size: var(--vc-fs-lg);
+	font-weight: 600;
+	color: var(--vc-text);
+}
+
+#app-content.vc-app .vc-empty-state__text {
+	margin: 0;
+	max-width: 42ch;
+	font-size: var(--vc-fs-sm);
+	line-height: var(--vc-line-base);
+}
+
+/* Error variant: danger-tinted panel so a failed load never reads as empty data. */
+#app-content.vc-app .vc-empty-state--error {
+	color: var(--vc-text);
+	border: 1px solid var(--vc-border-strong, var(--color-border-maxcontrast));
+	border-left: 4px solid var(--vc-danger-fill, var(--color-element-error, var(--color-error)));
+	border-radius: var(--vc-radius-md, 12px);
+	background: var(--vc-bg-soft, var(--color-background-dark));
+	align-items: flex-start;
+	text-align: left;
+}
+
+#app-content.vc-app .vc-empty-state--error .vc-empty-state__text {
+	max-width: none;
+}
+
+#app-content.vc-app .vc-loading {
+	display: flex;
+	align-items: center;
+	justify-content: center;
+	gap: var(--vc-space-3);
+	padding: var(--vc-space-6);
+	color: var(--vc-muted);
+	font-size: var(--vc-fs-sm);
+}
+
+#app-content.vc-app .vc-loading[aria-busy="true"]::before {
+	content: '';
+	width: 1.25rem;
+	height: 1.25rem;
+	border: 2px solid var(--vc-border);
+	border-top-color: var(--color-primary-element);
+	border-radius: 50%;
+	animation: vc-spin 0.8s linear infinite;
+}
+
+@keyframes vc-spin {
+	to {
+		transform: rotate(360deg);
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#app-content.vc-app .vc-loading[aria-busy="true"]::before {
+		animation: none;
+		border-top-color: var(--vc-border);
+	}
+}
+
+/* Nextcloud personal settings panel (outside app shell) */
+#vaultcheck-personal-settings.vc-nc-settings-panel {
+	max-width: 52rem;
+}
+
+#vaultcheck-personal-settings .settings-hint {
+	max-width: 60ch;
+	line-height: var(--vc-line-base, 1.5);
+	color: var(--color-text-maxcontrast, var(--vc-muted));
+}
+
+#vaultcheck-personal-settings .settings-subheading {
+	margin: var(--vc-space-5, 1.25rem) 0 var(--vc-space-2, 0.5rem);
+	font-size: var(--vc-fs-md, 1rem);
+	font-weight: 600;
+}
+
+#vaultcheck-personal-settings .vc-btn + .vc-btn {
+	margin-inline-start: var(--vc-space-2, 0.5rem);
+}
+
+/* Filter panel cards use dc-card header/body padding (app.css); accent bar only on .vc-filter-panel */
+
+/* ── Data tables (single convention app-wide) ─────────────────
+   Markup: .table-container > .table.table--hover
+   Legacy aliases: .table-responsive, .vc-table-wrap, .grid-table, .vaultcheck-table
+   Actions column: .vc-table-actions-col + .vc-table-actions
+   Matrix tables: .vc-table--matrix (admin notification grids)
+   Card layout on narrow screens: .vc-table--responsive + data-label on td
+   ───────────────────────────────────────────────────────────── */
+#app-content.vc-app .table-container,
+#app-content.vc-app .table-responsive,
+#app-content.vc-app .vc-table-wrap {
+	margin: 0;
+	width: 100%;
+	min-width: 0;
+	max-width: 100%;
+	box-sizing: border-box;
+	overflow-x: auto;
+	overflow-y: visible;
+	-webkit-overflow-scrolling: touch;
+	scroll-padding-inline-end: var(--vc-space-4, 1rem);
+}
+
+#app-content.vc-app .vc-card .table-container,
+#app-content.vc-app .vc-card .table-responsive,
+#app-content.vc-app .vc-card .vc-table-wrap,
+#app-content.vc-app .section .table-container,
+#app-content.vc-app .section .table-responsive,
+#app-content.vc-app .section .vc-table-wrap,
+.vc-dialog .table-container,
+.vc-dialog .table-responsive,
+.vc-dialog .vc-table-wrap,
+#app-content.vc-app .vc-card__body > .table-container,
+#app-content.vc-app .vc-card__body > .table-responsive,
+#app-content.vc-app .vc-card__body > .vc-table-wrap {
+	margin-block: 0;
+	border: 0;
+	border-radius: 0;
+	background: transparent;
+	box-shadow: none;
+}
+
+/* Sole content of the card: sit flush under the header, no inner inset. */
+#app-content.vc-app .vc-card__body:has(> .table-container:only-child),
+#app-content.vc-app .vc-card__body:has(> .table-responsive:only-child),
+#app-content.vc-app .vc-card__body:has(> .vc-table-wrap:only-child) {
+	padding: 0;
+	gap: 0;
+}
+
+#app-content.vc-app .table-container .table,
+#app-content.vc-app .table-container .grid-table,
+#app-content.vc-app .table-container .vaultcheck-table,
+#app-content.vc-app .table-container .vc-table,
+#app-content.vc-app .table-container .report-table,
+#app-content.vc-app .table-responsive .table,
+#app-content.vc-app .table-responsive .grid-table,
+#app-content.vc-app .vc-table-wrap .table,
+#app-content.vc-app .vc-table-wrap .grid-table,
+#app-content.vc-app .vc-table-wrap .vc-table {
+	margin-bottom: 0;
+	width: 100%;
+	table-layout: auto;
+}
+
+/* Desktop: tables fill the wrap and free-text cells reflow (white-space:
+   normal below) — a min-width:max-content floor froze every wrapped table at
+   intrinsic width, pushing the actions column behind horizontal scroll at
+   rest (cardless_form_table_hidden_mobile; row actions must paint without
+   sideways scrolling). The wrap's overflow-x:auto stays as the last-resort
+   fallback when summed column min-contents genuinely exceed the card. */
+
+/* Legacy alias tables keep NC core's td { white-space: nowrap } — give
+   their cells an explicit wrap path so long values never clip at the
+   screen edge (WCAG 1.4.10 reflow; the farm's table_actions_fit gate).
+   overflow-wrap:anywhere additionally lowers the min-content floor of
+   unbreakable tokens (SKUs, EANs, URLs) — header cells get the same wrap
+   path so a 'Scan code'-style label cannot pin its column to full width
+   while the data underneath is already wrapping (measured: items table
+   712→690 on th wrap, →686 wrap-fit once anywhere joins). */
+#app-content.vc-app .grid-table td,
+#app-content.vc-app .vc-table td,
+.vc-pub .vc-table td {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+#app-content.vc-app .grid-table th,
+#app-content.vc-app .vc-table th,
+.vc-pub .vc-table th {
+	white-space: normal;
+}
+
+#app-content.vc-app .table:not(.vc-table--matrix) thead,
+#app-content.vc-app .grid-table:not(.vc-table--matrix) thead,
+#app-content.vc-app .vc-table:not(.vc-table--matrix) thead,
+.vc-dialog .table thead {
+	background: transparent;
+}
+
+/* §3.7: header cells use the card surface — never a dark band. */
+#app-content.vc-app .table:not(.vc-table--matrix) thead th,
+#app-content.vc-app .grid-table:not(.vc-table--matrix) thead th,
+#app-content.vc-app .vc-table:not(.vc-table--matrix) thead th,
+.vc-dialog .table thead th {
+	position: sticky;
+	top: 0;
+	z-index: 3;
+	background-color: var(--vc-bg-card, var(--color-main-background));
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+	font-weight: 600;
+	font-size: var(--vc-fs-sm, 0.875rem);
+	box-shadow: none;
+	border-bottom: 1px solid var(--vc-border, var(--color-border));
+}
+
+#app-content.vc-app .table tbody tr:focus-within,
+#app-content.vc-app .grid-table tbody tr:focus-within,
+#app-content.vc-app .vc-table tbody tr:focus-within {
+	outline: 2px solid var(--color-primary-element);
+	outline-offset: -2px;
+}
+
+#app-content.vc-app .table td.vc-table-empty,
+#app-content.vc-app .table td.vc-table-loading,
+#app-content.vc-app .grid-table td.vc-table-empty,
+#app-content.vc-app .grid-table td.vc-table-loading,
+#app-content.vc-app .vc-table td.vc-table-empty,
+#app-content.vc-app .vc-table td.vc-table-loading,
+#app-content.vc-app .table td.text-center:not(:only-child),
+#app-content.vc-app .grid-table td.text-center:not(:only-child) {
+	text-align: center;
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+	font-size: var(--vc-fs-sm, 0.875rem);
+	padding: var(--vc-space-5, 1.25rem) var(--vc-space-4, 1rem);
+}
+
+#app-content.vc-app .table td .vc-empty-state,
+#app-content.vc-app .grid-table td .vc-empty-state,
+#app-content.vc-app .vc-table td .vc-empty-state {
+	padding: var(--vc-space-5, 1.25rem) var(--vc-space-3, 0.75rem);
+}
+
+#app-content.vc-app .table .vc-table-actions,
+#app-content.vc-app .grid-table .vc-table-actions,
+#app-content.vc-app .vc-table .vc-table-actions,
+#app-content.vc-app .table .admin-holidays__row-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2, 0.5rem);
+	align-items: center;
+	justify-content: flex-end;
+}
+
+/* Actions column alignment. Width lives in the two media blocks below:
+   below 769px the column sizes to the button labels; from 769px it
+   collapses and the buttons cover the inline end of the hovered or
+   focused row. That cover is the layout. Do not put min-width:max-content
+   back on these cells at desktop — it reserves a column and the release
+   check treats that as a regression. */
+#app-content.vc-app .table th.vc-table-actions-col,
+#app-content.vc-app .table th.actions-col,
+#app-content.vc-app .table td.actions-cell,
+#app-content.vc-app .table td.vc-table-actions-col,
+#app-content.vc-app .table td.admin-ot-audit__actions,
+#app-content.vc-app .table td.admin-tariff-rules__row-actions,
+#app-content.vc-app .table td.layer-card__history-actions,
+#app-content.vc-app .grid-table th.vc-table-actions-col,
+#app-content.vc-app .grid-table td.actions-cell,
+#app-content.vc-app .grid-table td.vc-table-actions-col,
+#app-content.vc-app .vc-table th.vc-table-actions-col,
+#app-content.vc-app .vc-table td.actions-cell,
+#app-content.vc-app .vc-table td.vc-table-actions-col {
+	text-align: right;
+	vertical-align: middle;
+	white-space: nowrap;
+	overflow: visible;
+}
+
+/* Narrow tables: size the actions column to the button labels.
+   From 769px the column collapses — see the wide-table block below. */
+@media (max-width: 768.98px) {
+	#app-content.vc-app .table th.vc-table-actions-col,
+	#app-content.vc-app .table th.actions-col,
+	#app-content.vc-app .table td.actions-cell,
+	#app-content.vc-app .table td.vc-table-actions-col,
+	#app-content.vc-app .table td.admin-ot-audit__actions,
+	#app-content.vc-app .table td.admin-tariff-rules__row-actions,
+	#app-content.vc-app .table td.layer-card__history-actions,
+	#app-content.vc-app .grid-table th.vc-table-actions-col,
+	#app-content.vc-app .grid-table td.actions-cell,
+	#app-content.vc-app .grid-table td.vc-table-actions-col,
+	#app-content.vc-app .vc-table th.vc-table-actions-col,
+	#app-content.vc-app .vc-table td.actions-cell,
+	#app-content.vc-app .vc-table td.vc-table-actions-col {
+		width: auto;
+		min-width: max-content;
+		max-width: none;
+	}
+}
+
+#app-content.vc-app .table td.actions-cell,
+#app-content.vc-app .table td.vc-table-actions-col,
+#app-content.vc-app .table td.admin-ot-audit__actions,
+#app-content.vc-app .table td.admin-tariff-rules__row-actions,
+#app-content.vc-app .table td.layer-card__history-actions,
+#app-content.vc-app .grid-table td.actions-cell,
+#app-content.vc-app .grid-table td.vc-table-actions-col,
+#app-content.vc-app .vc-table td.actions-cell,
+#app-content.vc-app .vc-table td.vc-table-actions-col {
+	display: table-cell;
+}
+
+#app-content.vc-app .table td.vc-table-actions-col .btn,
+#app-content.vc-app .table td.actions-cell .btn,
+#app-content.vc-app .table .vc-table-actions .btn,
+#app-content.vc-app .table .vc-table-actions .vc-btn,
+#app-content.vc-app .grid-table td.actions-cell .btn,
+#app-content.vc-app .grid-table .vc-table-actions .btn,
+#app-content.vc-app .vc-table .vc-table-actions .btn,
+#app-content.vc-app .vc-table .vc-table-actions .vc-btn {
+	flex-shrink: 0;
+	white-space: nowrap;
+}
+
+/*
+ * Wide tables: the actions column must not widen the table or sit on top of
+ * the data while you scroll. On hover, focus, or a touch screen the buttons
+ * do cover the inline end of that row — that overlap is intentional.
+ * The header text stays in the accessibility tree
+ * and is clipped by the zero-width cell. Buttons stay in the tab order
+ * (never display:none). A pointer reveals them on the row; keyboard focus
+ * does too. Escape adds .vc-row-actions-dismissed until the pointer
+ * re-enters or focus returns to an action. Touch (hover: none) keeps the
+ * cluster visible, pinned to the inline end, so it is tappable without a
+ * sideways scroll. Dialogs live on document.body, so .vc-dialog is included.
+ */
+@media (min-width: 769px) {
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) th.vc-table-actions-col,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) th.actions-col,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table th.vc-table-actions-col {
+		width: 0;
+		min-width: 0;
+		max-width: 0;
+		padding: 0;
+		border: 0;
+		overflow: hidden;
+		position: static;
+		box-shadow: none;
+		background: transparent;
+	}
+
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.vc-table-actions-col,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.admin-ot-audit__actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.admin-tariff-rules__row-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.layer-card__history-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.vc-table-actions-col {
+		position: sticky;
+		inset-inline-end: 0;
+		width: 0;
+		min-width: 0;
+		max-width: none;
+		padding: 0;
+		overflow: visible;
+		background: transparent;
+		box-shadow: none;
+		z-index: 2;
+	}
+
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell > .vc-row-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell > .vc-row-actions,
+	:is(#app-content.vc-app, .vc-dialog) .vc-table td.actions-cell > .vc-row-actions {
+		width: 0;
+		min-width: 0;
+		overflow: visible;
+	}
+
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.vc-table-actions-col .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.admin-ot-audit__actions .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.admin-tariff-rules__row-actions .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.layer-card__history-actions .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.vc-table-actions-col .vc-table-actions {
+		position: absolute;
+		inset-inline-end: 0;
+		top: 0;
+		bottom: 0;
+		transform: none;
+		z-index: 2;
+		display: flex;
+		flex-direction: row;
+		flex-wrap: nowrap;
+		align-items: center;
+		justify-content: flex-end;
+		gap: var(--vc-space-2, 0.5rem);
+		margin: 0;
+		max-width: none;
+		padding-block: 0;
+		padding-inline: 1.25rem var(--vc-space-3, 0.75rem);
+		overflow: hidden;
+		border: 0;
+		border-radius: 0;
+		box-shadow: none;
+		background-color: var(--vc-bg-card, var(--color-main-background));
+		background-image: linear-gradient(
+			to inline-end,
+			transparent,
+			var(--vc-bg-card, var(--color-main-background)) 1rem
+		);
+	}
+
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell .vc-table-actions > .btn,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell .vc-table-actions > .vc-btn,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell .vc-table-actions > a,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell .vc-table-actions > .btn,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell .vc-table-actions > .vc-btn,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell .vc-table-actions > a {
+		flex: 0 0 auto;
+		width: auto;
+		max-width: none;
+		white-space: nowrap;
+	}
+}
+
+@media (min-width: 769px) and (hover: hover) {
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.vc-table-actions-col .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.admin-ot-audit__actions .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.admin-tariff-rules__row-actions .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.layer-card__history-actions .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.vc-table-actions-col .vc-table-actions {
+		opacity: 0;
+		pointer-events: none;
+		transition: opacity 0.12s linear;
+	}
+
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) tbody tr:hover td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) tbody tr:hover td.vc-table-actions-col .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) tbody tr:focus-within td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) tbody tr:focus-within td.vc-table-actions-col .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table tbody tr:hover td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table tbody tr:hover td.vc-table-actions-col .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table tbody tr:focus-within td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table tbody tr:focus-within td.vc-table-actions-col .vc-table-actions {
+		opacity: 1;
+		pointer-events: auto;
+		background-color: var(--color-background-hover, var(--vc-bg-card, var(--color-main-background)));
+		background-image: linear-gradient(
+			to inline-end,
+			transparent,
+			var(--color-background-hover, var(--vc-bg-card, var(--color-main-background))) 1rem
+		);
+	}
+
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) tbody tr.vc-row-actions-dismissed td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) tbody tr.vc-row-actions-dismissed td.vc-table-actions-col .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table tbody tr.vc-row-actions-dismissed td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table tbody tr.vc-row-actions-dismissed td.vc-table-actions-col .vc-table-actions {
+		opacity: 0;
+		pointer-events: none;
+	}
+}
+
+@media (min-width: 769px) and (hover: hover) and (prefers-reduced-motion: reduce) {
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) :is(.table, .vc-table) td.vc-table-actions-col .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.actions-cell .vc-table-actions,
+	:is(#app-content.vc-app, .vc-dialog) .grid-table td.vc-table-actions-col .vc-table-actions {
+		transition: none;
+	}
+}
+
+/* Truncated text columns — do not steal space from actions */
+#app-content.vc-app .table td.description-cell,
+#app-content.vc-app .table td.reason-cell {
+	max-width: min(20rem, 30vw);
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#app-content.vc-app .vc-table-meta {
+	margin: var(--vc-space-3, 0.75rem) 0 0;
+	font-size: var(--vc-fs-sm, 0.875rem);
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+}
+
+/* Report preview + dynamic HTML tables */
+#app-content.vc-app .report-preview-content .table-container,
+#app-content.vc-app .report-preview-content .report-table {
+	margin-top: var(--vc-space-3, 0.75rem);
+}
+
+#app-content.vc-app .report-preview-content .report-table {
+	border-collapse: collapse;
+	font-size: var(--vc-fs-sm, 0.875rem);
+}
+
+#app-content.vc-app .report-preview-content .table-container .report-table {
+	margin-bottom: 0;
+}
+
+/* Notification matrices — not row lists; keep compact grid */
+#app-content.vc-app .vc-table--matrix {
+	font-size: var(--vc-fs-sm, 0.875rem);
+}
+
+#app-content.vc-app .vc-table--matrix th,
+#app-content.vc-app .vc-table--matrix td {
+	text-align: center;
+	vertical-align: middle;
+	padding: var(--vc-space-2, 0.5rem);
+}
+
+#app-content.vc-app .vc-table--matrix thead th {
+	position: static;
+	box-shadow: none;
+}
+
+@media (max-width: 768.98px) {
+	/* Dense list tables without card reflow: horizontal scroll */
+	#app-content.vc-app .table-container .table:not(.vc-table--matrix):not(.vc-table--responsive),
+	#app-content.vc-app .table-container .grid-table:not(.vc-table--matrix):not(.vc-table--responsive) {
+		min-width: 36rem;
+	}
+
+	#app-content.vc-app .table .vc-table-actions,
+	#app-content.vc-app .vc-table .vc-table-actions {
+		justify-content: flex-start;
+	}
+
+	/* Card reflow: every field + action reachable without sideways scrolling */
+	#app-content.vc-app .table-container:has(.vc-table--responsive) {
+		overflow-x: visible;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive,
+	#app-content.vc-app .table.vc-table--responsive tbody,
+	#app-content.vc-app .table.vc-table--responsive tr,
+	#app-content.vc-app .table.vc-table--responsive td {
+		display: block;
+		width: 100%;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive {
+		min-width: 0;
+		border-collapse: collapse;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive thead {
+		position: absolute;
+		width: 1px;
+		height: 1px;
+		padding: 0;
+		margin: -1px;
+		overflow: hidden;
+		clip-path: inset(50%);
+		white-space: nowrap;
+		border: 0;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody tr {
+		margin-bottom: var(--vc-space-4, 1rem);
+		padding: var(--vc-space-3, 0.75rem) var(--vc-space-4, 1rem);
+		border: 1px solid var(--vc-border, var(--color-border));
+		border-radius: var(--vc-radius-sm, 8px);
+		background: var(--vc-bg-card, var(--color-main-background));
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody tr:last-child {
+		margin-bottom: 0;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td {
+		display: flex;
+		flex-wrap: wrap;
+		justify-content: space-between;
+		align-items: baseline;
+		gap: var(--vc-space-2, 0.5rem) var(--vc-space-4, 1rem);
+		padding: var(--vc-space-2, 0.5rem) 0;
+		border-bottom: 1px solid var(--vc-border, var(--color-border));
+		text-align: right;
+		max-width: none;
+		min-width: 0;
+		overflow: visible;
+		white-space: normal;
+		overflow-wrap: break-word;
+		text-overflow: clip;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td:last-child {
+		border-bottom: none;
+		padding-bottom: 0;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td::before {
+		content: attr(data-label);
+		flex: 0 1 8rem;
+		min-width: 5rem;
+		text-align: left;
+		font-weight: 600;
+		color: var(--vc-muted, var(--color-text-maxcontrast));
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td > * {
+		min-width: 0;
+		max-width: 100%;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td:not(.actions-cell):not(.vc-table-actions-col) a {
+		max-width: 100%;
+		overflow-wrap: anywhere;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td .vc-badge {
+		flex: 0 1 auto;
+		min-width: min-content;
+		white-space: normal;
+		overflow-wrap: break-word;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td.description-cell,
+	#app-content.vc-app .table.vc-table--responsive tbody td.reason-cell,
+	#app-content.vc-app .table.vc-table--responsive tbody td.actions-cell,
+	#app-content.vc-app .table.vc-table--responsive tbody td.admin-ot-audit__actions,
+	#app-content.vc-app .table.vc-table--responsive tbody td.admin-tariff-rules__row-actions,
+	#app-content.vc-app .table.vc-table--responsive tbody td.layer-card__history-actions {
+		flex-direction: column;
+		align-items: stretch;
+		text-align: left;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td.actions-cell .vc-table-actions {
+		width: 100%;
+		justify-content: stretch;
+		flex-direction: column;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td.actions-cell .vc-table-actions .btn,
+	#app-content.vc-app .table.vc-table--responsive tbody td.actions-cell .btn,
+	#app-content.vc-app .table.vc-table--responsive tbody td.admin-ot-audit__actions .btn,
+	#app-content.vc-app .table.vc-table--responsive tbody td.admin-tariff-rules__row-actions .btn,
+	#app-content.vc-app .table.vc-table--responsive tbody td.layer-card__history-actions .btn {
+		width: 100%;
+		justify-content: center;
+		min-height: 44px;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td.actions-cell .btn-icon {
+		width: 46px;
+		height: 46px;
+		min-width: 46px;
+		min-height: 46px;
+		align-self: flex-end;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td[colspan] {
+		display: block;
+		justify-content: center;
+		text-align: center;
+	}
+
+	#app-content.vc-app .table.vc-table--responsive tbody td[colspan]::before {
+		content: none;
+	}
+}
+
+@media (forced-colors: active) {
+	#app-content.vc-app .table-container,
+	#app-content.vc-app .table-responsive,
+	#app-content.vc-app .vc-table-wrap {
+		border-color: CanvasText;
+	}
+
+	#app-content.vc-app .table--hover tbody tr:hover,
+	#app-content.vc-app .grid-table.table--hover tbody tr:hover {
+		background: Highlight;
+		color: HighlightText;
+	}
+}

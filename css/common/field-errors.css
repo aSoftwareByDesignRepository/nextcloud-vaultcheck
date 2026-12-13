@@ -1,0 +1,18 @@
+/* Inline field errors — rendered by the shared field-errors.js
+   (CheckFieldErrors.markValidationFields) from the server's localized
+   `fields` map (WCAG 3.3.1/3.3.3). Synced from
+   apps/_shared/field-errors/field-errors.css — vc = app prefix. */
+:is(#app-content.vc-app, .vc-dialog) .vc-input[aria-invalid="true"],
+:is(#app-content.vc-app, .vc-dialog) input[aria-invalid="true"],
+:is(#app-content.vc-app, .vc-dialog) select[aria-invalid="true"],
+:is(#app-content.vc-app, .vc-dialog) textarea[aria-invalid="true"] {
+	border-color: var(--color-error-text, var(--vc-danger-ink, var(--color-error)));
+	box-shadow: 0 0 0 1px var(--color-error-text, var(--vc-danger-ink, var(--color-error)));
+}
+:is(#app-content.vc-app, .vc-dialog) .vc-field-error {
+	margin: 0.25rem 0 0;
+	font-size: 0.875rem;
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--color-error-text, var(--vc-danger-ink, var(--color-error)));
+}

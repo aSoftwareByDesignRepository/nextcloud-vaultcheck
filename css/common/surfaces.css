@@ -1,0 +1,1009 @@
+/* VaultCheck app surfaces — tokens live in css/common/tokens.css
+ * (spacing/type scale, NC theme colors, tint + control vars).
+ * Mobile-first; ≥768px / ≥1024px widen. WCAG 2.1 AA: 44px touch targets,
+ * visible focus, forced-colors + reduced-motion variants at the bottom.
+ */
+
+/*
+ * The HTML `hidden` attribute alone loses to component display rules
+ * (DESIGN-SYSTEM §3: NC `section { display:block }` and flex utilities win).
+ * One scoped guard keeps every toggle honest.
+ */
+#app-content.vc-app [hidden],
+.vc-dialog [hidden] {
+	display: none !important;
+}
+
+/* ── Layout primitives ─────────────────────────────────────── */
+
+/* Uniform section rhythm: surface children space via the parent's gap,
+   not each child's own incidental margin (prevents 0px/24px mixes). */
+#app-content.vc-app .vc-surface {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-5);
+}
+
+#app-content.vc-app .vc-surface.vc-surface > * {
+	margin-block: 0;
+}
+
+#app-content.vc-app .vc-card-grid {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: var(--vc-space-4);
+	margin-block: var(--vc-space-4);
+}
+
+#app-content.vc-app .vc-card-grid {
+	grid-template-columns: repeat(auto-fit, minmax(min(18rem, 100%), 1fr));
+}
+
+#app-content.vc-app .vc-panel {
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-lg);
+	padding: var(--vc-space-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-3);
+	min-width: 0; /* grid overflow guard */
+}
+
+#app-content.vc-app .vc-panel--wide {
+	grid-column: 1 / -1;
+}
+
+#app-content.vc-app .vc-panel__title {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-2);
+	margin: 0;
+	font-size: var(--vc-fs-lg);
+	line-height: var(--vc-line-tight);
+}
+
+#app-content.vc-app .vc-panel__title svg {
+	width: var(--vc-icon-md);
+	height: var(--vc-icon-md);
+	stroke-width: var(--vc-icon-stroke);
+	color: var(--vc-muted);
+	flex-shrink: 0;
+}
+
+/* ── Stat strip ────────────────────────────────────────────── */
+
+#app-content.vc-app .vc-stat-row {
+	display: grid;
+	grid-template-columns: repeat(2, minmax(0, 1fr));
+	gap: var(--vc-space-3);
+	margin-block: var(--vc-space-4);
+}
+
+@media (min-width: 769px) {
+	#app-content.vc-app .vc-stat-row {
+		grid-template-columns: repeat(4, minmax(0, 1fr));
+	}
+}
+
+#app-content.vc-app a.vc-stat {
+	text-decoration: none;
+	color: inherit;
+}
+#app-content.vc-app a.vc-stat:hover,
+#app-content.vc-app a.vc-stat:focus-visible {
+	border-color: var(--color-primary, var(--color-primary-element));
+}
+
+#app-content.vc-app .vc-stat {
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border);
+	border-left: 4px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-md);
+	padding: var(--vc-space-3) var(--vc-space-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+}
+
+#app-content.vc-app .vc-stat--warn { border-left-color: var(--color-warning, #eca700); }
+#app-content.vc-app .vc-stat--danger { border-left-color: var(--color-error, #e9322d); }
+
+#app-content.vc-app .vc-stat__value {
+	font-size: var(--vc-fs-2xl);
+	font-weight: 700;
+	line-height: var(--vc-line-tight);
+	font-variant-numeric: var(--vc-tab-num);
+}
+
+#app-content.vc-app .vc-stat__label {
+	font-size: var(--vc-fs-sm);
+	color: var(--vc-muted);
+}
+
+/* ── Badges (variants beyond the shared --neutral) ─────────── */
+
+#app-content.vc-app .vc-badge--success {
+	background: var(--vc-tint-success);
+	color: var(--color-success-text, var(--color-success));
+}
+
+#app-content.vc-app .vc-badge--warn {
+	background: var(--vc-tint-warning);
+	color: var(--color-warning-text, var(--color-warning, #8a6d00));
+}
+
+#app-content.vc-app .vc-badge--warn .vc-badge__dot {
+	background: var(--color-warning-text, var(--color-warning, #8a6d00));
+}
+
+#app-content.vc-app .vc-badge--danger {
+	background: var(--vc-tint-danger);
+	color: var(--color-error-text, var(--color-error));
+}
+
+#app-content.vc-app .vc-badge--danger .vc-badge__dot {
+	background: var(--color-error-text, var(--color-error));
+}
+
+/* ── Buttons (variants beyond shared primary/secondary/danger/ghost/sm) ── */
+
+#app-content.vc-app .vc-btn--warn {
+	background: var(--vc-tint-warning);
+	color: var(--color-warning-text, var(--color-warning, #8a6d00));
+	border: 1px solid var(--vc-border-strong);
+}
+
+#app-content.vc-app .vc-btn--small {
+	min-height: 36px;
+	padding: var(--vc-space-1) var(--vc-space-3);
+	font-size: var(--vc-fs-sm);
+}
+
+#app-content.vc-app .vc-list-cards {
+	list-style: none;
+	margin: var(--vc-space-3) 0 0;
+	padding: 0;
+	border-top: 1px solid var(--vc-border);
+}
+
+#app-content.vc-app .vc-list-cards > li {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2) var(--vc-space-4);
+	padding: var(--vc-space-3) var(--vc-space-1);
+	border-bottom: 1px solid var(--vc-border);
+}
+
+#app-content.vc-app .vc-list-cards > li > :first-child {
+	flex: 1 1 16rem;
+	min-width: 0;
+}
+
+#app-content.vc-app .vc-btn-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-3);
+}
+
+/* ── Form primitives ───────────────────────────────────────── */
+
+:is(#app-content.vc-app, .vc-dialog) .vc-fieldset {
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-md);
+	padding: var(--vc-space-4);
+	margin: 0 0 var(--vc-space-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-4);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-fieldset legend {
+	font-weight: 600;
+	/* NC core centres legends on #body-public — pin ours to the start edge */
+	text-align: start;
+	padding: 0 var(--vc-space-2);
+}
+
+/* Stacked forms: the form owns the field rhythm. Without this, sibling
+   .vc-field blocks have 0px between them while label→input inside each
+   field is larger — labels visually attach to the previous control. */
+:is(#app-content.vc-app, .vc-dialog) .vc-form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-3);
+}
+/* Column stretch would balloon lone submit buttons to full width — keep
+   actions content-sized; .vc-form-actions rows handle grouped buttons. */
+:is(#app-content.vc-app, .vc-dialog) .vc-form > .vc-btn {
+	align-self: flex-start;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+	min-width: 0;
+	flex: 1 1 auto;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-field-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-3);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-field-row > .vc-field {
+	flex: 1 1 180px;
+	min-width: 0;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-label {
+	font-weight: 600;
+	font-size: var(--vc-fs-sm);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-input,
+:is(#app-content.vc-app, .vc-dialog) .vc-select,
+:is(#app-content.vc-app, .vc-dialog) .vc-textarea {
+	width: 100%;
+	min-height: var(--vc-touch);
+	padding: var(--vc-space-2) var(--vc-space-3);
+	border: 1px solid var(--vc-form-border);
+	border-radius: var(--vc-radius-sm);
+	background-color: var(--vc-bg-card);
+	color: var(--vc-text);
+	font-size: var(--vc-fs-md);
+	font-family: inherit;
+	box-sizing: border-box;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-textarea {
+	min-height: 5.5rem;
+	resize: vertical;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-input:focus-visible,
+:is(#app-content.vc-app, .vc-dialog) .vc-select:focus-visible,
+:is(#app-content.vc-app, .vc-dialog) .vc-textarea:focus-visible {
+	outline: var(--vc-focus);
+	outline-offset: var(--vc-focus-offset);
+	border-color: var(--vc-primary);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-input[aria-invalid="true"],
+:is(#app-content.vc-app, .vc-dialog) .vc-select[aria-invalid="true"],
+:is(#app-content.vc-app, .vc-dialog) .vc-textarea[aria-invalid="true"] {
+	border-color: var(--color-error);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-input--amount { max-width: 11rem; font-variant-numeric: var(--vc-tab-num); }
+:is(#app-content.vc-app, .vc-dialog) .vc-input--currency { max-width: 5.5rem; text-transform: uppercase; }
+
+:is(#app-content.vc-app, .vc-dialog) .vc-field__hint {
+	margin: 0;
+	font-size: var(--vc-fs-sm);
+	color: var(--vc-muted);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-form-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-3);
+	margin-block-start: var(--vc-space-4);
+}
+
+/* Checkbox chips (lead-day pickers) — large touch targets, no color-only cue */
+
+:is(#app-content.vc-app, .vc-dialog) .vc-check-row {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-check {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vc-space-2);
+	min-height: var(--vc-touch);
+	padding: var(--vc-space-1) var(--vc-space-3);
+	border: 1px solid var(--vc-control-border);
+	border-radius: var(--vc-radius-pill);
+	cursor: pointer;
+	background: var(--vc-bg-card);
+	font-size: var(--vc-fs-md);
+	user-select: none;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-check input {
+	width: 1.125rem;
+	height: 1.125rem;
+	accent-color: var(--vc-primary);
+	margin: 0;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-check:has(input:checked) {
+	background: var(--vc-tint-info);
+	border-color: var(--vc-primary);
+	font-weight: 600;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-check:focus-within {
+	outline: var(--vc-focus);
+	outline-offset: var(--vc-focus-offset);
+}
+
+/* Inline add-forms (cost rows, pickers) */
+
+:is(#app-content.vc-app, .vc-dialog) .vc-inline-form {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2);
+	align-items: center;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-inline-form .vc-input { flex: 1 1 140px; width: auto; }
+:is(#app-content.vc-app, .vc-dialog) .vc-inline-form .vc-select { width: auto; }
+
+/* ── Toolbar (search + filters above lists) ────────────────── */
+
+#app-content.vc-app .vc-toolbar {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: flex-end;
+	gap: var(--vc-space-3);
+	margin-block: var(--vc-space-4);
+}
+
+#app-content.vc-app .vc-toolbar__search { flex: 1 1 220px; }
+#app-content.vc-app .vc-toolbar__actions {
+	display: flex;
+	gap: var(--vc-space-2);
+	margin-inline-start: auto;
+}
+#app-content.vc-app .vc-toolbar__archived { align-self: center; }
+
+/* ── Tables ────────────────────────────────────────────────── */
+
+#app-content.vc-app .vc-table-wrap {
+	overflow-x: auto;
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-md);
+	background: var(--vc-bg-card);
+}
+
+#app-content.vc-app .vc-table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--vc-fs-md);
+}
+
+#app-content.vc-app .vc-table th {
+	text-align: start;
+	font-weight: 600;
+	font-size: var(--vc-fs-sm);
+	color: var(--vc-muted);
+	padding: var(--vc-space-3) var(--vc-space-4);
+	border-bottom: 1px solid var(--vc-border-strong);
+	white-space: nowrap;
+}
+
+#app-content.vc-app .vc-table td {
+	padding: var(--vc-space-3) var(--vc-space-4);
+	border-bottom: 1px solid var(--vc-border);
+	vertical-align: middle;
+}
+
+#app-content.vc-app .vc-table tbody tr:last-child td { border-bottom: none; }
+#app-content.vc-app .vc-table tbody tr:hover { background: var(--vc-bg-soft); }
+#app-content.vc-app .vc-table--compact td,
+#app-content.vc-app .vc-table--compact th {
+	padding: var(--vc-space-2) var(--vc-space-3);
+}
+
+#app-content.vc-app .vc-table__actions {
+	text-align: end;
+	white-space: nowrap;
+}
+
+#app-content.vc-app .vc-table__actions .vc-btn { margin-inline-start: var(--vc-space-1); }
+#app-content.vc-app .vc-num { font-variant-numeric: var(--vc-tab-num); text-align: end; }
+
+/* ── Deadline list (dashboard panels) ──────────────────────── */
+
+#app-content.vc-app .vc-deadline-list {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+#app-content.vc-app .vc-deadline-list__item + .vc-deadline-list__item {
+	border-top: 1px solid var(--vc-border);
+}
+
+#app-content.vc-app .vc-deadline-list__link,
+#app-content.vc-app .vc-deadline-list__item {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-3);
+	padding: var(--vc-space-3) var(--vc-space-2);
+	min-height: var(--vc-touch);
+	border-radius: var(--vc-radius-sm);
+}
+
+#app-content.vc-app .vc-deadline-list__link {
+	/* The link is a flex item inside display:flex __item — without flex+min-width:0
+	   it cannot shrink below min-content width and overflows narrow viewports. */
+	flex: 1 1 0;
+	min-width: 0;
+	text-decoration: none;
+	color: var(--vc-text);
+}
+
+#app-content.vc-app .vc-deadline-list__link:hover {
+	background: var(--vc-bg-soft);
+}
+
+#app-content.vc-app .vc-deadline-list__link:focus-visible {
+	outline: var(--vc-focus);
+	outline-offset: var(--vc-focus-offset);
+}
+
+#app-content.vc-app .vc-deadline-list__title {
+	font-weight: 600;
+	flex-shrink: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#app-content.vc-app .vc-deadline-list__meta {
+	font-size: var(--vc-fs-sm);
+	color: var(--vc-muted);
+	/* Long meta text must ellipsize — without min-width:0 the flex item
+	   can't shrink below content width and shoves the status badge
+	   (flex-shrink:0, margin-inline-start:auto) fully off the card. */
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+#app-content.vc-app .vc-deadline-list__link .vc-badge,
+#app-content.vc-app .vc-deadline-list__item > .vc-badge {
+	margin-inline-start: auto;
+	flex-shrink: 0;
+}
+
+/* ── Contract hero (detail header) ─────────────────────────── */
+
+#app-content.vc-app .vc-hero {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-4);
+	align-items: flex-start;
+	justify-content: space-between;
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-lg);
+	padding: var(--vc-space-5);
+}
+
+#app-content.vc-app .vc-hero__main { min-width: 0; flex: 1 1 240px; }
+
+#app-content.vc-app .vc-hero__title {
+	margin: 0 0 var(--vc-space-1);
+	font-size: var(--vc-fs-xl);
+	line-height: var(--vc-line-tight);
+	/* Headings keep normal word breaks — anywhere tears mid-word on
+	   full lines (family defect nw-vis-mobile-h1-midword-break). */
+	overflow-wrap: break-word;
+	hyphens: auto;
+}
+
+#app-content.vc-app .vc-hero__meta {
+	margin: 0 0 var(--vc-space-2);
+	color: var(--vc-muted);
+}
+
+#app-content.vc-app .vc-hero__badges {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2);
+}
+
+#app-content.vc-app .vc-hero__deadline {
+	flex: 0 1 auto;
+	min-width: 200px;
+	background: var(--vc-bg-soft);
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-md);
+	padding: var(--vc-space-3) var(--vc-space-4);
+}
+
+#app-content.vc-app .vc-hero__cancel-by {
+	margin: 0;
+	font-size: var(--vc-fs-lg);
+	font-weight: 700;
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-2);
+}
+
+#app-content.vc-app .vc-hero__deadline-note {
+	margin: var(--vc-space-1) 0 0;
+	font-size: var(--vc-fs-sm);
+	color: var(--vc-muted);
+}
+
+#app-content.vc-app .vc-detail-actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2);
+	margin-block: var(--vc-space-3);
+}
+
+/* ── Definition list (detail facts) ────────────────────────── */
+
+#app-content.vc-app .vc-dl {
+	margin: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+#app-content.vc-app .vc-dl__row {
+	display: flex;
+	gap: var(--vc-space-3);
+	padding: var(--vc-space-2) 0;
+	border-bottom: 1px solid var(--vc-border);
+}
+
+#app-content.vc-app .vc-dl__row:last-child { border-bottom: none; }
+
+#app-content.vc-app .vc-dl__row dt {
+	flex: 0 0 9rem;
+	font-weight: 600;
+	color: var(--vc-muted);
+	font-size: var(--vc-fs-sm);
+	align-self: center;
+	/* NC core pins dl dt at 130px + nowrap + end-align (apps.css); the pin
+	   clips real labels. Logical-start text + wrap; flex-basis owns the box. */
+	width: auto;
+	max-width: 100%;
+	padding: 0;
+	text-align: start;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
+
+#app-content.vc-app .vc-dl__row dd {
+	margin: 0;
+	flex: 1;
+	overflow-wrap: anywhere;
+}
+
+#app-content.vc-app .vc-cost-rollup {
+	margin: 0;
+	font-size: var(--vc-fs-lg);
+	font-weight: 700;
+	font-variant-numeric: var(--vc-tab-num);
+}
+
+/* ── Document + event lists ────────────────────────────────── */
+
+#app-content.vc-app .vc-doc-list,
+#app-content.vc-app .vc-event-list {
+	margin: 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+}
+
+#app-content.vc-app .vc-doc-list { list-style: none; }
+#app-content.vc-app .vc-event-list { padding-inline-start: var(--vc-space-5); }
+
+#app-content.vc-app .vc-doc-list__item {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vc-space-2);
+	padding: var(--vc-space-2) 0;
+	border-bottom: 1px solid var(--vc-border);
+}
+
+#app-content.vc-app .vc-doc-list__item:last-child { border-bottom: none; }
+#app-content.vc-app .vc-doc-list__name {
+	font-weight: 600;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	flex: 1 1 160px;
+}
+
+#app-content.vc-app .vc-event-list__item {
+	padding: var(--vc-space-1) 0;
+	display: flex;
+	gap: var(--vc-space-3);
+	align-items: baseline;
+}
+
+#app-content.vc-app .vc-event-list__type { font-weight: 600; }
+
+/* ── Pickers (combobox + chips) ────────────────────────────── */
+
+:is(#app-content.vc-app, .vc-dialog) .vc-picker {
+	position: relative;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-picker__chips {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-picker__chips:empty { display: none; }
+
+:is(#app-content.vc-app, .vc-dialog) .vc-chip {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vc-space-1);
+	padding: var(--vc-space-1) var(--vc-space-2) var(--vc-space-1) var(--vc-space-3);
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-pill);
+	background: var(--vc-bg-soft);
+	font-size: var(--vc-fs-sm);
+	max-width: 100%;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-chip__label {
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-chip__remove {
+	min-width: var(--vc-touch);
+	min-height: var(--vc-touch);
+	margin: calc(-1 * var(--vc-space-1)) calc(-1 * var(--vc-space-1)) calc(-1 * var(--vc-space-1)) 0;
+	border: none;
+	background: transparent;
+	color: var(--vc-muted);
+	font-size: var(--vc-fs-lg);
+	line-height: 1;
+	cursor: pointer;
+	border-radius: var(--vc-radius-pill);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-chip__remove:hover { color: var(--vc-danger-ink); }
+:is(#app-content.vc-app, .vc-dialog) .vc-chip__remove:focus-visible {
+	outline: var(--vc-focus);
+	outline-offset: var(--vc-focus-offset);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-picker__results {
+	position: absolute;
+	inset-inline: 0;
+	top: 100%;
+	z-index: 20;
+	margin: var(--vc-space-1) 0 0;
+	padding: var(--vc-space-1);
+	list-style: none;
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-md);
+	box-shadow: var(--vc-shadow-md);
+	max-height: 16rem;
+	overflow-y: auto;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-picker__result {
+	padding: var(--vc-space-2) var(--vc-space-3);
+	min-height: var(--vc-touch);
+	display: flex;
+	align-items: center;
+	border-radius: var(--vc-radius-sm);
+	cursor: pointer;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-picker__result:hover,
+:is(#app-content.vc-app, .vc-dialog) .vc-picker__result:focus {
+	background: var(--vc-tint-info);
+	outline: none;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-picker__empty {
+	padding: var(--vc-space-2) var(--vc-space-3);
+	min-height: var(--vc-touch);
+	display: flex;
+	align-items: center;
+	border-radius: var(--vc-radius-sm);
+	color: var(--vc-muted);
+	font-style: italic;
+	cursor: default;
+}
+
+/* ── Callouts (reuses tint tokens; border + icon, not color-only) ── */
+
+:is(#app-content.vc-app, .vc-dialog) .vc-callout {
+	border: 1px solid var(--vc-border);
+	border-inline-start: 4px solid var(--vc-primary);
+	border-radius: var(--vc-radius-md);
+	padding: var(--vc-space-4);
+	margin-block: var(--vc-space-4);
+	background: var(--vc-tint-info);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-callout--warning {
+	border-inline-start-color: var(--color-warning, #eca700);
+	background: var(--vc-tint-warning);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-callout__title {
+	margin: 0 0 var(--vc-space-2);
+	font-size: var(--vc-fs-lg);
+}
+
+/* ── Misc text / state helpers ─────────────────────────────── */
+
+:is(#app-content.vc-app, .vc-dialog) .vc-empty {
+	padding: var(--vc-space-5);
+	text-align: center;
+	color: var(--vc-muted);
+	background: var(--vc-bg-soft);
+	border: 1px dashed var(--vc-border-strong);
+	border-radius: var(--vc-radius-md);
+	margin: 0;
+}
+/* One frame per surface: inside a panel or card the dashed box becomes
+   box-in-a-box. Strip the chrome there; standalone list empties keep it. */
+#app-content.vc-app .vc-panel .vc-empty,
+#app-content.vc-app .vc-card .vc-empty {
+	background: none;
+	border: none;
+	padding: var(--vc-space-3) var(--vc-space-2);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-loading {
+	padding: var(--vc-space-5);
+	color: var(--vc-muted);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-muted { color: var(--vc-muted); }
+:is(#app-content.vc-app, .vc-dialog) .vc-text--danger { color: var(--vc-danger-ink); }
+
+:is(#app-content.vc-app, .vc-dialog) .vc-link {
+	color: var(--vc-primary);
+	text-decoration: none;
+	font-weight: 600;
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-link:hover { text-decoration: underline; }
+:is(#app-content.vc-app, .vc-dialog) .vc-link:focus-visible {
+	outline: var(--vc-focus);
+	outline-offset: var(--vc-focus-offset);
+	border-radius: var(--vc-radius-sm);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-copy-row {
+	display: flex;
+	gap: var(--vc-space-2);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-copy-row .vc-input { flex: 1; }
+
+#app-content.vc-app .vc-steps {
+	margin: 0;
+	padding-inline-start: var(--vc-space-5);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-import-result { margin-block-start: var(--vc-space-4); }
+
+/* ── Native dialog (party modal) ───────────────────────────── */
+
+dialog.vc-dialog {
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-lg);
+	padding: var(--vc-space-5);
+	width: min(34rem, calc(100vw - 2 * var(--vc-space-4)));
+	max-height: 85dvh;
+	overflow-y: auto;
+	background: var(--vc-bg-card);
+	color: var(--vc-text);
+}
+
+dialog.vc-dialog::backdrop {
+	background: var(--vc-scrim);
+}
+
+dialog.vc-dialog form {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-3);
+}
+
+.vc-dialog__title {
+	margin: 0 0 var(--vc-space-2);
+	font-size: var(--vc-fs-xl);
+}
+
+/* ── Responsive: tables scroll; hero + toolbar stack on phones ── */
+
+@media (max-width: 768.98px) {
+	/* ≤768px (Nextcloud mobile boundary): row-action buttons get the same
+	   44px touch floor as primary controls — 36px is a desktop-pointer
+	   compromise, unusable on touchscreens. */
+	.vc-btn--small { min-height: var(--vc-touch, 44px); min-width: var(--vc-touch, 44px); }
+	/* Filter chips are buttons too — same 44px floor on touch. */
+	.vc-chip--filter { min-height: var(--vc-touch, 44px); }
+
+	#app-content.vc-app .vc-hero { flex-direction: column; }
+	#app-content.vc-app .vc-hero__deadline { width: 100%; }
+	#app-content.vc-app .vc-dl__row { flex-direction: column; gap: 0; }
+	#app-content.vc-app .vc-dl__row dt { flex-basis: auto; }
+	:is(#app-content.vc-app, .vc-dialog) .vc-inline-form { flex-direction: column; align-items: stretch; }
+	:is(#app-content.vc-app, .vc-dialog) .vc-inline-form .vc-input,
+	:is(#app-content.vc-app, .vc-dialog) .vc-inline-form .vc-select { width: 100%; max-width: 100%; }
+}
+
+/* ── Forced colors + reduced motion ────────────────────────── */
+
+@media (forced-colors: active) {
+	#app-content.vc-app .vc-panel,
+	#app-content.vc-app .vc-stat,
+	#app-content.vc-app .vc-hero,
+	:is(#app-content.vc-app, .vc-dialog) .vc-check,
+	:is(#app-content.vc-app, .vc-dialog) .vc-chip,
+	:is(#app-content.vc-app, .vc-dialog) .vc-callout,
+	:is(#app-content.vc-app, .vc-dialog) .vc-picker__results {
+		border: 1px solid ButtonBorder;
+	}
+	:is(#app-content.vc-app, .vc-dialog) .vc-check:has(input:checked) {
+		outline: 2px solid Highlight;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	#app-content.vc-app .vc-deadline-list__link,
+	:is(#app-content.vc-app, .vc-dialog) .vc-picker__result,
+	:is(#app-content.vc-app, .vc-dialog) .vc-chip__remove {
+		transition: none;
+	}
+}
+
+/* ── Shell additions: dialog internals + filter summary ────── */
+
+.vc-dialog__form {
+	display: flex;
+	flex-direction: column;
+	gap: 0;
+	min-width: 0;
+}
+
+.vc-dialog__head {
+	display: flex;
+	align-items: flex-start;
+	justify-content: space-between;
+	gap: var(--vc-space-3);
+	padding-block-end: var(--vc-space-3);
+	border-bottom: 1px solid var(--vc-border);
+}
+
+.vc-dialog__close {
+	/* 44px touch target, icon-only */
+	min-width: var(--vc-touch, 44px);
+	min-height: var(--vc-touch, 44px);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	font-size: var(--vc-fs-xl);
+	line-height: 1;
+	background: transparent;
+	border: 1px solid transparent;
+	border-radius: var(--vc-radius-sm);
+	color: var(--vc-muted);
+	cursor: pointer;
+}
+
+.vc-dialog__close:hover {
+	background: var(--vc-bg-soft);
+	color: var(--vc-text);
+}
+
+.vc-dialog__close:focus-visible {
+	outline: 3px solid var(--color-primary-element);
+	outline-offset: -2px;
+}
+
+/* Overlay armor (overlay_toast_button_armor_gap): the close is a <button> on
+ * a body-mounted overlay — core repaints width/margin/padding/border on
+ * button:not(.button-vue,[class^=vs__]) (0,1,1) and margin on
+ * :not(.app-navigation-entry-button) (0,2,1). Pin the repainted properties
+ * !important on overlay-scoped selectors. */
+dialog.vc-dialog button.vc-dialog__close,
+.vc-dialog button.vc-dialog__close,
+[role="dialog"] button.vc-dialog__close,
+[role="alertdialog"] button.vc-dialog__close {
+	width: auto !important;
+	margin: 0 !important;
+	padding: 0 !important;
+	background: transparent !important;
+	border: 1px solid transparent !important;
+	border-radius: var(--vc-radius-sm);
+	min-width: var(--vc-touch);
+	min-height: var(--vc-touch);
+}
+
+.vc-dialog__body {
+	padding-block: var(--vc-space-4);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-4);
+	overflow-y: auto;
+	min-height: 0;
+}
+
+.vc-dialog__text {
+	margin: 0;
+	color: var(--vc-text);
+	line-height: var(--vc-line-base, 1.45);
+}
+
+.vc-dialog__actions {
+	display: flex;
+	justify-content: flex-end;
+	gap: var(--vc-space-3);
+	padding-block-start: var(--vc-space-4);
+	border-top: 1px solid var(--vc-border);
+}
+
+dialog.vc-dialog--wide {
+	width: min(52rem, calc(100vw - 2 * var(--vc-space-4)));
+}
+
+/* Active-filter summary under a vc-filter-panel (§3.6b) */
+#app-content.vc-app .vc-filter-summary {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vc-space-2);
+	padding: var(--vc-space-3) var(--vc-space-5);
+	border-top: 1px dashed var(--vc-border);
+}
+
+#app-content.vc-app .vc-filter-summary__label {
+	font-size: var(--vc-fs-sm);
+	font-weight: 600;
+	color: var(--vc-muted);
+}
+
+#app-content.vc-app .vc-chip--filter {
+	display: inline-flex;
+	align-items: center;
+	gap: var(--vc-space-1);
+	min-height: 32px;
+	padding: 0 var(--vc-space-3);
+	border: 1px solid var(--vc-form-border, var(--color-border-maxcontrast));
+	border-radius: 999px;
+	background: var(--vc-bg-soft);
+	color: var(--vc-text);
+	font-size: var(--vc-fs-sm);
+	cursor: pointer;
+}
+
+#app-content.vc-app .vc-chip--filter:hover { background: var(--vc-bg-hover, var(--color-background-hover)); }
+
+@media (max-width: 768.98px) {
+	.vc-dialog__actions { flex-direction: column-reverse; align-items: stretch; }
+	.vc-dialog__actions .vc-btn { width: 100%; }
+}

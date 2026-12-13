@@ -268,7 +268,7 @@ class ItemService
 	{
 		[, $value] = VaultKeyService::pickParam($params, $field, ...$aliases);
 		if (!is_string($value) || $value === '') {
-			throw new VaultException('validation_failed', 'Missing or invalid field: ' . $field, 422);
+			throw new VaultException('validation_failed', sprintf('Missing or invalid field: %s', $field), 422);
 		}
 		if ($field === 'ciphertext') {
 			self::assertCiphertextSize($value);

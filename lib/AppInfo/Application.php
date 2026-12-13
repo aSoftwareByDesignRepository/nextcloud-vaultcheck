@@ -61,6 +61,7 @@ class Application extends App implements IBootstrap
 		$context->registerService(EnsureVaultCheckDefaults::class, function ($c): EnsureVaultCheckDefaults {
 			return new EnsureVaultCheckDefaults(
 				$c->get(IConfig::class),
+				$c->get(\OCP\BackgroundJob\IJobList::class),
 			);
 		});
 		$context->registerService(UninstallDropTables::class, function ($c): UninstallDropTables {

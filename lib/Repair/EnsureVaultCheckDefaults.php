@@ -9,6 +9,8 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\Repair;
 
+use OCA\VaultCheck\BackgroundJob\RetentionPurgeJob;
+use OCP\BackgroundJob\IJobList;
 use OCP\IConfig;
 use OCP\Migration\IOutput;
 use OCP\Migration\IRepairStep;
@@ -25,6 +27,7 @@ class EnsureVaultCheckDefaults implements IRepairStep
 {
 	public function __construct(
 		private readonly IConfig $config,
+		private readonly IJobList $jobs,
 	) {
 	}
 
@@ -44,8 +47,14 @@ class EnsureVaultCheckDefaults implements IRepairStep
 		if ($existing === '') {
 			$this->config->setSystemValue('vaultcheck_audit_pepper', bin2hex(random_bytes(32)));
 			$output->info('VaultCheck: generated vaultcheck_audit_pepper system value');
-			return;
+		} else {
+			$output->info('VaultCheck: audit pepper already configured');
 		}
-		$output->info('VaultCheck: audit pepper already configured');
+
+		// Schedule the daily retention purge (VC-02/SEC-B02). NC does
+		// not auto-schedule TimedJob services; without this row the
+		// 90-day sweeps never run. JobList::add() is idempotent.
+		$this->jobs->add(RetentionPurgeJob::class);
+		$output->info('VaultCheck: retention purge job scheduled');
 	}
 }

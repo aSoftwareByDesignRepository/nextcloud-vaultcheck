@@ -1,0 +1,668 @@
+/* Adapted from arbeitszeitcheck notification-surfaces.css (vc- prefix). */
+/**
+ * Notifications: callouts, alerts, toasts, inline-notice — theme-safe (WCAG 2.1 AA).
+ * Uses NC --color-*-text / *-rgb for contrast on light, dark, and custom themes.
+ * Icon wells: semantic fill + contrasting glyph (not low-contrast outline-only).
+ */
+
+/* Base callout geometry (modifiers set tint + accent border) */
+#app-content.vc-app .vc-callout:not(.vc-semantic-panel),
+.vc-nc-admin-settings .vc-callout,
+.modal-backdrop .vc-callout:not(.vc-semantic-panel) {
+	display: block;
+	padding: var(--vc-space-4);
+	margin: var(--vc-space-4) 0;
+	border-radius: var(--vc-radius-md);
+	border: 1px solid var(--vc-border-strong);
+	border-left-width: 5px;
+	border-left-color: var(--color-primary-element);
+	background: var(--vc-tint-info);
+	color: var(--color-main-text);
+	min-width: 0;
+	max-width: 100%;
+	box-sizing: border-box;
+}
+
+/* ── Panel accents (visible border + tint on light, dark, custom NC themes) ── */
+#app-content.vc-app .vc-callout--info:not(.vc-semantic-panel),
+.vc-nc-admin-settings .vc-callout--info,
+.modal-backdrop .vc-callout--info:not(.vc-semantic-panel),
+#app-content.vc-app .inline-notice--info,
+.modal-backdrop .inline-notice--info,
+.toast--info {
+	border-color: var(--color-primary-element);
+	border-left-width: 5px;
+	border-left-color: var(--color-primary-element);
+	background: var(--vc-tint-info);
+}
+
+#app-content.vc-app .vc-callout--warning:not(.vc-semantic-panel),
+.vc-nc-admin-settings .vc-callout--warning,
+.modal-backdrop .vc-callout--warning:not(.vc-semantic-panel),
+#app-content.vc-app .inline-notice--warning,
+.modal-backdrop .inline-notice--warning,
+.toast--warning,
+#app-content.vc-app .alert--warning,
+.modal-backdrop .alert--warning {
+	border-color: var(--color-warning-text, var(--color-warning));
+	border-left-width: 5px;
+	border-left-color: var(--color-warning-text, var(--color-warning));
+	background: var(--vc-tint-warning);
+}
+
+#app-content.vc-app .vc-callout--success:not(.vc-semantic-panel),
+.vc-nc-admin-settings .vc-callout--success,
+.modal-backdrop .vc-callout--success:not(.vc-semantic-panel),
+.toast--success,
+#app-content.vc-app .alert--success,
+.modal-backdrop .alert--success {
+	border-color: var(--color-success-text, var(--color-success));
+	border-left-width: 5px;
+	border-left-color: var(--color-success-text, var(--color-success));
+	background: var(--vc-tint-success);
+}
+
+#app-content.vc-app .vc-callout--danger:not(.vc-semantic-panel),
+#app-content.vc-app .vc-callout--error:not(.vc-semantic-panel),
+.vc-nc-admin-settings .vc-callout--danger,
+.vc-nc-admin-settings .vc-callout--error,
+.modal-backdrop .vc-callout--danger:not(.vc-semantic-panel),
+.modal-backdrop .vc-callout--error:not(.vc-semantic-panel),
+.toast--error,
+#app-content.vc-app .alert--error,
+.modal-backdrop .alert--error {
+	border-color: var(--color-error-text, var(--color-error));
+	border-left-width: 5px;
+	border-left-color: var(--color-error-text, var(--color-error));
+	background: var(--vc-tint-danger);
+}
+
+#app-content.vc-app .vc-callout--neutral:not(.vc-semantic-panel),
+.modal-backdrop .vc-callout--neutral:not(.vc-semantic-panel) {
+	border-color: var(--vc-border-strong);
+	border-left-width: 2px;
+	background: color-mix(in srgb, var(--color-main-text) 5%, var(--color-main-background));
+}
+
+/* Secondary text inside a tinted callout: --color-text-maxcontrast is only
+ * calibrated against --color-main-background and falls below WCAG AA 4.5:1
+ * on the tint fills (axe-measured 3.7–4.19 on info/warning). Pull the muted
+ * ink toward main-text so the hierarchy survives on every tint. */
+#app-content.vc-app .vc-callout .vc-muted,
+.vc-nc-admin-settings .vc-callout .vc-muted,
+.modal-backdrop .vc-callout .vc-muted {
+	color: var(--vc-muted-on-tint, color-mix(in srgb, var(--color-text-maxcontrast) 55%, var(--color-main-text)));
+}
+
+/* Semantic panel panel tints: common/semantic-surfaces.css */
+
+/* ── Icon wells: pale tint + semantic stroke (same model as .vc-page-header__icon) ── */
+.vc-notif-icon-well,
+#app-content.vc-app .vc-callout__icon,
+.modal-backdrop .vc-callout__icon,
+#app-content.vc-app .alert-icon,
+.modal-backdrop .alert-icon,
+.toast-icon,
+#app-content.vc-app .inline-notice__icon,
+.modal-backdrop .inline-notice__icon,
+.vc-status-icon-well {
+	flex-shrink: 0;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--vc-icon-well, 2.25rem);
+	height: var(--vc-icon-well, 2.25rem);
+	min-width: var(--vc-icon-well, 2.25rem);
+	min-height: var(--vc-icon-well, 2.25rem);
+	border-radius: var(--vc-radius-sm, 6px);
+	border: 2px solid var(--vc-border-strong, var(--color-border));
+	background: var(--color-main-background);
+	color: var(--color-main-text);
+	box-shadow: none;
+}
+
+.vc-notif-icon-well .vc-icon,
+.vc-notif-icon-well .vc-callout__icon-svg,
+.vc-notif-icon-well svg,
+#app-content.vc-app .vc-callout__icon .vc-icon,
+#app-content.vc-app .vc-callout__icon .vc-callout__icon-svg,
+#app-content.vc-app .vc-callout__icon-svg,
+.modal-backdrop .vc-callout__icon .vc-icon,
+.modal-backdrop .vc-callout__icon .vc-callout__icon-svg,
+.modal-backdrop .vc-callout__icon-svg,
+.alert-icon .vc-icon,
+.alert-icon svg,
+.toast-icon .vc-icon,
+.toast-icon svg,
+.toast-icon .toast__icon-svg,
+#app-content.vc-app .inline-notice__icon .vc-icon,
+#app-content.vc-app .inline-notice__icon .inline-notice__glyph,
+#app-content.vc-app .inline-notice__icon svg,
+.modal-backdrop .inline-notice__icon svg {
+	width: var(--vc-icon-lg, 1.375rem);
+	height: var(--vc-icon-lg, 1.375rem);
+	min-width: var(--vc-icon-lg, 1.375rem);
+	min-height: var(--vc-icon-lg, 1.375rem);
+	color: inherit;
+	stroke: currentColor;
+	fill: none;
+	opacity: 1;
+}
+
+/* Filled accent dots in IconCatalog (info / alert) */
+.vc-notif-icon-well svg circle[fill='currentColor'],
+.vc-notif-icon-well svg [fill='currentColor'],
+#app-content.vc-app .vc-callout__icon svg circle[fill='currentColor'],
+#app-content.vc-app .vc-callout__icon svg [fill='currentColor'],
+.toast-icon svg circle[fill='currentColor'],
+.toast-icon svg [fill='currentColor'] {
+	fill: currentColor;
+	stroke: none;
+}
+
+/* Variant wells — modifier class + legacy parent selectors */
+.vc-notif-icon-well--info,
+.vc-callout.vc-callout--info > .vc-callout__icon,
+.vc-callout.vc-callout--info > .vc-notif-icon-well,
+#app-content.vc-app .vc-semantic-panel--info .vc-callout__icon,
+.vc-nc-admin-settings .vc-callout--info .vc-callout__icon,
+.modal-backdrop .vc-callout--info .vc-callout__icon,
+#app-content.vc-app .alert--info .alert-icon,
+.modal-backdrop .alert--info .alert-icon,
+#app-content.vc-app .inline-notice--info .inline-notice__icon,
+.modal-backdrop .inline-notice--info .inline-notice__icon,
+.toast--info .toast-icon {
+	background: var(--vc-tint-info);
+	border-color: var(--vc-notif-fg-info);
+	color: var(--vc-accent-ink, var(--vc-notif-fg-info));
+}
+
+.vc-notif-icon-well--warning,
+.vc-callout.vc-callout--warning > .vc-callout__icon,
+.vc-callout.vc-callout--warning > .vc-notif-icon-well,
+#app-content.vc-app .vc-semantic-panel--warning .vc-callout__icon,
+.vc-nc-admin-settings .vc-callout--warning .vc-callout__icon,
+.modal-backdrop .vc-callout--warning .vc-callout__icon,
+#app-content.vc-app .alert--warning .alert-icon,
+.modal-backdrop .alert--warning .alert-icon,
+#app-content.vc-app .inline-notice--warning .inline-notice__icon,
+.modal-backdrop .inline-notice--warning .inline-notice__icon,
+.toast--warning .toast-icon {
+	background: var(--vc-tint-warning);
+	border-color: var(--vc-notif-fg-warning);
+	color: var(--vc-notif-fg-warning);
+}
+
+.vc-notif-icon-well--success,
+.vc-callout.vc-callout--success > .vc-callout__icon,
+.vc-callout.vc-callout--success > .vc-notif-icon-well,
+#app-content.vc-app .vc-semantic-panel--success .vc-callout__icon,
+.modal-backdrop .vc-callout--success .vc-callout__icon,
+#app-content.vc-app .alert--success .alert-icon,
+.modal-backdrop .alert--success .alert-icon,
+.toast--success .toast-icon {
+	background: var(--vc-tint-success);
+	border-color: var(--vc-notif-fg-success);
+	color: var(--vc-notif-fg-success);
+}
+
+.vc-notif-icon-well--danger,
+.vc-notif-icon-well--error,
+.vc-callout.vc-callout--danger > .vc-callout__icon,
+.vc-callout.vc-callout--danger > .vc-notif-icon-well,
+.vc-callout.vc-callout--error > .vc-callout__icon,
+.vc-callout.vc-callout--error > .vc-notif-icon-well,
+.vc-nc-admin-settings .vc-callout--danger .vc-callout__icon,
+.vc-nc-admin-settings .vc-callout--error .vc-callout__icon,
+.modal-backdrop .vc-callout--danger .vc-callout__icon,
+.modal-backdrop .vc-callout--error .vc-callout__icon,
+#app-content.vc-app .alert--error .alert-icon,
+.modal-backdrop .alert--error .alert-icon,
+.toast--error .toast-icon {
+	background: var(--vc-tint-danger);
+	border-color: var(--vc-notif-fg-danger);
+	color: var(--vc-notif-fg-danger);
+}
+
+.vc-notif-icon-well--neutral,
+.vc-callout.vc-callout--neutral > .vc-callout__icon,
+.vc-callout.vc-callout--neutral > .vc-notif-icon-well,
+.modal-backdrop .vc-callout--neutral .vc-callout__icon {
+	background: color-mix(in srgb, var(--color-main-text) 8%, var(--color-main-background));
+	border-color: var(--color-border-maxcontrast, var(--color-border));
+	color: var(--color-main-text);
+}
+
+#app-content.vc-app .vc-semantic-panel--success.vc-callout.auto-break-panel--disabled .vc-callout__icon {
+	background: color-mix(in srgb, var(--color-main-text) 10%, var(--color-main-background));
+	border-color: var(--color-border);
+	color: var(--color-main-text);
+}
+
+/* Body copy: main text only (AA); hints stay maxcontrast */
+#app-content.vc-app .vc-callout__title,
+.modal-backdrop .vc-callout__title,
+#app-content.vc-app .vc-callout__text,
+.modal-backdrop .vc-callout__text,
+#app-content.vc-app .alert-message,
+.modal-backdrop .alert-message,
+.toast-title,
+.toast-message,
+#app-content.vc-app .inline-notice__title,
+.modal-backdrop .inline-notice__title,
+#app-content.vc-app .inline-notice__text,
+.modal-backdrop .inline-notice__text {
+	color: var(--color-main-text);
+}
+
+#app-content.vc-app .vc-callout__hint,
+.modal-backdrop .vc-callout__hint {
+	color: var(--color-text-maxcontrast, var(--color-main-text));
+}
+
+/* Mobile-first: stack callout icon + body; ≥721px keeps horizontal row */
+#app-content.vc-app .vc-callout,
+.modal-backdrop .vc-callout,
+#app-content.vc-app .alert,
+.modal-backdrop .alert,
+#app-content.vc-app .inline-notice,
+.modal-backdrop .inline-notice,
+.toast {
+	flex-wrap: wrap;
+}
+
+#app-content.vc-app .vc-callout__icon,
+.modal-backdrop .vc-callout__icon,
+.toast-icon,
+#app-content.vc-app .alert-icon,
+.modal-backdrop .alert-icon,
+#app-content.vc-app .inline-notice__icon,
+.modal-backdrop .inline-notice__icon {
+	margin-bottom: var(--vc-space-1, 0.25rem);
+}
+
+@media (min-width: 721px) {
+	#app-content.vc-app .vc-callout__icon,
+	.modal-backdrop .vc-callout__icon,
+	.toast-icon,
+	#app-content.vc-app .alert-icon,
+	.modal-backdrop .alert-icon,
+	#app-content.vc-app .inline-notice__icon,
+	.modal-backdrop .inline-notice__icon {
+		margin-bottom: 0;
+	}
+}
+
+@media (prefers-contrast: more) {
+	#app-content.vc-app .vc-callout:not(.vc-semantic-panel),
+	.modal-backdrop .vc-callout:not(.vc-semantic-panel),
+	.toast,
+	#app-content.vc-app .alert,
+	.modal-backdrop .alert {
+		border-width: 3px;
+	}
+
+	#app-content.vc-app .vc-callout__icon,
+	.modal-backdrop .vc-callout__icon,
+	.toast-icon,
+	#app-content.vc-app .alert-icon,
+	.modal-backdrop .alert-icon {
+		border-width: 3px;
+	}
+
+	.vc-notif-icon-well .vc-icon,
+	.vc-notif-icon-well svg,
+	#app-content.vc-app .vc-callout__icon .vc-icon,
+	#app-content.vc-app .vc-callout__icon svg {
+		stroke-width: 3;
+	}
+}
+
+/* ── Legacy inline-notice (backward compat) ───────────────── */
+#app-content.vc-app .inline-notice-section,
+.modal-backdrop .inline-notice-section {
+	padding: 0;
+	background: transparent;
+	border: 0;
+	box-shadow: none;
+	margin-bottom: var(--vc-space-4, 1rem);
+}
+
+#app-content.vc-app .inline-notice,
+.modal-backdrop .inline-notice {
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: var(--vc-space-3, 0.75rem) var(--vc-space-4, 1rem);
+	padding: var(--vc-space-4, 1rem) var(--vc-space-5, 1.25rem);
+	border: 2px solid var(--vc-border-strong, var(--color-border));
+	border-radius: var(--vc-radius-md, 8px);
+	background: var(--color-main-background, var(--vc-bg));
+	box-shadow: var(--vc-shadow-sm);
+	color: var(--color-main-text, var(--vc-text));
+}
+
+#app-content.vc-app .inline-notice__content,
+.modal-backdrop .inline-notice__content {
+	flex: 1 1 12rem;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2, 0.5rem);
+}
+
+#app-content.vc-app .inline-notice__title,
+.modal-backdrop .inline-notice__title {
+	margin: 0;
+	font-size: var(--vc-fs-lg, 1.125rem);
+	font-weight: 600;
+	line-height: var(--vc-line-tight, 1.25);
+	color: var(--color-main-text, var(--vc-text));
+}
+
+#app-content.vc-app .inline-notice__text,
+.modal-backdrop .inline-notice__text {
+	margin: 0;
+	font-size: var(--vc-fs-md, 1rem);
+	line-height: var(--vc-line-base, 1.45);
+	max-width: 65ch;
+	color: var(--color-main-text, var(--vc-text));
+}
+
+#app-content.vc-app .inline-notice__actions,
+.modal-backdrop .inline-notice__actions {
+	flex-shrink: 0;
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2, 0.5rem);
+	margin: 0;
+}
+
+#app-content.vc-app .inline-notice__actions .vc-btn,
+#app-content.vc-app .inline-notice__actions .btn,
+.modal-backdrop .inline-notice__actions .vc-btn,
+.modal-backdrop .inline-notice__actions .btn {
+	min-height: 44px;
+	white-space: nowrap;
+}
+
+@media (max-width: 42rem) {
+	#app-content.vc-app .inline-notice,
+	.modal-backdrop .inline-notice {
+		flex-direction: column;
+	}
+
+	#app-content.vc-app .inline-notice__actions,
+	.modal-backdrop .inline-notice__actions {
+		width: 100%;
+	}
+
+	#app-content.vc-app .inline-notice__actions .vc-btn,
+	#app-content.vc-app .inline-notice__actions .btn,
+	.modal-backdrop .inline-notice__actions .vc-btn,
+	.modal-backdrop .inline-notice__actions .btn {
+		flex: 1 1 auto;
+		justify-content: center;
+	}
+}
+
+/* ── Toast container (MC parity: bottom-right) ───────────────── */
+.toast-container {
+	position: fixed;
+	bottom: calc(var(--vc-space-5, 1.5rem) + env(safe-area-inset-bottom, 0px));
+	right: calc(var(--vc-space-5, 1.5rem) + env(safe-area-inset-right, 0px));
+	top: auto;
+	z-index: var(--z-toast, 10000);
+	display: flex;
+	flex-direction: column-reverse;
+	gap: var(--vc-space-2, 0.5rem);
+	max-width: min(24rem, calc(100vw - 2rem));
+}
+
+/* ── Toast card (left accent, MC weight) ───────────────────── */
+.toast {
+	display: flex;
+	flex-direction: row;
+	align-items: flex-start;
+	gap: var(--vc-space-3, 0.75rem);
+	padding: var(--vc-space-3, 0.75rem) var(--vc-space-4, 1rem);
+	border: 1px solid var(--vc-border, var(--color-border));
+	border-left-width: 4px;
+	border-radius: var(--vc-radius-md, 12px);
+	background: var(--vc-bg-card, var(--color-main-background));
+	box-shadow: var(--vc-shadow-md, 0 8px 24px color-mix(in srgb, var(--color-main-text) 12%, transparent));
+	color: var(--color-main-text, var(--vc-text));
+	font-weight: 600;
+	max-width: 100%;
+	opacity: 0;
+	transform: translateY(0.75rem);
+	transition: opacity 0.3s ease, transform 0.3s ease;
+}
+
+.toast--show {
+	opacity: 1;
+	transform: translateY(0);
+}
+
+@keyframes toast-slide-in {
+	from {
+		transform: translateY(0.75rem);
+		opacity: 0;
+	}
+
+	to {
+		transform: translateY(0);
+		opacity: 1;
+	}
+}
+
+.toast--removing {
+	animation: toast-slide-out 0.3s ease-in forwards;
+}
+
+@keyframes toast-slide-out {
+	from {
+		transform: translateY(0);
+		opacity: 1;
+	}
+
+	to {
+		transform: translateY(0.75rem);
+		opacity: 0;
+	}
+}
+
+.toast-content {
+	flex: 1 1 auto;
+	min-width: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1, 0.25rem);
+}
+
+.toast-title {
+	margin: 0;
+	font-size: var(--vc-fs-md, 1rem);
+	font-weight: 600;
+	line-height: var(--vc-line-tight, 1.25);
+	color: var(--color-main-text, var(--vc-text));
+}
+
+.toast-message {
+	margin: 0;
+	font-size: var(--vc-fs-md, 1rem);
+	line-height: var(--vc-line-base, 1.45);
+	color: var(--color-main-text, var(--vc-text));
+	max-width: 65ch;
+}
+
+.toast-close {
+	background: none;
+	border: none;
+	font-size: var(--vc-fs-lg, 1.25rem);
+	line-height: 1;
+	color: var(--color-main-text, var(--vc-text));
+	cursor: pointer;
+	padding: var(--vc-space-1, 0.25rem);
+	border-radius: var(--vc-radius-sm, 6px);
+	opacity: 0.85;
+	flex-shrink: 0;
+	min-width: 44px;
+	min-height: 44px;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+}
+
+.toast-close:hover,
+.toast-close:focus-visible {
+	opacity: 1;
+	outline: 2px solid var(--color-primary-element);
+	outline-offset: 2px;
+}
+
+@media (max-width: 42rem) {
+	.toast-container {
+		left: calc(var(--vc-space-4, 1rem) + env(safe-area-inset-left, 0px));
+		right: calc(var(--vc-space-4, 1rem) + env(safe-area-inset-right, 0px));
+		bottom: calc(var(--vc-space-4, 1rem) + env(safe-area-inset-bottom, 0px));
+		max-width: none;
+	}
+}
+
+@media (forced-colors: active) {
+	#app-content.vc-app .vc-callout,
+	.modal-backdrop .vc-callout,
+	#app-content.vc-app .alert,
+	.modal-backdrop .alert,
+	.toast,
+	#app-content.vc-app .inline-notice,
+	.modal-backdrop .inline-notice {
+		border: 2px solid CanvasText;
+		background: Canvas;
+		color: CanvasText;
+	}
+
+	#app-content.vc-app .vc-callout__icon,
+	.modal-backdrop .vc-callout__icon,
+	.toast-icon,
+	#app-content.vc-app .alert-icon,
+	.modal-backdrop .alert-icon,
+	#app-content.vc-app .inline-notice__icon,
+	.modal-backdrop .inline-notice__icon {
+		border: 2px solid CanvasText;
+		background: Canvas;
+		color: CanvasText;
+		box-shadow: none;
+	}
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.toast,
+	.toast--removing {
+		animation: none !important;
+		transition: none !important;
+	}
+}
+
+/* App-owned toast stack — pairs with js/common/toasts.js (vcToast kernel).
+   Dedup by kind+text, timer reset, error toasts carry a report-mailto. */
+.vc-toasts {
+	position: fixed;
+	bottom: calc(var(--vc-space-4, 16px) + env(safe-area-inset-bottom, 0px));
+	inset-inline-start: calc(var(--vc-space-4, 16px) + env(safe-area-inset-left, 0px));
+	inset-inline-end: calc(var(--vc-space-4, 16px) + env(safe-area-inset-right, 0px));
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2, 8px);
+	z-index: 1200;
+	max-width: min(400px, calc(100vw - 2 * var(--vc-space-4, 16px)));
+}
+
+@media (min-width: 769px) {
+	.vc-toasts {
+		inset-inline-start: auto;
+		inset-inline-end: calc(var(--vc-space-4, 16px) + env(safe-area-inset-right, 0px));
+		max-width: min(400px, 90vw);
+	}
+}
+
+.vc-toast {
+	background: var(--color-main-background);
+	color: var(--color-main-text);
+	border: 1px solid var(--vc-border-strong, var(--color-border-maxcontrast));
+	border-left: 4px solid var(--color-primary-element);
+	padding: var(--vc-space-3, 12px) var(--vc-space-4, 16px);
+	border-radius: var(--vc-radius-md, 12px);
+	box-shadow: var(--vc-shadow-md, 0 4px 12px rgba(0, 0, 0, 0.15));
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2, 8px);
+	align-items: center;
+}
+
+.vc-toast__text {
+	color: inherit;
+	/* basis:auto so an over-wide message wraps onto its own line at narrow
+	   viewports instead of crushing beside the nowrap feedback link +
+	   44px close button (lck-vis-toast-text-link-overlap-narrow). */
+	flex: 1 1 auto;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+
+.vc-toast--success { border-left-color: var(--color-success-text, var(--color-success)); }
+.vc-toast--error { border-left-color: var(--color-error-text, var(--color-error)); }
+
+.vc-toast__feedback {
+	color: var(--vc-accent-ink, var(--color-text-link, var(--color-primary-element)));
+	text-decoration: underline;
+	white-space: nowrap;
+}
+
+.vc-toast__close {
+	margin-left: auto;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	background: transparent;
+	border: 0;
+	cursor: pointer;
+	padding: var(--vc-space-2, 8px);
+	min-height: 44px;
+	min-width: 44px;
+	box-sizing: border-box;
+	color: inherit;
+	border-radius: var(--vc-radius-md, 12px);
+}
+
+/* The toast host is body-mounted, outside the app-content scoping that
+   otherwise protects controls from Nextcloud core's broad button repaint.
+   Pin the interactive geometry on the overlay root itself. */
+#vc-toasts button.vc-toast__close {
+	width: auto !important;
+	margin: 0 !important;
+	margin-inline-start: auto !important;
+	padding: var(--vc-space-2, 8px) !important;
+	background: transparent !important;
+	border: 0 !important;
+	min-width: 44px;
+	min-height: 44px;
+}
+
+.vc-toast__close:hover {
+	background: var(--color-background-hover);
+}
+
+.vc-toast__close:focus-visible {
+	outline: 2px solid var(--color-main-text);
+	outline-offset: 2px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.vc-toast {
+		animation: none !important;
+		transition: none !important;
+	}
+}

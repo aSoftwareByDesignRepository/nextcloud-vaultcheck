@@ -1,0 +1,94 @@
+// @ts-check
+'use strict'
+const { test, expect } = require('@playwright/test')
+const AxeBuilder = require('@axe-core/playwright').default
+const { provisionUser, deprovisionUser, setUserTheme, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+
+/**
+ * VIS-03 width matrix (320/375/768/1024/1440): no horizontal scroll at
+ * any width, two-pane at >=768, full-screen detail below. Themes ride
+ * the real NC user setting (enabled-themes) — server-rendered vars.
+ */
+const passphrase = 'theme viewport passphrase 42!'
+const WIDTHS = [320, 375, 768, 1024, 1440]
+
+async function assertNoOverflow(page, width) {
+	const overflow = await page.evaluate(() => {
+		const el = document.documentElement
+		return { scroll: el.scrollWidth, client: el.clientWidth }
+	})
+	expect(overflow.scroll, `horizontal overflow at ${width}px`).toBeLessThanOrEqual(overflow.client + 1)
+}
+
+test.describe.serial('width + theme matrix', () => {
+	let user
+
+	test.beforeAll(() => { user = provisionUser('en') })
+	test.afterAll(() => deprovisionUser(user && user.uid))
+
+	test.beforeEach(async ({ page }) => {
+		await login(page, user)
+		await page.goto('/apps/vaultcheck/', { waitUntil: 'domcontentloaded' })
+	})
+
+	test('setup: init vault with one item', async ({ page }) => {
+		await initVault(page, passphrase)
+		await page.getByRole('button', { name: 'Add item' }).click()
+		await page.getByRole('button', { name: 'Login', exact: true }).click()
+		await page.getByLabel('Title').fill('Matrix item')
+		await page.getByLabel('Username').fill('matrix@example.com')
+		await page.getByRole('button', { name: 'Save item' }).click()
+		await expect(page.getByRole('heading', { name: 'Matrix item' })).toBeVisible()
+	})
+
+	test('width matrix: no overflow, pane layout per breakpoint', async ({ page }) => {
+		for (const width of WIDTHS) {
+			await page.setViewportSize({ width, height: 900 })
+			await unlockWithPassphrase(page, passphrase)
+			await assertNoOverflow(page, width)
+			if (width < 768) {
+				// Single-column: the list (heading + first item) is the
+				// visible surface after unlock; detail placeholder below it.
+				await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+				await expect(page.getByRole('button', { name: /Matrix item/ })).toBeVisible()
+				await expect(page.locator('#vc-detail')).toBeVisible()
+			} else {
+				const listBox = await page.locator('.vc-list-pane').boundingBox()
+				const detailBox = await page.locator('#vc-detail').boundingBox()
+				expect(listBox, `list pane at ${width}`).toBeTruthy()
+				expect(detailBox, `detail pane at ${width}`).toBeTruthy()
+				expect(detailBox.x, `two-pane side-by-side at ${width}`).toBeGreaterThan(listBox.x + listBox.width - 2)
+			}
+			await page.getByRole('button', { name: 'Lock vault' }).click()
+			await expect(page.getByLabel('Vault passphrase')).toBeVisible()
+		}
+	})
+
+	test('narrow width: detail is full-screen within #app-content', async ({ page }) => {
+		await page.setViewportSize({ width: 375, height: 844 })
+		await unlockWithPassphrase(page, passphrase)
+		await page.getByRole('button', { name: /Matrix item/ }).click()
+		const detailBox = await page.locator('#vc-detail').boundingBox()
+		expect(detailBox.width).toBeGreaterThanOrEqual(373)
+		await assertNoOverflow(page, 375)
+	})
+
+	for (const themeId of ['dark', 'highcontrast', 'dark-highcontrast']) {
+		test(`theme ${themeId}: NC data-theme reaches the surface, axe AA clean`, async ({ page }) => {
+			setUserTheme(user.uid, `["${themeId}"]`)
+			try {
+				await page.goto('/apps/vaultcheck/', { waitUntil: 'domcontentloaded' })
+				// NC35 marks the active theme on <body>, not <html>:
+				// body[data-theme-<id>] + body[data-themes="<id>"].
+				await expect(page.locator(`body[data-theme-${themeId}]`), `NC body theme marker for ${themeId}`).toHaveCount(1)
+				const themesAttr = await page.evaluate(() => document.body.getAttribute('data-themes') || '')
+				expect(themesAttr, `NC data-themes for ${themeId}`).toBe(themeId)
+				await unlockWithPassphrase(page, passphrase)
+				const results = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa']).analyze()
+				expect(results.violations, `${themeId} violations: ${results.violations.map(v => v.id).join(',')}`).toEqual([])
+			} finally {
+				setUserTheme(user.uid, '[]')
+			}
+		})
+	}
+})

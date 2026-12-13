@@ -1,0 +1,402 @@
+/*
+ * VaultCheck feature styles (VC-03). Design tokens come from the synced
+ * check-shell pack (css/common/tokens.css) — every --vc-* value there maps
+ * to a Nextcloud --color-* / --border-radius-* variable. This sheet adds
+ * feature layout only: no literal colors, no invented spacing/type/radii.
+ */
+
+/* ---------- auth surfaces (locked / init) ---------- */
+
+.vc-auth {
+	display: flex;
+	justify-content: center;
+	padding: var(--vc-space-6) var(--vc-space-4);
+}
+
+.vc-auth__card {
+	width: 100%;
+	max-width: 34rem;
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-lg);
+	padding: var(--vc-space-6);
+}
+
+.vc-auth__card h2 {
+	margin: 0 0 var(--vc-space-3);
+	font-size: var(--vc-fs-xl);
+	line-height: var(--vc-line-tight);
+}
+
+.vc-auth__hint {
+	margin: 0 0 var(--vc-space-5);
+	color: var(--vc-muted-on-tint);
+	line-height: var(--vc-line-base);
+}
+
+.vc-auth__error {
+	margin: 0 0 var(--vc-space-4);
+	padding: var(--vc-space-3) var(--vc-space-4);
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-md);
+	background: var(--vc-tint-danger);
+	color: var(--vc-text);
+}
+
+.vc-auth__switch {
+	margin-top: var(--vc-space-4);
+}
+
+.vc-auth__actions {
+	display: flex;
+	gap: var(--vc-space-3);
+	flex-wrap: wrap;
+	margin-top: var(--vc-space-4);
+}
+
+.vc-security-row {
+	display: flex;
+	gap: var(--vc-space-2);
+	flex-wrap: wrap;
+	margin-top: var(--vc-space-5);
+}
+
+/* ---------- strength meter (VIS-08: text label + role=meter) ---------- */
+
+.vc-meter {
+	margin-top: var(--vc-space-3);
+}
+
+.vc-meter__label {
+	display: block;
+	font-size: var(--vc-fs-sm);
+	color: var(--vc-muted-on-tint);
+	margin-bottom: var(--vc-space-2);
+}
+
+.vc-meter__track {
+	display: flex;
+	gap: var(--vc-space-1);
+}
+
+.vc-meter__seg {
+	flex: 1 1 0;
+	height: var(--vc-space-2);
+	border-radius: var(--vc-radius-pill);
+	border: 1px solid var(--vc-border-strong);
+	background: var(--vc-bg-soft);
+}
+
+.vc-meter__seg.is-on {
+	background: var(--vc-primary);
+}
+
+/* ---------- recovery key (OC-1: 8 groups of 4) ---------- */
+
+.vc-recovery {
+	margin: var(--vc-space-4) 0;
+	padding: var(--vc-space-4);
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-md);
+	background: var(--vc-bg-soft);
+}
+
+.vc-recovery__groups {
+	display: grid;
+	grid-template-columns: repeat(4, 1fr);
+	gap: var(--vc-space-2);
+	margin: 0 0 var(--vc-space-4);
+	font-family: var(--vc-mono);
+	font-size: var(--vc-fs-lg);
+	font-variant-numeric: var(--vc-tab-num);
+	text-align: center;
+}
+
+.vc-recovery__group {
+	padding: var(--vc-space-2) var(--vc-space-1);
+	border: 1px dashed var(--vc-border-strong);
+	border-radius: var(--vc-radius-sm);
+	background: var(--vc-bg-card);
+	letter-spacing: 0.08em;
+}
+
+/* ---------- workspace: two-pane >=768, single column below (VIS-03) ---------- */
+
+.vc-workspace {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: var(--vc-space-5);
+	align-items: start;
+}
+
+.vc-list-pane,
+.vc-detail-pane {
+	min-width: 0;
+}
+
+@media (min-width: 768px) {
+	.vc-workspace {
+		grid-template-columns: minmax(20rem, 26rem) 1fr;
+	}
+
+	.vc-list-pane {
+		position: sticky;
+		top: var(--vc-space-4);
+	}
+}
+
+.vc-list-head {
+	display: flex;
+	align-items: baseline;
+	gap: var(--vc-space-3);
+	flex-wrap: wrap;
+}
+
+.vc-list-head__title {
+	margin: 0;
+	font-size: var(--vc-fs-lg);
+	line-height: var(--vc-line-tight);
+}
+
+.vc-list-head__count {
+	color: var(--vc-muted-on-tint);
+	font-variant-numeric: var(--vc-tab-num);
+}
+
+/* ---------- item rows ---------- */
+
+.vc-item-list {
+	list-style: none;
+	margin: var(--vc-space-3) 0 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2);
+}
+
+.vc-item-row {
+	width: 100%;
+	min-height: var(--vc-touch);
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-3);
+	text-align: start;
+	padding: var(--vc-space-3) var(--vc-space-4);
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-md);
+	color: var(--vc-text);
+	cursor: pointer;
+	font: inherit;
+}
+
+.vc-item-row:hover {
+	background: var(--vc-bg-hover);
+}
+
+.vc-item-row:focus-visible {
+	outline: 2px solid var(--vc-focus);
+	outline-offset: var(--vc-focus-offset);
+}
+
+.vc-item-row.is-selected {
+	border-color: var(--vc-primary);
+	background: var(--vc-bg-soft);
+}
+
+.vc-item-row__main {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
+.vc-item-row__title {
+	display: block;
+	font-weight: 600;
+	overflow-wrap: anywhere;
+}
+
+.vc-item-row__sub {
+	display: block;
+	color: var(--vc-muted-on-tint);
+	font-size: var(--vc-fs-sm);
+	overflow-wrap: anywhere;
+}
+
+.vc-item-row__fav {
+	flex: 0 0 auto;
+	color: var(--vc-primary);
+}
+
+/* ---------- detail pane ---------- */
+
+.vc-detail-pane {
+	background: var(--vc-bg-card);
+	border: 1px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-lg);
+	padding: var(--vc-space-5);
+}
+
+.vc-detail__head {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--vc-space-3);
+	flex-wrap: wrap;
+	margin-bottom: var(--vc-space-4);
+}
+
+.vc-detail__title {
+	margin: 0;
+	font-size: var(--vc-fs-xl);
+	line-height: var(--vc-line-tight);
+	overflow-wrap: anywhere;
+}
+
+.vc-detail__actions {
+	margin-inline-start: auto;
+	display: flex;
+	gap: var(--vc-space-2);
+	flex-wrap: wrap;
+}
+
+.vc-back-btn {
+	display: none;
+}
+
+@media (max-width: 767.98px) {
+	.vc-back-btn {
+		display: inline-flex;
+	}
+
+	/* Full-screen detail within #app-content on narrow screens (VIS-03). */
+	.vc-detail-pane.is-open {
+		position: fixed;
+		inset: var(--vc-overlay-top) 0 0 0;
+		height: var(--vc-overlay-height);
+		overflow-y: auto;
+		border-radius: 0;
+		border: none;
+		z-index: 40;
+		background: var(--vc-bg-card);
+	}
+}
+
+.vc-detail__meta {
+	color: var(--vc-muted-on-tint);
+	font-size: var(--vc-fs-sm);
+	margin: 0 0 var(--vc-space-4);
+}
+
+.vc-detail-fields {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-4);
+	margin: 0;
+}
+
+.vc-detail-field__label {
+	display: block;
+	font-size: var(--vc-fs-sm);
+	font-weight: 600;
+	color: var(--vc-muted-on-tint);
+	margin-bottom: var(--vc-space-1);
+}
+
+.vc-detail-field__value {
+	overflow-wrap: anywhere;
+	white-space: pre-wrap;
+}
+
+.vc-detail-field__value--mono {
+	font-family: var(--vc-mono);
+	font-size: var(--vc-fs-sm);
+}
+
+.vc-secret__row {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-2);
+	flex-wrap: wrap;
+}
+
+.vc-secret__value {
+	flex: 1 1 12rem;
+	min-width: 0;
+	overflow-wrap: anywhere;
+	font-family: var(--vc-mono);
+	font-size: var(--vc-fs-md);
+}
+
+.vc-secret__actions {
+	display: flex;
+	gap: var(--vc-space-2);
+	flex-wrap: wrap;
+}
+
+/* ---------- TOTP ---------- */
+
+.vc-totp__code {
+	font-family: var(--vc-mono);
+	font-size: var(--vc-fs-2xl);
+	font-variant-numeric: var(--vc-tab-num);
+	letter-spacing: 0.12em;
+}
+
+.vc-totp__countdown {
+	color: var(--vc-muted-on-tint);
+	font-size: var(--vc-fs-sm);
+	font-variant-numeric: var(--vc-tab-num);
+}
+
+/* ---------- editor dialog helpers ---------- */
+
+.vc-field-row {
+	display: flex;
+	gap: var(--vc-space-3);
+	flex-wrap: wrap;
+}
+
+.vc-field-row > * {
+	flex: 1 1 10rem;
+	min-width: 0;
+}
+
+.vc-env-row {
+	display: flex;
+	gap: var(--vc-space-2);
+	align-items: flex-end;
+	margin-bottom: var(--vc-space-2);
+}
+
+.vc-env-row .vc-field {
+	flex: 1 1 0;
+	min-width: 0;
+}
+
+.vc-gen-row {
+	display: flex;
+	gap: var(--vc-space-2);
+	flex-wrap: wrap;
+	margin-top: var(--vc-space-2);
+}
+
+/* ---------- loading placement ---------- */
+
+.vc-workspace__loading {
+	padding: var(--vc-space-6) var(--vc-space-4);
+}
+
+/* ---------- forced colors ---------- */
+
+@media (forced-colors: active) {
+	.vc-item-row,
+	.vc-detail-pane,
+	.vc-auth__card,
+	.vc-meter__seg,
+	.vc-recovery__group {
+		border: 1px solid ButtonText;
+	}
+
+	.vc-item-row.is-selected {
+		outline: 2px solid Highlight;
+	}
+}
