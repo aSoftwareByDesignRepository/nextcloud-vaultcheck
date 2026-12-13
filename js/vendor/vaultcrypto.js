@@ -113,6 +113,25 @@
 		return bytes;
 	}
 
+	/** Bytewise equality over equal-length byte arrays (ADV-01). */
+	function bytesEqual(a, b) {
+		if (!a || !b || a.length !== b.length) return false;
+		let d = 0;
+		for (let i = 0; i < a.length; i++) d |= a[i] ^ b[i];
+		return d === 0;
+	}
+
+	/** True iff `obj` is a non-array object with exactly `keys` (ADV-07). */
+	function hasExactKeys(obj, keys) {
+		if (!obj || typeof obj !== 'object' || Array.isArray(obj)) return false;
+		const actual = Object.keys(obj);
+		if (actual.length !== keys.length) return false;
+		for (const k of keys) {
+			if (!Object.prototype.hasOwnProperty.call(obj, k)) return false;
+		}
+		return true;
+	}
+
 	// ── randomness (libsodium CSPRNG only — never insecure PRNG) ─────────────
 
 	async function randomBytes(n) {
@@ -213,12 +232,19 @@
 		return JSON.stringify({ v: 1, alg: ALG_AEAD, n: b64Sync(s, nonce), c: b64Sync(s, ct) });
 	}
 
-	/** Returns plaintext bytes, or null on any failure — never throws. */
+	/**
+	 * Returns plaintext bytes, or null on any failure — never throws.
+	 * ADV-07 pinning: env.v must be strictly 1, env.alg must be exactly
+	 * ALG_AEAD (never branch on it), and env must have exactly the keys
+	 * {v, alg, n, c}. Anything else is null (alg-confusion defense).
+	 */
 	async function openAead(envelopeJson, key32, aadBytes) {
 		const s = await sodium();
 		try {
 			const env = JSON.parse(envelopeJson);
-			if (!env || env.alg !== ALG_AEAD) return null;
+			if (!hasExactKeys(env, ['v', 'alg', 'n', 'c'])) return null;
+			if (env.v !== 1 || env.alg !== ALG_AEAD) return null;
+			if (typeof env.n !== 'string' || typeof env.c !== 'string') return null;
 			// decrypt(secretNonce|null, ciphertext, ad, nonce, key)
 			return s.crypto_aead_xchacha20poly1305_ietf_decrypt(null,
 				fromB64Sync(s, env.c), aadBytes, fromB64Sync(s, env.n), key32);
@@ -269,12 +295,18 @@
 		return JSON.stringify({ v: 1, alg: ALG_SEAL, c: b64Sync(s, ct) });
 	}
 
-	/** Returns plaintext bytes, or null on any failure — never throws. */
+	/**
+	 * Returns plaintext bytes, or null on any failure — never throws.
+	 * ADV-07 pinning: env.v must be strictly 1, env.alg must be exactly
+	 * ALG_SEAL, and env must have exactly the keys {v, alg, c}.
+	 */
 	async function unsealFromPubkey(envelopeJson, publicKeyBytes, secretKeyBytes) {
 		const s = await sodium();
 		try {
 			const env = JSON.parse(envelopeJson);
-			if (!env || env.alg !== ALG_SEAL) return null;
+			if (!hasExactKeys(env, ['v', 'alg', 'c'])) return null;
+			if (env.v !== 1 || env.alg !== ALG_SEAL) return null;
+			if (typeof env.c !== 'string') return null;
 			return s.crypto_box_seal_open(fromB64Sync(s, env.c), publicKeyBytes, secretKeyBytes);
 		} catch (e) {
 			return null;
@@ -334,18 +366,53 @@
 		return { display, normalized };
 	}
 
+	// ADV-11 drop-set (code points): ASCII '-' + Unicode dashes/minus +
+	// the frozen whitespace set. Everything not dropped, not ASCII
+	// a-z (mapped to A-Z), and not in RECOVERY_ALPHABET is a hard reject.
+	const RECOVERY_DROP = new Set([
+		0x002d, // '-' HYPHEN-MINUS
+		0x2010, 0x2011, 0x2012, 0x2013, 0x2014, // hyphen .. em dash
+		0x2212, // minus sign
+		0x00a0, // no-break space
+		0x2000, 0x2001, 0x2002, 0x2003, 0x2004, 0x2005,
+		0x2006, 0x2007, 0x2008, 0x2009, 0x200a, // en quad .. hair space
+		0x202f, 0x205f, 0x3000, // narrow nbsp, medium math space, ideographic space
+		0xfeff, // zero width no-break space / BOM
+		0x2028, 0x2029, // line / paragraph separator
+		0x0020, 0x0009, 0x000a, 0x000d, // ASCII space, tab, LF, CR
+	]);
+
 	/**
-	 * Strip whitespace/'-', uppercase; validate length 32 and alphabet
-	 * membership. Returns the normalized key or null. Sync.
+	 * ADV-11 ordered normalisation pipeline (sync, null on any reject):
+	 *   (1) Unicode NFC (`String.prototype.normalize('NFC')`);
+	 *   (2) iterate code points: drop RECOVERY_DROP chars, map ASCII
+	 *       a-z to A-Z by code-point arithmetic (never locale
+	 *       `toUpperCase()`), keep RECOVERY_ALPHABET chars, hard-reject
+	 *       (null) on ANY other char — confusables (Cyrillic, fullwidth,
+	 *       ß, …) must never pass through to the KDF;
+	 *   (3) final length must be exactly 32.
 	 */
 	function normalizeRecoveryKey(input) {
 		if (typeof input !== 'string') return null;
-		const stripped = input.replace(/[\s-]/g, '').toUpperCase();
-		if (stripped.length !== RECOVERY_LEN) return null;
-		for (const ch of stripped) {
-			if (RECOVERY_ALPHABET.indexOf(ch) < 0) return null;
+		const nfc = input.normalize('NFC');
+		let out = '';
+		for (const ch of nfc) {
+			const cp = ch.codePointAt(0);
+			if (RECOVERY_DROP.has(cp)) continue;
+			if (cp >= 0x61 && cp <= 0x7a) { // ASCII a-z -> A-Z
+				const up = String.fromCharCode(cp - 0x20);
+				if (RECOVERY_ALPHABET.indexOf(up) < 0) return null;
+				out += up;
+				continue;
+			}
+			if (RECOVERY_ALPHABET.indexOf(ch) >= 0) {
+				out += ch;
+				continue;
+			}
+			return null;
 		}
-		return stripped;
+		if (out.length !== RECOVERY_LEN) return null;
+		return out;
 	}
 
 	// ── Vault orchestration (VC-01) ────────────────────────────────────────
@@ -365,7 +432,11 @@
 	async function initVault(passphrase) {
 		const vmk = await randomBytes(32);
 		const salt = await randomBytes(32);
-		const salt2 = await randomBytes(32); // independent — NEVER reuse salt
+		let salt2 = await randomBytes(32); // independent — NEVER reuse salt
+		// ADV-01: enforce salt != salt2 at construction (CSPRNG redraw).
+		while (bytesEqual(salt, salt2)) {
+			salt2 = await randomBytes(32);
+		}
 		const saltB64 = await toB64(salt);
 		const salt2B64 = await toB64(salt2);
 		const recovery = await generateRecoveryKey();
@@ -448,10 +519,19 @@
 	// ── Items (F2/F7) ──────────────────────────────────────────────────────
 
 	/**
-	 * F2: AAD = utf8(JSON.stringify({item_id, version, schema:1})) with
-	 * exactly this key order, no spaces. Sync.
+	 * F2 + ADV-04: AAD = utf8(JSON.stringify({item_id, version, schema:1}))
+	 * with exactly this key order, no spaces (JS `JSON.stringify` leaves
+	 * `/` and non-ASCII raw — PHP must use JSON_UNESCAPED_SLASHES |
+	 * JSON_UNESCAPED_UNICODE to match byte-for-byte). `version` must be a
+	 * safe integer in [1, 2147483647], else throw
+	 * `Error('item_aad_version_invalid')`. Sync.
 	 */
 	function itemAad(itemId, version) {
+		if (!Number.isSafeInteger(version) || version < 1 || version > 2147483647) {
+			const e = new Error('item_aad_version_invalid');
+			e.code = 'item_aad_version_invalid';
+			throw e;
+		}
 		return utf8(JSON.stringify({ item_id: itemId, version: version, schema: 1 }));
 	}
 
@@ -486,7 +566,12 @@
 	 * ciphertext. Returns the plaintext string, or null on any failure.
 	 */
 	async function decryptItem(ciphertext, wrappedCek, zoneKey32, itemId, version) {
-		const aad = itemAad(itemId, version);
+		let aad;
+		try {
+			aad = itemAad(itemId, version);
+		} catch (e) {
+			return null; // invalid version (ADV-04): fail closed, never throw
+		}
 		const cek = await openAead(wrappedCek, zoneKey32, concatBytes(aad, utf8('|cek-v1')));
 		if (!cek) return null;
 		const pt = await openAead(ciphertext, cek, aad);
@@ -659,7 +744,7 @@
 
 	const api = {
 		sodiumReady,
-		toB64, fromB64, toHex, fromHex, utf8, decodeUtf8, wipe, sha1: sha1Pure,
+		toB64, fromB64, toHex, fromHex, utf8, decodeUtf8, wipe, bytesEqual, sha1: sha1Pure,
 		randomBytes, randomIntBelow, randomKey,
 		KDF_SPEC, KDF_FLOOR, assertKdfFloor, effectiveSalt, deriveKek,
 		sealAead, openAead, wrapKey, unwrapKey,
