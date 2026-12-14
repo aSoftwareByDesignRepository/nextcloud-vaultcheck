@@ -20,7 +20,7 @@ test.describe.serial('dead man\'s switch (rendered)', () => {
 		await initVault(page, passphrase)
 
 		// Open the DMS dialog via the sidebar nav entry.
-		await page.locator('#app-navigation a.vc-nav__link[href="#handover"]').click()
+		await page.locator('#app-navigation a.vc-nav__link[href$="#handover"]').click()
 		const dialog = page.getByRole('dialog', { name: 'Trusted handover' })
 		await expect(dialog).toBeVisible()
 

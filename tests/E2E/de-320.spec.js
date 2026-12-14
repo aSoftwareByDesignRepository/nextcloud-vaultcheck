@@ -64,7 +64,7 @@ test.describe.serial('de @320px layout', () => {
 		// menu control (family chrome nav-toggle, not core's).
 		await page.locator('#vc-nav-toggle').click()
 		await expect(page.locator('#vc-nav-toggle')).toHaveAttribute('aria-expanded', 'true')
-		await page.locator('#app-navigation a.vc-nav__link[href="#handover"]').click()
+		await page.locator('#app-navigation a.vc-nav__link[href$="#handover"]').click()
 		const dialog = page.locator('dialog[open]')
 		await expect(dialog.getByText('Vertrauensübergabe')).toBeVisible()
 		await assertNoOverflow(page, 'handover dialog')

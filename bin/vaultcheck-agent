@@ -1,0 +1,1910 @@
+#!/usr/bin/env php
+<?php
+/**
+ * vaultcheck-agent — local secret broker (VC-13), SSH agent (VC-14),
+ * doctor / plaintext-store remediation (VC-07b).
+ *
+ * The agent holds granted keys in memory for the grant TTL only, injects
+ * secrets into child processes / a scoped inject-proxy / an ssh-agent
+ * socket / an MCP stdio server — but never returns inject-only bytes.
+ *
+ * Usage:
+ *   vaultcheck-agent pair --server URL [--label L] [--timeout SEC] [--once]
+ *   vaultcheck-agent status
+ *   vaultcheck-agent list
+ *   vaultcheck-agent exec --item ID --bind NAME[=FIELD]... [--askpass] -- CMD...
+ *   vaultcheck-agent proxy --item ID --port P [--field F] [--scheme SCHEME]
+ *   vaultcheck-agent mcp
+ *   vaultcheck-agent ssh-agent [--sock PATH] [--item ID]
+ *   vaultcheck-agent doctor [--home PATH] [--import] [--shred] [--yes]
+ *   vaultcheck-agent audit-verify [--log PATH] [--token T]
+ *   vaultcheck-agent wipe
+ *
+ * State: $VAULTCHECK_AGENT_HOME or ~/.config/vaultcheck-agent (0700).
+ * Audit: <state>/audit.log — append-only, HMAC-chained (SEC-B10).
+ */
+
+declare(strict_types=1);
+
+// ── small utils ──────────────────────────────────────────────────────
+function fail(string $msg, int $code = 1): never {
+	fwrite(STDERR, "vaultcheck-agent: $msg\n");
+	exit($code);
+}
+function out(string $msg): void { fwrite(STDOUT, $msg . "\n"); }
+function err(string $msg): void { fwrite(STDERR, "vaultcheck-agent: $msg\n"); }
+
+function b64(string $b): string { return base64_encode($b); }
+function unb64(string $s): string|false { return base64_decode($s, true); }
+function b64url(string $b): string { return rtrim(strtr(base64_encode($b), '+/', '-_'), '='); }
+function unb64url(string $s): string|false {
+	$std = strtr($s, '-_', '+/');
+	$std .= str_repeat('=', (4 - strlen($std) % 4) % 4);
+	return base64_decode($std, true);
+}
+function sha256hex(string $b): string { return hash('sha256', $b); }
+function rand32(): string { return random_bytes(32); }
+
+const B32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+function base32enc(string $bytes): string {
+	$out = ''; $bits = 0; $n = 0;
+	for ($i = 0; $i < strlen($bytes); $i++) {
+		$bits = ($bits << 8) | ord($bytes[$i]); $n += 8;
+		while ($n >= 5) { $out .= B32_ALPHABET[($bits >> ($n - 5)) & 31]; $n -= 5; }
+	}
+	if ($n > 0) $out .= B32_ALPHABET[($bits << (5 - $n)) & 31];
+	return strtolower($out);
+}
+
+// ── crypto (mirrors js/vendor/vaultcrypto.js byte-for-byte) ─────────
+const ALG_AEAD = 'xchacha20poly1305-ietf';
+const ALG_SEAL = 'x25519-seal';
+const LABEL_VMK_PASS = 'vc-vmk-pass-v1';
+const LABEL_VMK_RECOVERY = 'vc-vmk-recovery-v1';
+const LABEL_SK = 'vc-sk-v1';
+const KDF_FLOOR = ['m' => 19456, 't' => 2, 'p' => 1];
+
+function aead_open(string $envJson, string $key32, string $aad): ?string {
+	$env = json_decode($envJson, true);
+	if (!is_array($env)) return null;
+	if (count($env) !== 4 || !isset($env['v'], $env['alg'], $env['n'], $env['c'])) return null;
+	if ($env['v'] !== 1 || $env['alg'] !== ALG_AEAD) return null;
+	if (!is_string($env['n']) || !is_string($env['c'])) return null;
+	$n = unb64($env['n']); $c = unb64($env['c']);
+	if ($n === false || $c === false) return null;
+	try {
+		$pt = sodium_crypto_aead_xchacha20poly1305_ietf_decrypt($c, $aad, $n, $key32);
+	} catch (SodiumException) { return null; }
+	return $pt === false ? null : $pt;
+}
+function aead_seal(string $plain, string $key32, string $aad): string {
+	$nonce = random_bytes(SODIUM_CRYPTO_AEAD_XCHACHA20POLY1305_IETF_NPUBBYTES);
+	$ct = sodium_crypto_aead_xchacha20poly1305_ietf_encrypt($plain, $aad, $nonce, $key32);
+	return json_encode(['v' => 1, 'alg' => ALG_AEAD, 'n' => b64($nonce), 'c' => b64($ct)],
+		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+}
+function seal_to_pubkey(string $plain, string $pkB64): string {
+	$ct = sodium_crypto_box_seal($plain, unb64($pkB64));
+	return json_encode(['v' => 1, 'alg' => ALG_SEAL, 'c' => b64($ct)],
+		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+}
+function unseal_from_pubkey(string $envJson, string $pkBytes, string $skBytes): ?string {
+	$env = json_decode($envJson, true);
+	if (!is_array($env)) return null;
+	if (count($env) !== 3 || !isset($env['v'], $env['alg'], $env['c'])) return null;
+	if ($env['v'] !== 1 || $env['alg'] !== ALG_SEAL || !is_string($env['c'])) return null;
+	$c = unb64($env['c']);
+	if ($c === false) return null;
+	try {
+		$kp = sodium_crypto_box_keypair_from_secretkey_and_publickey($skBytes, $pkBytes);
+		$pt = sodium_crypto_box_seal_open($c, $kp);
+	} catch (SodiumException) { return null; }
+	return $pt === false ? null : $pt;
+}
+function unwrap_key(string $env, string $key32, string $label): ?string {
+	return aead_open($env, $key32, $label);
+}
+function item_aad(string $itemId, int $version): ?string {
+	if ($version < 1 || $version > 2147483647) return null;
+	return json_encode(['item_id' => $itemId, 'version' => $version, 'schema' => 1],
+		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+}
+function decrypt_item(string $ciphertext, string $wrappedCek, string $zoneKey32, string $itemId, int $version): ?string {
+	$aad = item_aad($itemId, $version);
+	if ($aad === null) return null;
+	$cek = aead_open($wrappedCek, $zoneKey32, $aad . '|cek-v1');
+	if ($cek === null) return null;
+	$pt = aead_open($ciphertext, $cek, $aad);
+	sodium_memzero($cek);
+	return $pt;
+}
+function encrypt_item(string $plain, string $zoneKey32, string $itemId, int $version): array {
+	$cek = random_bytes(32);
+	$aad = item_aad($itemId, $version);
+	$ct = aead_seal($plain, $cek, $aad);
+	$wrapped = aead_seal($cek, $zoneKey32, $aad . '|cek-v1');
+	sodium_memzero($cek);
+	return ['ciphertext' => $ct, 'wrapped_cek' => $wrapped];
+}
+function derive_kek(string $secret, string $salt32B64, array $params): ?string {
+	$m = (int)($params['m'] ?? 65536); $t = (int)($params['t'] ?? 3); $p = (int)($params['p'] ?? 1);
+	if ($m < KDF_FLOOR['m'] || $t < KDF_FLOOR['t'] || $p < KDF_FLOOR['p']) return null; // kdf floor
+	$salt32 = unb64($salt32B64);
+	if ($salt32 === false) return null;
+	$eff = substr(hash('sha256', 'vaultcheck-kdf-salt-v1|' . $salt32, true), 0, 16);
+	try {
+		return sodium_crypto_pwhash((int)($params['outLen'] ?? 32), $secret, $eff, $t, $m * 1024,
+			SODIUM_CRYPTO_PWHASH_ALG_ARGON2ID13);
+	} catch (SodiumException) { return null; }
+}
+/** GET /vault blob → {vmk, secretKey} via passphrase or recovery key. */
+function unlock_vault(array $blob, string $secret, bool $recovery): ?array {
+	$salt = $recovery ? ($blob['salt2'] ?? null) : ($blob['salt'] ?? null);
+	$wrapped = $recovery ? ($blob['wrapped_vmk_recovery'] ?? null) : ($blob['wrapped_vmk_pass'] ?? null);
+	$label = $recovery ? LABEL_VMK_RECOVERY : LABEL_VMK_PASS;
+	if (!is_string($salt) || !is_string($wrapped)) return null;
+	$kek = derive_kek($secret, $salt, is_array($blob['kdf'] ?? null) ? $blob['kdf'] : []);
+	if ($kek === null) return null;
+	$vmk = unwrap_key($wrapped, $kek, $label);
+	if ($vmk === null) return null;
+	$sk = null;
+	if (is_string($blob['wrapped_sk'] ?? null)) {
+		$sk = unwrap_key($blob['wrapped_sk'], $vmk, LABEL_SK);
+	}
+	return ['vmk' => $vmk, 'secretKey' => $sk, 'pubkey' => $blob['pubkey'] ?? null];
+}
+
+// ── http ─────────────────────────────────────────────────────────────
+/** @return array{0:int,1:mixed} [status, decoded body|null] */
+function http_json(string $method, string $url, array $headers = [], ?string $body = null, int $timeout = 30): array {
+	$ch = curl_init($url);
+	$h = ['Accept: application/json', 'OCS-APIRequest: true'];
+	foreach ($headers as $k => $v) $h[] = "$k: $v";
+	$opts = [
+		CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $h,
+		CURLOPT_TIMEOUT => $timeout, CURLOPT_FOLLOWLOCATION => false,
+		CURLOPT_CUSTOMREQUEST => $method,
+	];
+	if ($body !== null) { $opts[CURLOPT_POSTFIELDS] = $body; $h[] = 'Content-Type: application/json'; }
+	curl_setopt_array($ch, $opts);
+	// Content-Type header must be in the header list
+	curl_setopt($ch, CURLOPT_HTTPHEADER, $h);
+	$raw = curl_exec($ch);
+	$status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+	curl_close($ch);
+	if ($raw === false || $status === 0) return [0, null];
+	$dec = json_decode((string)$raw, true);
+	return [$status, is_array($dec) ? $dec : null];
+}
+
+// ── state ────────────────────────────────────────────────────────────
+function state_dir(): string {
+	$dir = getenv('VAULTCHECK_AGENT_HOME');
+	if (!is_string($dir) || $dir === '') {
+		$home = getenv('HOME') ?: sys_get_temp_dir();
+		$dir = rtrim($home, '/') . '/.config/vaultcheck-agent';
+	}
+	if (!is_dir($dir) && !@mkdir($dir, 0700, true)) fail("cannot create state dir $dir");
+	@chmod($dir, 0700);
+	return $dir;
+}
+function state_file(): string { return state_dir() . '/agent.json'; }
+function audit_file(): string { return state_dir() . '/audit.log'; }
+
+function load_state(): array {
+	$f = state_file();
+	if (!is_file($f)) fail('not paired — run `vaultcheck-agent pair` first', 3);
+	$st = json_decode((string)file_get_contents($f), true);
+	if (!is_array($st) || empty($st['token'])) fail('state file corrupt — pair again', 3);
+	return $st;
+}
+function save_state(array $st): void {
+	$f = state_file();
+	file_put_contents($f, json_encode($st, JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+	@chmod($f, 0600);
+}
+function grant_expired(array $st): bool {
+	$exp = strtotime((string)($st['expires_at'] ?? ''));
+	return $exp !== false && $exp <= time();
+}
+function require_live_grant(array $st): void {
+	if (grant_expired($st)) fail('grant_expired — the grant TTL has lapsed; re-pair', 4);
+}
+
+// ── audit log (HMAC-chained, tamper-evident — SEC-B10) ───────────────
+function audit_chain_key(array $st): string {
+	// verifiable by any holder of the raw agent token (audit export proof)
+	return hash('sha256', 'vc-agent-audit-v1|' . (string)($st['token'] ?? ''), true);
+}
+function audit_tail_mac(string $file): string {
+	if (!is_file($file)) return str_repeat('0', 64);
+	$lines = file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES);
+	if (!$lines) return str_repeat('0', 64);
+	$last = json_decode(end($lines), true);
+	return is_array($last) && is_string($last['mac'] ?? null) ? $last['mac'] : str_repeat('0', 64);
+}
+function audit_log(array $st, string $event, array $fields = []): void {
+	$file = audit_file();
+	$rec = array_merge(['v' => 1, 'ts' => gmdate('c'), 'event' => $event], $fields);
+	$prev = audit_tail_mac($file);
+	$rec['prev'] = $prev;
+	$payload = json_encode($rec, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+	$rec['mac'] = hash_hmac('sha256', $prev . '|' . $payload, audit_chain_key($st));
+	$fh = fopen($file, 'a');
+	if ($fh) { fwrite($fh, json_encode($rec, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n"); fclose($fh); }
+	@chmod($file, 0600);
+}
+/** Returns array{ok:bool, lines:int, error:?string} */
+function audit_verify(string $file, string $token): array {
+	if (!is_file($file)) return ['ok' => false, 'lines' => 0, 'error' => 'no audit log'];
+	$key = hash('sha256', 'vc-agent-audit-v1|' . $token, true);
+	$prev = str_repeat('0', 64);
+	$n = 0;
+	foreach (file($file, FILE_IGNORE_NEW_LINES | FILE_SKIP_EMPTY_LINES) ?: [] as $ln) {
+		$n++;
+		$rec = json_decode($ln, true);
+		if (!is_array($rec) || !isset($rec['mac'], $rec['prev'])) return ['ok' => false, 'lines' => $n, 'error' => "line $n malformed"];
+		if ($rec['prev'] !== $prev) return ['ok' => false, 'lines' => $n, 'error' => "line $n chain break (prev mismatch)"];
+		$mac = $rec['mac'];
+		unset($rec['mac']);
+		$payload = json_encode($rec, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+		$expect = hash_hmac('sha256', $prev . '|' . $payload, $key);
+		if (!hash_equals($expect, $mac)) return ['ok' => false, 'lines' => $n, 'error' => "line $n MAC mismatch — tampered or wrong token"];
+		$prev = $mac;
+	}
+	return ['ok' => true, 'lines' => $n, 'error' => null];
+}
+
+// ── grant items: fetch + decrypt views ───────────────────────────────
+/** GET /agent/items → decoded body or fail with the wire error code. */
+function agent_fetch(array $st): array {
+	require_live_grant($st);
+	[$status, $body] = http_json('GET', rtrim($st['server'], '/') . '/api/v1/agent/items',
+		['Authorization' => 'Bearer ' . $st['token']]);
+	if ($status === 401) fail('grant_invalid — token rejected', 4);
+	if ($status === 410) {
+		$err = is_array($body) ? ($body['error'] ?? 'grant_gone') : 'grant_gone';
+		fail("$err — grant is no longer live", 4);
+	}
+	if ($status === 429) fail('rate_limited — agent fetch quota exceeded', 4);
+	if ($status !== 200 || !is_array($body)) fail('could not fetch granted items', 3);
+	return $body;
+}
+
+/**
+ * Decrypt every granted item into a fields map:
+ *   item_id => ['version'=>int, 'title'=>?string, 'fields'=>{name:{v,mode}}]
+ * Item scope: unseal grant-CEK per view, open the filtered view, enforce
+ * the embedded scope_version (stale/hostile-rescope detection — VC-11).
+ * Collection scope: CK from package unwraps item CEKs; the package's own
+ * fields map is enforced at this broker boundary (server copy advisory).
+ */
+function fetch_max_age(): int {
+	$v = getenv('VAULTCHECK_FETCH_MAX_AGE');
+	return (is_string($v) && ctype_digit($v)) ? (int)$v : 60;
+}
+function load_granted_items(array &$st, bool $refresh = false): array {
+	// View cache: the fetch response is ciphertext-only (sealed CEKs,
+	// filtered views) — caching it at rest exposes nothing the server
+	// copy doesn't already hold. Refresh bounds revocation detection to
+	// the cache age; a forced refresh always talks to the server.
+	$cache = is_array($st['views_cache'] ?? null) ? $st['views_cache'] : null;
+	$age = $cache ? time() - (int)($cache['fetched_at'] ?? 0) : PHP_INT_MAX;
+	$expSoon = (strtotime((string)($st['expires_at'] ?? '')) ?: time()) - time() < $age;
+	if ($refresh || $cache === null || $age > fetch_max_age() || $expSoon) {
+		$resp = agent_fetch($st);
+		$cache = ['fetched_at' => time(), 'resp' => $resp];
+		$st['views_cache'] = $cache;
+		save_state($st);
+	} else {
+		$resp = $cache['resp'];
+	}
+	$serverScopeVersion = (int)($resp['scope_version'] ?? 0);
+	$pkgScopeVersion = (int)($st['scope_version'] ?? 0);
+	if ($serverScopeVersion !== $pkgScopeVersion) {
+		// Server row moved on after our package was sealed: the sealed copy
+		// is the enforced one; a newer server scope must never silently widen.
+		if ($serverScopeVersion > $pkgScopeVersion) {
+			err('warning: grant scope changed after pairing — re-pair to pick up the current scope');
+		}
+	}
+	$out = [];
+	$sk = unb64((string)$st['sk']); $pk = unb64((string)$st['pk']);
+	if ($sk === false || $pk === false) fail('state key material corrupt', 3);
+	$grantId = (string)$st['agent_id'];
+
+	if (($st['scope'] ?? 'item') === 'collection') {
+		$ck = isset($st['collection_key']) ? unb64((string)$st['collection_key']) : false;
+		if ($ck === false) fail('collection grant without collection_key in package', 4);
+		$fieldsMap = is_array($st['fields'] ?? null) ? $st['fields'] : [];
+		foreach (($resp['items'] ?? []) as $row) {
+			$itemId = (string)($row['item_id'] ?? '');
+			$ver = (int)($row['item_version'] ?? 0);
+			$ct = (string)($row['ciphertext'] ?? '');
+			$wc = (string)($row['wrapped_cek'] ?? '');
+			$plain = decrypt_item($ct, $wc, $ck, $itemId, $ver);
+			if ($plain === null) continue;
+			$obj = json_decode($plain, true);
+			if (!is_array($obj)) continue;
+			$map = $fieldsMap[$itemId] ?? $fieldsMap['*'] ?? [];
+			$fields = [];
+			foreach ($obj as $k => $v) {
+				if (in_array($k, ['schema', 'type', 'title', 'folder', 'tags', 'favorite'], true)) continue;
+				$action = $map[$k] ?? 'deny';
+				if ($action === 'deny') continue;
+				$fields[$k] = ['v' => is_string($v) ? $v : json_encode($v), 'mode' => $action];
+			}
+			$out[$itemId] = ['version' => $ver, 'title' => $obj['title'] ?? null, 'fields' => $fields];
+		}
+		sodium_memzero($ck);
+		return ['items' => $out, 'expires_at' => $resp['expires_at'] ?? null];
+	}
+
+	$cache = is_array($st['views'] ?? null) ? $st['views'] : [];
+	foreach (($resp['items'] ?? []) as $row) {
+		$itemId = (string)($row['item_id'] ?? '');
+		$ver = (int)($row['item_version'] ?? 0);
+		$sealedCek = (string)($row['sealed_cek'] ?? '');
+		$viewCt = (string)($row['view_ciphertext'] ?? '');
+		if ($itemId === '' || $sealedCek === '' || $viewCt === '') continue;
+		$cek = unseal_from_pubkey($sealedCek, $pk, $sk);
+		if ($cek === null) continue;
+		$view = aead_open($viewCt, $cek, 'vc-agent-view|' . $grantId . '|' . $itemId . '|' . $ver);
+		sodium_memzero($cek);
+		if ($view === null) continue;
+		$obj = json_decode($view, true);
+		if (!is_array($obj) || ($obj['t'] ?? '') !== 'vc-agent-view') continue;
+		if (($obj['grant_id'] ?? '') !== $grantId) continue;
+		if ((int)($obj['scope_version'] ?? 0) < $pkgScopeVersion) {
+			// pre-narrowing replay — refuse, never re-expose a deny'd field
+			err("warning: stale view for $itemId (scope_version older than grant) — dropped");
+			continue;
+		}
+		$fields = [];
+		foreach (($obj['fields'] ?? []) as $name => $f) {
+			if (!is_array($f) || !isset($f['v'], $f['mode'])) continue;
+			if ($f['mode'] === 'deny') continue;
+			$fields[(string)$name] = ['v' => (string)$f['v'], 'mode' => (string)$f['mode']];
+		}
+		$title = isset($fields['title']) && $fields['title']['mode'] === 'expose'
+			? $fields['title']['v'] : null;
+		$out[$itemId] = ['version' => $ver, 'title' => $title, 'fields' => $fields];
+	}
+	return ['items' => $out, 'expires_at' => $resp['expires_at'] ?? null];
+}
+
+/** All decrypted values currently held — for output filtering. */
+function held_secret_values(array $granted): array {
+	$vals = [];
+	foreach ($granted['items'] as $it) {
+		foreach ($it['fields'] as $f) {
+			if (is_string($f['v']) && strlen($f['v']) >= 4) $vals[] = $f['v'];
+		}
+	}
+	return $vals;
+}
+function filter_secrets(string $blob, array $secrets): string {
+	foreach ($secrets as $s) {
+		if ($s !== '') $blob = str_replace($s, '[vaultcheck:filtered]', $blob);
+	}
+	return $blob;
+}
+
+// ── cmd: pair ────────────────────────────────────────────────────────
+function api_base(array $opts): string {
+	$server = rtrim((string)($opts['server'] ?? ''), '/');
+	$app = rtrim((string)($opts['app-path'] ?? '/apps/vaultcheck'), '/');
+	if ($server === '' || !preg_match('#^https?://#', $server)) fail('needs --server https://<nextcloud>', 2);
+	return $server . $app;
+}
+function cmd_pair(array $opts): void {
+	$server = rtrim((string)($opts['server'] ?? ''), '/');
+	if ($server === '' || !preg_match('#^https?://#', $server)) fail('pair needs --server https://<nextcloud>', 2);
+	$timeout = (int)($opts['timeout'] ?? 300);
+	$once = !empty($opts['once']);
+
+	$kp = sodium_crypto_box_keypair();
+	$pk = sodium_crypto_box_publickey($kp);
+	$sk = sodium_crypto_box_secretkey($kp);
+	$bootstrap = rand32();
+	$pkB64 = b64($pk); $bsB64 = b64($bootstrap);
+	$code = 'vcag-pair-1:' . $pkB64 . ':' . $bsB64;
+	$fp = substr(base32enc($pk), 0, 12);
+
+	out('Pairing code (paste into the VaultCheck grant dialog):');
+	out('');
+	out('  ' . $code);
+	out('');
+	out('Agent fingerprint: ' . $fp . '  (the dialog must show this exact value)');
+	err('waiting for a grant (poll ' . ($once ? 'once' : "every 3s, timeout {$timeout}s") . ')…');
+
+	$url = api_base($opts) . '/api/v1/agent/grants/pending';
+	$deadline = time() + $timeout;
+	while (true) {
+		[$status, $body] = http_json('GET', $url, ['Authorization' => 'Bearer ' . $bsB64], null, 20);
+		if ($status === 200 && is_array($body) && !empty($body['grants'])) {
+			$grant = $body['grants'][0];
+			$pkg = unseal_from_pubkey((string)$grant['sealed_package'], $pk, $sk);
+			if ($pkg === null) fail('could not unseal grant package', 4);
+			$pkgObj = json_decode($pkg, true);
+			sodium_memzero($pkg);
+			if (!is_array($pkgObj) || ($pkgObj['v'] ?? 0) !== 1 || !is_string($pkgObj['token'] ?? null)) {
+				fail('grant package malformed', 4);
+			}
+			// embedded scope is the enforced copy — server scope is advisory
+			$st = [
+				'server' => api_base($opts),
+				'agent_id' => (string)($grant['agent_id'] ?? ''),
+				'token' => $pkgObj['token'],
+				'scope' => $pkgObj['scope'] ?? ($grant['scope']['scope'] ?? 'item'),
+				'collection_id' => $pkgObj['collection_id'] ?? ($grant['scope']['collection_id'] ?? null),
+				'collection_key' => $pkgObj['collection_key'] ?? null,
+				'fields' => $pkgObj['fields'] ?? [],
+				'inject_targets' => $pkgObj['inject_targets'] ?? [],
+				'scope_version' => (int)($pkgObj['scope_version'] ?? ($grant['scope_version'] ?? 1)),
+				'pk' => $pkB64,
+				'sk' => b64($sk),
+				'paired_at' => gmdate('c'),
+				'label' => (string)($opts['label'] ?? ''),
+			];
+			// verify the token is live before declaring success
+			$probe = agent_fetch($st);
+			$st['expires_at'] = $probe['expires_at'] ?? null;
+			save_state($st);
+			audit_log($st, 'pair', ['agent_id' => $st['agent_id'], 'scope' => $st['scope']]);
+			out('');
+			out('Grant received for agent ' . $st['agent_id'] . ' (scope: ' . $st['scope'] .
+				', expires ' . ($st['expires_at'] ?? 'unknown') . ').');
+			return;
+		}
+		if ($once) fail('no pending grant for this bootstrap credential', 3);
+		if (time() >= $deadline) fail('timed out waiting for a grant', 3);
+		sleep(3);
+	}
+}
+
+// ── cmd: status / list ───────────────────────────────────────────────
+function cmd_status(array $opts): void {
+	$st = load_state();
+	$exp = strtotime((string)($st['expires_at'] ?? '')) ?: 0;
+	$remaining = $exp > 0 ? max(0, $exp - time()) : -1;
+	out('server:        ' . ($st['server'] ?? '?'));
+	out('agent_id:      ' . ($st['agent_id'] ?? '?'));
+	out('scope:         ' . ($st['scope'] ?? '?') . (isset($st['collection_id']) ? ' (collection ' . $st['collection_id'] . ')' : ''));
+	out('scope_version: ' . ($st['scope_version'] ?? '?'));
+	out('expires_at:    ' . ($st['expires_at'] ?? 'unknown') . ($remaining >= 0 ? " ({$remaining}s left)" : ''));
+	out('inject_targets:' . (empty($st['inject_targets']) ? ' none' : ''));
+	foreach (($st['inject_targets'] ?? []) as $t) {
+		out('  - ' . ($t['host'] ?? '?') . ' → ' . ($t['header_param'] ?? '?'));
+	}
+	$fcount = 0;
+	foreach (($st['fields'] ?? []) as $per) $fcount += is_array($per) ? count($per) : 0;
+	out('field rules:   ' . $fcount);
+}
+
+function cmd_list(array $opts): void {
+	$st = load_state();
+	$granted = load_granted_items($st);
+	audit_log($st, 'fetch', ['count' => count($granted['items'])]);
+	foreach ($granted['items'] as $id => $it) {
+		$label = null;
+		if (isset($it['fields']['title']) && $it['fields']['title']['mode'] === 'expose') {
+			$label = $it['fields']['title']['v'];
+		} elseif (is_string($it['title'] ?? null)) {
+			$label = $it['title'];
+		}
+		out($id . '  v' . $it['version'] . '  ' . ($label ?? '(item)'));
+	}
+}
+
+// ── cmd: exec ────────────────────────────────────────────────────────
+function tmpfs_dir(): string {
+	foreach (['/dev/shm', '/run/shm'] as $cand) {
+		if (is_dir($cand) && is_writable($cand)) {
+			$d = $cand . '/vcagent-' . bin2hex(random_bytes(8));
+			if (@mkdir($d, 0700)) return $d;
+		}
+	}
+	$d = sys_get_temp_dir() . '/vcagent-' . bin2hex(random_bytes(8));
+	if (!@mkdir($d, 0700)) fail('cannot create askpass tmpfs dir');
+	return $d;
+}
+function shred_file(string $path): void {
+	$len = is_file($path) ? filesize($path) : 0;
+	if ($len > 0) {
+		$fh = @fopen($path, 'r+');
+		if ($fh) {
+			$chunk = random_bytes(8192);
+			for ($off = 0; $off < $len; $off += 8192) fwrite($fh, $chunk);
+			fflush($fh); fclose($fh);
+		}
+	}
+	@unlink($path);
+}
+
+/**
+ * exec: inject secrets as env (or askpass) into a child; filter every
+ * held secret value from the child's output before it reaches our
+ * stdout/stderr. Helper death kills the child (shutdown handler).
+ */
+function cmd_exec(array $opts, array $rest): void {
+	$itemId = (string)($opts['item'] ?? '');
+	if ($itemId === '') fail('exec needs --item <id>', 2);
+	$binds = $opts['bind'] ?? [];
+	if (is_string($binds)) $binds = [$binds];
+	$askpass = !empty($opts['askpass']);
+	if (!$binds && !$askpass) fail('exec needs --bind NAME[=FIELD] or --askpass', 2);
+	if (!$rest) fail('exec needs a command after `--`', 2);
+
+	$st = load_state();
+	$granted = load_granted_items($st, !empty($opts['refresh']));
+	$it = $granted['items'][$itemId] ?? null;
+	if ($it === null && empty($opts['refresh'])) {
+		// item may have been granted after our cache was taken — one forced refetch
+		$granted = load_granted_items($st, true);
+		$it = $granted['items'][$itemId] ?? null;
+	}
+	if ($it === null) fail('item_not_in_grant — ' . $itemId . ' is not covered by this grant', 4);
+
+	// inherit the full process env, then layer injected secrets on top
+	$env = getenv() === false ? [] : array_map('strval', (array)getenv());
+	$inject = [];
+	foreach ($binds as $b) {
+		$name = $b; $field = 'password';
+		if (str_contains((string)$b, '=')) [$name, $field] = explode('=', (string)$b, 2);
+		if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name)) fail("bad env name '$name'", 2);
+		$f = $it['fields'][$field] ?? null;
+		if ($f === null) fail("field '$field' is deny'd or absent on $itemId", 4);
+		$inject[$name] = $f['v'];
+	}
+
+	$askDir = null; $askPath = null;
+	if ($askpass) {
+		$f = $it['fields']['password'] ?? null;
+		if ($f === null) fail("no 'password' field available for askpass on $itemId", 4);
+		$askDir = tmpfs_dir();
+		$askPath = $askDir . '/askpass.sh';
+		$secretFile = $askDir . '/.secret';
+		file_put_contents($secretFile, $f['v']); @chmod($secretFile, 0600);
+		file_put_contents($askPath, "#!/bin/sh\ncat \"$(dirname \"$0\")/.secret\"\n");
+		@chmod($askPath, 0700);
+		$inject['SSH_ASKPASS'] = $askPath;
+		$inject['SSH_ASKPASS_REQUIRE'] = 'force';
+		$inject['SUDO_ASKPASS'] = $askPath;
+		$inject['DISPLAY'] = $inject['DISPLAY'] ?? 'vcagent:0';
+	}
+
+	// child cleanup guarantee: helper death → child killed, secret gone
+	$proc = null;
+	register_shutdown_function(function () use (&$proc, &$askDir, &$askPath) {
+		if (is_resource($proc)) {
+			$st2 = proc_get_status($proc);
+			if (!empty($st2['running'])) @proc_terminate($proc);
+		}
+		if ($askDir !== null) {
+			shred_file($askDir . '/.secret');
+			if ($askPath) shred_file($askPath);
+			@rmdir($askDir);
+		}
+	});
+
+	$descriptors = [0 => STDIN, 1 => ['pipe', 'w'], 2 => ['pipe', 'w']];
+	$proc = proc_open($rest, $descriptors, $pipes, null, array_merge($env, $inject));
+	if (!is_resource($proc)) fail('could not spawn child');
+	$stdout = stream_get_contents($pipes[1]);
+	$stderr = stream_get_contents($pipes[2]);
+	fclose($pipes[1]); fclose($pipes[2]);
+	$code = proc_close($proc);
+	$proc = null;
+
+	$secrets = held_secret_values($granted);
+	fwrite(STDOUT, filter_secrets((string)$stdout, $secrets));
+	fwrite(STDERR, filter_secrets((string)$stderr, $secrets));
+	audit_log($st, 'exec', ['item_id' => $itemId, 'cmd_hash' => sha256hex(json_encode($rest)), 'exit' => $code]);
+	if ($askDir !== null) {
+		shred_file($askDir . '/.secret'); shred_file((string)$askPath); @rmdir($askDir);
+		$askDir = null;
+	}
+	exit($code);
+}
+
+// ── cmd: proxy (inject-proxy, loopback only, scoped conduit) ─────────
+function proxy_token(): string {
+	$t = getenv('VAULTCHECK_PROXY_TOKEN');
+	if (is_string($t) && strlen($t) >= 16) return $t;
+	$t = b64url(random_bytes(32));
+	err('proxy session bearer (send as `Proxy-Authorization: Bearer <token>`): ' . $t);
+	return $t;
+}
+
+/**
+ * Loopback forward-proxy: injects the granted credential header into
+ * requests whose target host is on the grant's inject_targets allowlist.
+ * Guards (spec): (a) per-session bearer required on every request;
+ * (b) non-allowlisted hosts → 502; (c) no cross-host redirect following
+ * (3xx to a foreign host → 502, not a leaked credential); (d) logs
+ * metadata only — never bodies. Secret bytes are stripped from any
+ * response that echoes them.
+ */
+function cmd_proxy(array $opts): void {
+	$itemId = (string)($opts['item'] ?? '');
+	$port = (int)($opts['port'] ?? 0);
+	$field = (string)($opts['field'] ?? 'password');
+	$scheme = (string)($opts['scheme'] ?? 'https');
+	if ($itemId === '' || $port < 1 || $port > 65535) fail('proxy needs --item ID --port P', 2);
+	if (!in_array($scheme, ['http', 'https'], true)) fail('--scheme must be http|https', 2);
+
+	$st = load_state();
+	$granted = load_granted_items($st);
+	$it = $granted['items'][$itemId] ?? null;
+	if ($it === null) fail('item_not_in_grant — ' . $itemId, 4);
+	$f = $it['fields'][$field] ?? null;
+	if ($f === null) fail("field '$field' deny'd or absent on $itemId", 4);
+	$secret = $f['v'];
+
+	$targets = $st['inject_targets'] ?? [];
+	if (!$targets) fail('grant has no inject_targets — nothing may be proxied', 4);
+	$token = proxy_token();
+
+	$srv = socket_create(AF_INET, SOCK_STREAM, SOL_TCP);
+	if ($srv === false || !socket_set_option($srv, SOL_SOCKET, SO_REUSEADDR, 1)
+		|| !socket_bind($srv, '127.0.0.1', $port) || !socket_listen($srv, 16)) {
+		fail("cannot listen on 127.0.0.1:$port");
+	}
+	err("inject-proxy on 127.0.0.1:$port → allowlist " . implode(', ', array_column($targets, 'host')));
+	$secrets = held_secret_values($granted);
+
+	while (true) {
+		$conn = socket_accept($srv);
+		if ($conn === false) continue;
+		$pid = pcntl_fork();
+		if ($pid === 0) {
+			proxy_handle($conn, $token, $targets, $secret, $scheme, $secrets, $st, $itemId);
+			socket_close($conn);
+			exit(0);
+		}
+		socket_close($conn);
+		while (pcntl_waitpid(-1, $ws, WNOHANG) > 0) {}
+	}
+}
+
+function proxy_reply($conn, int $status, string $text): void {
+	$body = json_encode(['error' => $text]);
+	$out = "HTTP/1.1 $status $text\r\nContent-Type: application/json\r\nContent-Length: "
+		. strlen($body) . "\r\nConnection: close\r\n\r\n" . $body;
+	socket_write($conn, $out);
+}
+
+function proxy_host_allowed(string $hostPort, array $targets): ?array {
+	$hostPort = strtolower(trim($hostPort));
+	foreach ($targets as $t) {
+		$th = strtolower((string)($t['host'] ?? ''));
+		if ($th === '') continue;
+		// allowlist entry may pin a port; a bare entry matches the host on any port
+		if ($hostPort === $th) return $t;
+		[$hOnly] = explode(':', $hostPort, 2);
+		if (!str_contains($th, ':') && $hOnly === $th) return $t;
+	}
+	return null;
+}
+
+function proxy_handle($conn, string $token, array $targets, string $secret,
+	string $scheme, array $secrets, array $st, string $itemId): void {
+	socket_set_option($conn, SOL_SOCKET, SO_RCVTIMEO, ['sec' => 30, 'usec' => 0]);
+	$req = '';
+	while (!str_contains($req, "\r\n\r\n")) {
+		$chunk = socket_read($conn, 8192);
+		if ($chunk === false || $chunk === '') return;
+		$req .= $chunk;
+		if (strlen($req) > 65536) { proxy_reply($conn, 431, 'headers too large'); return; }
+	}
+	[$head, $bodyStart] = array_pad(explode("\r\n\r\n", $req, 2), 2, '');
+	$lines = explode("\r\n", $head);
+	$requestLine = array_shift($lines) ?: '';
+	if (!preg_match('#^([A-Z]+)\s+(\S+)\s+HTTP/1\.[01]$#i', $requestLine, $rm)) {
+		proxy_reply($conn, 400, 'bad request line'); return;
+	}
+	[$_, $method, $uri] = $rm;
+	if (strtoupper($method) === 'CONNECT') { proxy_reply($conn, 405, 'CONNECT not supported'); return; }
+	$headers = [];
+	foreach ($lines as $ln) {
+		if (str_contains($ln, ':')) {
+			[$k, $v] = explode(':', $ln, 2);
+			$headers[strtolower(trim($k))] = trim($v);
+		}
+	}
+	// conduit guard (a): per-session bearer
+	$auth = $headers['proxy-authorization'] ?? $headers['authorization'] ?? '';
+	if ($auth !== 'Bearer ' . $token) { proxy_reply($conn, 407, 'proxy bearer required'); return; }
+
+	// target host: absolute-form URI or Host header
+	$targetHost = '';
+	$path = $uri;
+	if (preg_match('#^https?://([^/]+)(/.*)?$#i', $uri, $um)) {
+		$targetHost = strtolower($um[1]);
+		$path = $um[2] ?? '/';
+	} elseif (isset($headers['host'])) {
+		$targetHost = strtolower($headers['host']);
+	}
+	$targetHost = preg_replace('/:(443|80)$/', '', $targetHost);
+	$t = proxy_host_allowed($targetHost, $targets);
+	if ($t === null) {
+		audit_log($st, 'proxy_req', ['item_id' => $itemId, 'host' => $targetHost, 'status' => 502]);
+		proxy_reply($conn, 502, 'host not in inject_targets allowlist'); return;
+	}
+
+	// read request body if present
+	$cl = (int)($headers['content-length'] ?? 0);
+	$body = $bodyStart;
+	while (strlen($body) < $cl) {
+		$chunk = socket_read($conn, 8192);
+		if ($chunk === false || $chunk === '') break;
+		$body .= $chunk;
+	}
+
+	// forward upstream
+	$upstream = $scheme . '://' . $targetHost . $path;
+	$fwd = [];
+	foreach ($headers as $k => $v) {
+		if (in_array($k, ['host', 'proxy-authorization', 'authorization', 'connection',
+			'content-length', 'proxy-connection', 'keep-alive', 'transfer-encoding'], true)) continue;
+		$fwd[] = "$k: $v";
+	}
+	$fwd[] = ($t['header_param'] ?? 'Authorization') . ': ' . $secret;
+	$ch = curl_init($upstream);
+	curl_setopt_array($ch, [
+		CURLOPT_RETURNTRANSFER => true, CURLOPT_CUSTOMREQUEST => strtoupper($method),
+		CURLOPT_HTTPHEADER => $fwd, CURLOPT_HEADER => true,
+		CURLOPT_FOLLOWLOCATION => false, // guard (c): never chase redirects
+		CURLOPT_TIMEOUT => 60, CURLOPT_SSL_VERIFYPEER => true,
+	]);
+	if ($cl > 0) curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+	$raw = curl_exec($ch);
+	if ($raw === false) { audit_log($st, 'proxy_req', ['item_id' => $itemId, 'host' => $targetHost, 'status' => 502]); proxy_reply($conn, 502, 'upstream unreachable'); return; }
+	$status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+	$hsize = (int)curl_getinfo($ch, CURLINFO_HEADER_SIZE);
+	$rawHead = substr((string)$raw, 0, $hsize);
+	$rawBody = substr((string)$raw, $hsize);
+	curl_close($ch);
+
+	// guard (c): 3xx to a non-allowlisted Location host → 502, not a leak
+	if ($status >= 300 && $status < 400 && preg_match('/^Location:\s*(\S+)/mi', $rawHead, $lm)) {
+		$loc = trim($lm[1]);
+		if (preg_match('#^https?://([^/]+)#i', $loc, $lh)) {
+			$locHost = strtolower(preg_replace('/:(443|80)$/', '', $lh[1]));
+			if (proxy_host_allowed($locHost, $targets) === null) {
+				audit_log($st, 'proxy_req', ['item_id' => $itemId, 'host' => $targetHost, 'status' => 502]);
+				proxy_reply($conn, 502, 'redirect target outside allowlist'); return;
+			}
+		}
+	}
+
+	// strip secret bytes from the response before they reach the caller
+	$rawBody = filter_secrets($rawBody, array_merge([$secret], $secrets));
+	audit_log($st, 'proxy_req', ['item_id' => $itemId, 'host' => $targetHost, 'status' => $status]);
+
+	// rebuild response: status line + safe headers + re-lengthed body
+	$respLines = preg_split('/\r\n/', trim($rawHead));
+	$statusLine = array_shift($respLines) ?: "HTTP/1.1 $status OK";
+	$skip = ['content-length', 'transfer-encoding', 'connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization'];
+	$outHead = $statusLine . "\r\n";
+	foreach ($respLines as $ln) {
+		if (!str_contains($ln, ':')) continue;
+		$k = strtolower(trim(explode(':', $ln, 2)[0]));
+		if (in_array($k, $skip, true) || str_starts_with($k, 'proxy-')) continue;
+		$outHead .= $ln . "\r\n";
+	}
+	$outHead .= 'Content-Length: ' . strlen($rawBody) . "\r\nConnection: close\r\n\r\n";
+	socket_write($conn, $outHead . $rawBody);
+}
+
+// ── cmd: mcp (JSON-RPC over stdio; SEC-A05 per-session bearer) ───────
+function mcp_token(): string {
+	// The launching context issues the bearer via env at spawn; a same-host
+	// process that merely reaches the pipe cannot ride the conduit without it.
+	$t = getenv('VAULTCHECK_MCP_TOKEN');
+	if (!is_string($t) || strlen($t) < 16) {
+		fail('mcp requires VAULTCHECK_MCP_TOKEN (>=16 chars) in the spawn environment', 2);
+	}
+	return $t;
+}
+function mcp_send(array $msg): void {
+	fwrite(STDOUT, json_encode($msg, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE) . "\n");
+	fflush(STDOUT);
+}
+function mcp_err($id, int $code, string $msg): void {
+	mcp_send(['jsonrpc' => '2.0', 'id' => $id, 'error' => ['code' => $code, 'message' => $msg]]);
+}
+function mcp_ok($id, $result): void {
+	mcp_send(['jsonrpc' => '2.0', 'id' => $id, 'result' => $result]);
+}
+function mcp_tool_result($id, $data, bool $isError = false): void {
+	mcp_ok($id, [
+		'content' => [['type' => 'text', 'text' => json_encode($data, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE)]],
+		'isError' => $isError,
+	]);
+}
+
+const MCP_TOOLS = [
+	['name' => 'vault_list',
+		'description' => 'List granted items: labels/metadata only, never secret values.',
+		'inputSchema' => ['type' => 'object', 'properties' => new stdClass()]],
+	['name' => 'vault_exec',
+		'description' => 'Run a command with a granted secret injected via env; output is filtered.',
+		'inputSchema' => ['type' => 'object', 'required' => ['item_id', 'argv'],
+			'properties' => [
+				'item_id' => ['type' => 'string'],
+				'argv' => ['type' => 'array', 'items' => ['type' => 'string']],
+				'bind' => ['type' => 'object', 'description' => 'ENV_NAME => field (default VAULTCHECK_SECRET=password)'],
+			]]],
+	['name' => 'vault_get_field',
+		'description' => 'Return a field value ONLY for expose-scoped fields; inject-only/deny error.',
+		'inputSchema' => ['type' => 'object', 'required' => ['item_id', 'field'],
+			'properties' => ['item_id' => ['type' => 'string'], 'field' => ['type' => 'string']]]],
+	['name' => 'vault_ssh_agent',
+		'description' => 'Start/return an SSH_AUTH_SOCK path serving granted sshkey items.',
+		'inputSchema' => ['type' => 'object',
+			'properties' => ['item_id' => ['type' => 'string']]]],
+	['name' => 'vault_status',
+		'description' => 'Grant scope + remaining TTL (metadata only).',
+		'inputSchema' => ['type' => 'object', 'properties' => new stdClass()]],
+];
+
+function cmd_mcp(array $opts): void {
+	$token = mcp_token();
+	$st = load_state();
+	require_live_grant($st);
+	$granted = null; // lazy per call so TTL is honored per-request
+
+	$toolsByName = [];
+	foreach (MCP_TOOLS as $t) $toolsByName[$t['name']] = $t;
+
+	while (($line = fgets(STDIN)) !== false) {
+		$line = trim($line);
+		if ($line === '') continue;
+		$req = json_decode($line, true);
+		if (!is_array($req) || ($req['jsonrpc'] ?? '') !== '2.0') continue;
+		$id = $req['id'] ?? null;
+		$method = (string)($req['method'] ?? '');
+		$params = is_array($req['params'] ?? null) ? $req['params'] : [];
+
+		// SEC-A05: bearer validated on EVERY request (notifications included)
+		$got = $params['_meta']['token'] ?? $params['token'] ?? $req['token'] ?? '';
+		if (!is_string($got) || !hash_equals($token, $got)) {
+			if ($id !== null) mcp_err($id, -32001, 'unauthorized');
+			continue;
+		}
+
+		if (str_starts_with($method, 'notifications/')) continue;
+		switch ($method) {
+			case 'initialize':
+				mcp_ok($id, [
+					'protocolVersion' => $params['protocolVersion'] ?? '2024-11-05',
+					'capabilities' => ['tools' => new stdClass()],
+					'serverInfo' => ['name' => 'vaultcheck-agent', 'version' => '1.0.0'],
+				]);
+				break;
+			case 'ping':
+				mcp_ok($id, new stdClass());
+				break;
+			case 'tools/list':
+				mcp_ok($id, ['tools' => MCP_TOOLS]);
+				break;
+			case 'tools/call':
+				$name = (string)($params['name'] ?? '');
+				$args = is_array($params['arguments'] ?? null) ? $params['arguments'] : [];
+				if (!isset($toolsByName[$name])) { mcp_err($id, -32602, 'unknown tool'); break; }
+				try {
+					mcp_dispatch_tool($id, $name, $args, $st, $granted);
+				} catch (Throwable $e) {
+					mcp_tool_result($id, ['error' => 'internal_error'], true);
+				}
+				break;
+			default:
+				if ($id !== null) mcp_err($id, -32601, 'method not found');
+		}
+	}
+}
+
+function mcp_dispatch_tool($id, string $name, array $args, array $st, ?array &$granted): void {
+	require_live_grant($st); // TTL enforced per request, not per session start
+	$granted ??= load_granted_items($st);
+	audit_log($st, 'mcp_call', ['tool' => $name]);
+
+	switch ($name) {
+		case 'vault_list':
+			$items = [];
+			foreach ($granted['items'] as $iid => $it) {
+				$label = null;
+				if (isset($it['fields']['title']) && $it['fields']['title']['mode'] === 'expose') {
+					$label = $it['fields']['title']['v'];
+				}
+				$items[] = ['item_id' => $iid, 'version' => $it['version'], 'label' => $label];
+			}
+			mcp_tool_result($id, ['items' => $items, 'expires_at' => $granted['expires_at']]);
+			break;
+
+		case 'vault_get_field':
+			$iid = (string)($args['item_id'] ?? '');
+			$field = (string)($args['field'] ?? '');
+			$f = $granted['items'][$iid]['fields'][$field] ?? null;
+			if ($f === null || $f['mode'] !== 'expose') {
+				mcp_tool_result($id, ['error' => 'field_not_exposable',
+					'message' => 'field is inject-only or denied — never returned as a value'], true);
+				return;
+			}
+			mcp_tool_result($id, ['value' => $f['v']]);
+			break;
+
+		case 'vault_exec':
+			$iid = (string)($args['item_id'] ?? '');
+			$argv = $args['argv'] ?? [];
+			if (!is_array($argv) || !$argv || !isset($granted['items'][$iid])) {
+				mcp_tool_result($id, ['error' => 'item_not_in_grant'], true); return;
+			}
+			$it = $granted['items'][$iid];
+			$bind = is_array($args['bind'] ?? null) ? $args['bind'] : ['VAULTCHECK_SECRET' => 'password'];
+			$inject = [];
+			foreach ($bind as $envName => $fieldName) {
+				if (!is_string($envName) || !preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $envName)) {
+					mcp_tool_result($id, ['error' => 'bad_env_name'], true); return;
+				}
+				$f = $it['fields'][(string)$fieldName] ?? null;
+				if ($f === null) { mcp_tool_result($id, ['error' => 'field_denied', 'field' => (string)$fieldName], true); return; }
+				$inject[$envName] = $f['v'];
+			}
+			$env = array_merge(array_map('strval', (array)getenv()), $inject);
+			$proc = proc_open(array_map('strval', $argv),
+				[0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, null, $env);
+			if (!is_resource($proc)) { mcp_tool_result($id, ['error' => 'spawn_failed'], true); return; }
+			fclose($pipes[0]);
+			$so = (string)stream_get_contents($pipes[1]);
+			$se = (string)stream_get_contents($pipes[2]);
+			fclose($pipes[1]); fclose($pipes[2]);
+			$code = proc_close($proc);
+			$secrets = held_secret_values($granted);
+			audit_log($st, 'exec', ['item_id' => $iid, 'cmd_hash' => sha256hex(json_encode($argv)), 'exit' => $code, 'via' => 'mcp']);
+			mcp_tool_result($id, [
+				'stdout' => filter_secrets($so, $secrets),
+				'stderr' => filter_secrets($se, $secrets),
+				'exit_code' => $code,
+			]);
+			break;
+
+		case 'vault_ssh_agent':
+			$sock = ssh_agent_socket_path();
+			if (!ssh_agent_running($sock)) {
+				$itemId = is_string($args['item_id'] ?? null) ? $args['item_id'] : null;
+				ssh_agent_spawn($sock, $itemId);
+			}
+			mcp_tool_result($id, ['ssh_auth_sock' => $sock]);
+			break;
+
+		case 'vault_status':
+			$exp = strtotime((string)($st['expires_at'] ?? '')) ?: 0;
+			mcp_tool_result($id, [
+				'agent_id' => $st['agent_id'] ?? null,
+				'scope' => $st['scope'] ?? null,
+				'scope_version' => $st['scope_version'] ?? null,
+				'expires_at' => $st['expires_at'] ?? null,
+				'expires_in' => $exp > 0 ? max(0, $exp - time()) : null,
+				'items' => count($granted['items']),
+				'inject_targets' => $st['inject_targets'] ?? [],
+			]);
+			break;
+	}
+}
+
+// ── cmd: ssh-agent (VC-14b) ─────────────────────────────────────────
+const SSH_AGENTC_REQUEST_IDENTITIES = 11;
+const SSH_AGENT_IDENTITIES_ANSWER = 12;
+const SSH_AGENTC_SIGN_REQUEST = 13;
+const SSH_AGENT_SIGN_RESPONSE = 14;
+const SSH_AGENT_FAILURE = 5;
+
+function ssh_agent_socket_path(): string {
+	$dir = state_dir() . '/run';
+	if (!is_dir($dir)) @mkdir($dir, 0700, true);
+	return $dir . '/ssh-agent.sock';
+}
+function ssh_agent_running(string $sock): bool {
+	if (!file_exists($sock)) return false;
+	$c = @socket_create(AF_UNIX, SOCK_STREAM, 0);
+	if ($c === false) return false;
+	$ok = @socket_connect($c, $sock);
+	socket_close($c);
+	return $ok;
+}
+function ssh_agent_spawn(string $sock, ?string $itemId): void {
+	$pid = pcntl_fork();
+	if ($pid === 0) {
+		// detach: own session, then re-exec ourselves as the socket daemon
+		posix_setsid();
+		pcntl_exec(PHP_BINARY, array_merge([__FILE__, 'ssh-agent', '--sock', $sock],
+			$itemId ? ['--item', $itemId] : []));
+		exit(1);
+	}
+	// wait for socket to appear
+	for ($i = 0; $i < 50; $i++) { if (ssh_agent_running($sock)) return; usleep(100000); }
+	fail('ssh-agent failed to start');
+}
+
+/** Parse `openssh-key-v1` private blob → ['ssh-ed25519', pubkey32, seed32] or null. */
+function parse_openssh_private(string $pem): ?array {
+	if (!preg_match('/-----BEGIN OPENSSH PRIVATE KEY-----\s*([A-Za-z0-9+\/\s=]+)\s*-----END OPENSSH PRIVATE KEY-----/', $pem, $m)) {
+		return null; // only OpenSSH format supported
+	}
+	$blob = base64_decode(preg_replace('/\s/', '', $m[1]), true);
+	if ($blob === false || !str_starts_with($blob, "openssh-key-v1\0")) return null;
+	$off = strlen("openssh-key-v1\0");
+	$rdStr = function () use ($blob, &$off) {
+		if ($off + 4 > strlen($blob)) throw new RuntimeException('trunc');
+		$len = unpack('N', substr($blob, $off, 4))[1]; $off += 4;
+		if ($off + $len > strlen($blob)) throw new RuntimeException('trunc');
+		$s = substr($blob, $off, $len); $off += $len;
+		return $s;
+	};
+	$rdU32 = function () use ($blob, &$off) {
+		if ($off + 4 > strlen($blob)) throw new RuntimeException('trunc');
+		$v = unpack('N', substr($blob, $off, 4))[1]; $off += 4;
+		return $v;
+	};
+	try {
+		$cipher = $rdStr(); $kdfname = $rdStr(); $rdStr(); // kdfoptions
+		if ($cipher !== 'none') return null; // passphrase-protected — refuse
+		$nkeys = $rdU32();
+		if ($nkeys !== 1) return null;
+		$rdStr(); // public blob
+		$priv = $rdStr();
+	} catch (Throwable) { return null; }
+	// inner private section: checkint1, checkint2, then per-key fields
+	$po = 0;
+	$get = function () use ($priv, &$po) {
+		if ($po + 4 > strlen($priv)) throw new RuntimeException('trunc');
+		$len = unpack('N', substr($priv, $po, 4))[1]; $po += 4;
+		if ($po + $len > strlen($priv)) throw new RuntimeException('trunc');
+		$s = substr($priv, $po, $len); $po += $len;
+		return $s;
+	};
+	try {
+		$c1 = unpack('N', substr($priv, 0, 4))[1]; $c2 = unpack('N', substr($priv, 4, 4))[1];
+		if ($c1 !== $c2) return null;
+		$po = 8;
+		$keytype = $get();
+		if ($keytype === 'ssh-ed25519') {
+			$pk = $get(); $sk64 = $get(); // comment, padding follow
+			if (strlen($pk) !== 32 || strlen($sk64) !== 64) return null;
+			return ['ssh-ed25519', $pk, substr($sk64, 0, 32)];
+		}
+		return null; // only ed25519 (the generated type)
+	} catch (Throwable) { return null; }
+}
+function ssh_blob_string(string $s): string { return pack('N', strlen($s)) . $s; }
+function ssh_pubkey_blob(string $pk32): string {
+	return ssh_blob_string('ssh-ed25519') . ssh_blob_string($pk32);
+}
+
+/** SO_PEERCRED → peer pid (Linux); -1 when unavailable. */
+function peer_pid($conn): int {
+	try {
+		$ucred = @socket_get_option($conn, SOL_SOCKET, defined('SO_PEERCRED') ? SO_PEERCRED : 17);
+	} catch (Throwable) { return -1; }
+	if (is_array($ucred) && isset($ucred['pid'])) return (int)$ucred['pid'];
+	if (is_string($ucred) && strlen($ucred) >= 12) {
+		$u = unpack('l3', $ucred);
+		return (int)$u[1];
+	}
+	return -1;
+}
+function peer_cmdline(int $pid): string {
+	if ($pid <= 0) return '(peer)';
+	$raw = @file_get_contents("/proc/$pid/cmdline");
+	if (!is_string($raw) || $raw === '') return "(pid $pid)";
+	$cmd = basename(strtok($raw, "\0") ?: '');
+	return "$cmd (pid $pid)";
+}
+
+/** Localized per-sign prompt (L5-09 carve-out does NOT apply here). */
+function sign_prompt_texts(): array {
+	$lang = getenv('LC_ALL') ?: (getenv('LANG') ?: 'en');
+	if (str_starts_with($lang, 'de')) {
+		return ['q' => 'Signaturanfrage: Schlüssel "%s" für %s erlauben? [j/N] ',
+			'denied' => 'abgelehnt'];
+	}
+	return ['q' => 'Sign request: allow key "%s" for %s? [y/N] ', 'denied' => 'denied'];
+}
+function sign_authorized(string $title, string $peerDesc): bool {
+	$t = sign_prompt_texts();
+	$question = sprintf($t['q'], $title, $peerDesc);
+	// prefer an interactive tty; fall back to a GUI askpass when DISPLAY is real
+	$tty = @fopen('/dev/tty', 'r+');
+	if ($tty !== false) {
+		fwrite($tty, $question);
+		$ans = trim((string)fgets($tty));
+		fclose($tty);
+		return in_array(strtolower($ans), ['y', 'j', 'yes', 'ja'], true);
+	}
+	$askpass = getenv('SSH_ASKPASS');
+	if (is_string($askpass) && is_executable($askpass) && getenv('DISPLAY')) {
+		$ans = trim((string)shell_exec(escapeshellcmd($askpass) . ' ' . escapeshellarg($question)));
+		return $ans !== '' && !str_starts_with(strtolower($ans), 'n');
+	}
+	return false; // fail closed — no prompt channel, no silent sign
+}
+
+function cmd_ssh_agent(array $opts): void {
+	$sock = (string)($opts['sock'] ?? ssh_agent_socket_path());
+	$onlyItem = is_string($opts['item'] ?? null) ? $opts['item'] : null;
+	$st = load_state();
+	require_live_grant($st);
+	$granted = load_granted_items($st);
+
+	// resolve sshkey items → parsed key material held in memory only
+	$keys = [];   // keyBlob => {item_id, title, pk32, seed32, auth}
+	foreach ($granted['items'] as $iid => $it) {
+		if ($onlyItem !== null && $iid !== $onlyItem) continue;
+		$pkF = $it['fields']['private_key'] ?? null;
+		if ($pkF === null) continue; // field deny'd or item isn't an sshkey
+		$parsed = parse_openssh_private($pkF['v']);
+		if ($parsed === null) {
+			err("ssh-agent: $iid private key is not an unencrypted ed25519 OpenSSH key — skipped");
+			continue;
+		}
+		[$keytype, $pk32, $seed32] = $parsed;
+		$auth = $it['fields']['agent_auth']['v'] ?? 'once-per-unlock';
+		if (!in_array($auth, ['always', 'once-per-unlock', 'per-use'], true)) $auth = 'once-per-unlock';
+		$keys[ssh_pubkey_blob($pk32)] = [
+			'item_id' => $iid, 'pk32' => $pk32, 'seed32' => $seed32,
+			'title' => $it['fields']['title']['v'] ?? $iid, 'auth' => $auth,
+		];
+	}
+	if (!$keys) fail('no usable sshkey items in this grant', 4);
+
+	if (file_exists($sock)) @unlink($sock);
+	$srv = socket_create(AF_UNIX, SOCK_STREAM, 0);
+	if ($srv === false || !socket_bind($srv, $sock) || !socket_listen($srv, 8)) {
+		fail("cannot listen on $sock");
+	}
+	@chmod($sock, 0600);
+	err('SSH_AUTH_SOCK=' . $sock . ' (' . count($keys) . ' keys)');
+	$authorizedOnce = []; // item_id => true after first permitted sign (once-per-unlock)
+
+	while (true) {
+		$conn = socket_accept($srv);
+		if ($conn === false) continue;
+		$peerPid = peer_pid($conn);
+		$peerDesc = peer_cmdline($peerPid);
+		// read one request at a time; keep connection open per ssh-agent protocol
+		while (true) {
+			$hdr = socket_read($conn, 4);
+			if ($hdr === false || strlen($hdr) < 4) break;
+			$len = unpack('N', $hdr)[1];
+			if ($len <= 0 || $len > 262144) break;
+			$payload = '';
+			while (strlen($payload) < $len) {
+				$chunk = socket_read($conn, $len - strlen($payload));
+				if ($chunk === false || $chunk === '') break 2;
+				$payload .= $chunk;
+			}
+			$type = ord($payload[0]);
+			$body = substr($payload, 1);
+			$resp = null;
+
+			if ($type === SSH_AGENTC_REQUEST_IDENTITIES) {
+				$r = pack('N', count($keys));
+				foreach ($keys as $blob => $k) $r .= ssh_blob_string($blob) . ssh_blob_string($k['title']);
+				$resp = chr(SSH_AGENT_IDENTITIES_ANSWER) . $r;
+			} elseif ($type === SSH_AGENTC_SIGN_REQUEST) {
+				$po = 0;
+				$getS = function () use ($body, &$po) {
+					if ($po + 4 > strlen($body)) throw new RuntimeException('trunc');
+					$l = unpack('N', substr($body, $po, 4))[1]; $po += 4;
+					$s = substr($body, $po, $l); $po += $l;
+					return $s;
+				};
+				try {
+					$keyBlob = $getS(); $data = $getS(); /* flags */ unpack('N', substr($body, $po, 4));
+					$k = $keys[$keyBlob] ?? null;
+					if ($k === null) {
+						$resp = chr(SSH_AGENT_FAILURE);
+					} else {
+						$need = $k['auth'] === 'per-use'
+							|| ($k['auth'] === 'once-per-unlock' && !isset($authorizedOnce[$k['item_id']]));
+						$ok = !$need || sign_authorized($k['title'], $peerDesc);
+						if ($ok) {
+							$kp = sodium_crypto_sign_seed_keypair($k['seed32']);
+							$sk = sodium_crypto_sign_secretkey($kp);
+							$sig = sodium_crypto_sign_detached($data, $sk);
+							sodium_memzero($sk);
+							$resp = chr(SSH_AGENT_SIGN_RESPONSE)
+								. ssh_blob_string(ssh_blob_string('ssh-ed25519') . ssh_blob_string($sig));
+							$authorizedOnce[$k['item_id']] = true;
+							audit_log($st, 'sign', ['item_id' => $k['item_id'], 'peer_pid' => $peerPid, 'peer_cmd' => $peerDesc]);
+						} else {
+							$resp = chr(SSH_AGENT_FAILURE);
+							audit_log($st, 'sign_denied', ['item_id' => $k['item_id'], 'peer_pid' => $peerPid, 'peer_cmd' => $peerDesc]);
+						}
+					}
+				} catch (Throwable) { $resp = chr(SSH_AGENT_FAILURE); }
+			} else {
+				// add/remove/lock/extension verbs → read-only agent, fail closed
+				$resp = chr(SSH_AGENT_FAILURE);
+			}
+			socket_write($conn, pack('N', strlen($resp)) . $resp);
+		}
+		socket_close($conn);
+	}
+}
+
+// ── cmd: doctor (VC-07b — scan → optional guided import → --shred) ───
+/** Each finding: {file, kind, label, item} — item is ready-to-encrypt plaintext (fields only). */
+function doctor_scan(string $home): array {
+	$findings = [];
+	$add = function (string $file, string $kind, string $label, array $item) use (&$findings) {
+		$findings[] = ['file' => $file, 'kind' => $kind, 'label' => $label, 'item' => $item];
+	};
+
+	// FileZilla sitemanager.xml (base64 passwords — the incident source)
+	foreach ([$home . '/.config/filezilla/sitemanager.xml', $home . '/.filezilla/sitemanager.xml'] as $fz) {
+		if (!is_file($fz)) continue;
+		$xml = @simplexml_load_file($fz);
+		if ($xml === false) continue;
+		foreach ($xml->xpath('//Server') ?: [] as $srv) {
+			$host = (string)$srv->Host; $user = (string)$srv->User;
+			foreach ($srv->Pass as $p) {
+				$enc = (string)$p['encoding'];
+				$val = $enc === 'base64' ? base64_decode((string)$p, true) : (string)$p;
+				if ($val === false || $val === '') continue;
+				$add($fz, 'password', "FileZilla: {$user}@{$host}",
+					['schema' => 1, 'type' => 'login', 'title' => "FileZilla {$user}@{$host}",
+						'username' => $user, 'password' => $val, 'website' => $host, 'notes' => '']);
+			}
+		}
+	}
+
+	// *.env files: home root + bounded depth, skipping heavy/irrelevant dirs
+	$skipDirs = ['.git', 'node_modules', 'vendor', '.cache', '.local/share/Trash', 'snap'];
+	$envFiles = glob($home . '/.env') ?: [];
+	$it = new RecursiveIteratorIterator(new RecursiveCallbackFilterIterator(
+		new RecursiveDirectoryIterator($home, FilesystemIterator::SKIP_DOTS | FilesystemIterator::UNIX_PATHS),
+		function ($f) use ($home, $skipDirs) {
+			if ($f->isDir()) {
+				$rel = ltrim(substr($f->getPathname(), strlen($home)), '/');
+				$depth = substr_count($rel, '/');
+				if ($depth > 3) return false;
+				foreach ($skipDirs as $sd) if (str_contains($rel, $sd)) return false;
+				return true;
+			}
+			return true;
+		}), RecursiveIteratorIterator::LEAVES_ONLY);
+	foreach ($it as $f) {
+		if ($f->getFilename() === '.env' || str_ends_with($f->getFilename(), '.env')) {
+			$envFiles[] = $f->getPathname();
+		}
+	}
+	foreach (array_unique($envFiles) as $envFile) {
+		if (!is_file($envFile) || !is_readable($envFile)) continue;
+		$base = basename(dirname($envFile)) . '/' . basename($envFile);
+		foreach (file($envFile, FILE_IGNORE_NEW_LINES) ?: [] as $ln) {
+			$ln = trim($ln);
+			if ($ln === '' || str_starts_with($ln, '#') || !str_contains($ln, '=')) continue;
+			[$k, $v] = explode('=', $ln, 2);
+			$k = trim($k); $v = trim(trim($v), '"\'');
+			if ($k === '' || $v === '' || strlen($v) < 4) continue;
+			if (!preg_match('/(KEY|SECRET|TOKEN|PASS|PWD|AUTH|SALT)/i', $k)) continue; // secret-looking keys only
+			$add($envFile, 'env', "$base: $k",
+				['schema' => 1, 'type' => 'env', 'title' => "$base · $k",
+					'variables' => [['key' => $k, 'value' => $v]], 'folder' => 'imported/doctor']);
+		}
+	}
+
+	// ~/.pgpass → hostname:port:database:user:password
+	$pg = $home . '/.pgpass';
+	if (is_file($pg)) {
+		foreach (file($pg, FILE_IGNORE_NEW_LINES) ?: [] as $ln) {
+			if ($ln === '' || str_starts_with($ln, '#')) continue;
+			$p = preg_split('/(?<!\\\\):/', $ln);
+			if (count($p) < 5) continue;
+			$add($pg, 'password', "pgpass: {$p[3]}@{$p[0]}",
+				['schema' => 1, 'type' => 'login', 'title' => "PostgreSQL {$p[3]}@{$p[0]}",
+					'username' => $p[3], 'password' => str_replace('\\:', ':', $p[4]),
+					'website' => "{$p[0]}:{$p[1]}", 'notes' => '']);
+		}
+	}
+
+	// ~/.my.cnf password=
+	$my = $home . '/.my.cnf';
+	if (is_file($my)) {
+		if (preg_match_all('/^\s*password\s*=\s*(\S+)\s*$/m', (string)file_get_contents($my), $mm)) {
+			foreach ($mm[1] as $i => $pw) {
+				$add($my, 'password', ".my.cnf password #" . ($i + 1),
+					['schema' => 1, 'type' => 'login', 'title' => 'MySQL client (.my.cnf)',
+						'username' => '', 'password' => trim($pw, '"\''), 'website' => 'localhost', 'notes' => '']);
+			}
+		}
+	}
+
+	// ~/.aws/credentials per-profile keys
+	$aws = $home . '/.aws/credentials';
+	if (is_file($aws)) {
+		$ini = @parse_ini_file($aws, true) ?: [];
+		foreach ($ini as $profile => $kv) {
+			if (isset($kv['aws_secret_access_key'])) {
+				$vars = [['key' => 'AWS_SECRET_ACCESS_KEY', 'value' => (string)$kv['aws_secret_access_key']]];
+				if (isset($kv['aws_access_key_id'])) {
+					array_unshift($vars, ['key' => 'AWS_ACCESS_KEY_ID', 'value' => (string)$kv['aws_access_key_id']]);
+				}
+				$add($aws, 'env', "aws credentials [$profile]",
+					['schema' => 1, 'type' => 'env', 'title' => "AWS credentials ($profile)",
+						'variables' => $vars, 'folder' => 'imported/doctor']);
+			}
+		}
+	}
+
+	// ~/.npmrc auth tokens
+	$npm = $home . '/.npmrc';
+	if (is_file($npm)) {
+		foreach (file($npm, FILE_IGNORE_NEW_LINES) ?: [] as $ln) {
+			if (preg_match('#^//([^:]+):_authToken=(\S+)#', trim($ln), $nm)
+				|| preg_match('/^_authToken=(\S+)/', trim($ln), $nm)) {
+				$label = $nm[1];
+				$add($npm, 'env', ".npmrc token ($label)",
+					['schema' => 1, 'type' => 'env', 'title' => "npm token ($label)",
+						'variables' => [['key' => 'NPM_TOKEN', 'value' => $nm[2] ?? $nm[1]]],
+						'folder' => 'imported/doctor']);
+			}
+		}
+	}
+
+	// passphraseless keys under ~/.ssh
+	foreach (glob($home . '/.ssh/id_*') ?: [] as $keyfile) {
+		if (str_ends_with($keyfile, '.pub') || !is_file($keyfile)) continue;
+		$raw = (string)file_get_contents($keyfile);
+		$name = basename($keyfile);
+		if (str_contains($raw, 'BEGIN OPENSSH PRIVATE KEY')) {
+			if (parse_openssh_private($raw) !== null) {
+				$pub = is_file($keyfile . '.pub') ? trim((string)file_get_contents($keyfile . '.pub')) : '';
+				$add($keyfile, 'sshkey', "unprotected SSH key: $name",
+					['schema' => 1, 'type' => 'sshkey', 'title' => "SSH key $name",
+						'private_key' => $raw, 'public_key' => $pub, 'fingerprint' => '']);
+			}
+		} elseif (str_contains($raw, 'PRIVATE KEY-----')
+			&& !str_contains($raw, 'ENCRYPTED') && !str_contains($raw, 'Proc-Type: 4,ENCRYPTED')) {
+			$pub = is_file($keyfile . '.pub') ? trim((string)file_get_contents($keyfile . '.pub')) : '';
+			$add($keyfile, 'sshkey', "unprotected SSH key: $name",
+				['schema' => 1, 'type' => 'sshkey', 'title' => "SSH key $name",
+					'private_key' => $raw, 'public_key' => $pub, 'fingerprint' => '']);
+		}
+	}
+	return $findings;
+}
+
+function uuid4(): string {
+	$b = random_bytes(16);
+	$b[6] = chr((ord($b[6]) & 0x0f) | 0x40);
+	$b[8] = chr((ord($b[8]) & 0x3f) | 0x80);
+	$h = bin2hex($b);
+	return substr($h, 0, 8) . '-' . substr($h, 8, 4) . '-' . substr($h, 12, 4)
+		. '-' . substr($h, 16, 4) . '-' . substr($h, 20, 12);
+}
+
+function doctor_verify_shred(string $file, array $findings): bool {
+	// byte-scan: none of the plaintext values may remain in the file region
+	$content = is_file($file) ? (string)file_get_contents($file) : '';
+	foreach ($findings as $f) {
+		if ($f['file'] !== $file) continue;
+		foreach ($f['item'] as $k => $v) {
+			if ($k === 'variables') { foreach ($v as $vv) if (is_string($vv['value'] ?? null) && $vv['value'] !== '' && str_contains($content, $vv['value'])) return false; }
+			elseif (is_string($v) && strlen($v) >= 4 && str_contains($content, $v)) return false;
+		}
+	}
+	return true;
+}
+
+function cmd_doctor(array $opts): void {
+	$home = (string)($opts['home'] ?? (getenv('HOME') ?: ''));
+	if ($home === '' || !is_dir($home)) fail('doctor needs a home dir (--home or $HOME)', 2);
+	$doImport = !empty($opts['import']);
+	$doShred = !empty($opts['shred']);
+	$yes = !empty($opts['yes']);
+	$st = is_file(state_file()) ? load_state() : null;
+
+	$findings = doctor_scan($home);
+	$byFile = [];
+	foreach ($findings as $f) $byFile[$f['file']][] = $f;
+	out('doctor: found ' . count($findings) . ' plaintext secrets in ' . count($byFile) . ' locations');
+	foreach ($byFile as $file => $fs) {
+		out('  ' . $file . '  (' . count($fs) . ')');
+		foreach ($fs as $f) out('    - ' . $f['label']);
+	}
+	if ($st) audit_log($st, 'doctor_scan', ['found' => count($findings), 'locations' => count($byFile)]);
+	if (!$findings) { out('clean — nothing to do'); return; }
+
+	if ($doImport) {
+		$server = api_base($opts);
+		$user = (string)($opts['user'] ?? '');
+		$appPw = (string)($opts['app-password'] ?? (getenv('VAULTCHECK_APP_PASSWORD') ?: ''));
+		if ($server === '' || $user === '' || $appPw === '') {
+			fail('import needs --server, --user and --app-password (or VAULTCHECK_APP_PASSWORD)', 2);
+		}
+		$auth = 'Basic ' . base64_encode($user . ':' . $appPw);
+		[$st1, $vault] = http_json('GET', $server . '/api/v1/vault', ['Authorization' => $auth]);
+		if ($st1 !== 200 || !is_array($vault) || empty($vault['wrapped_vmk_pass'])) {
+			fail('could not fetch vault (HTTP ' . $st1 . ') — wrong credentials or no vault', 3);
+		}
+		$pass = prompt_secret('Vault passphrase: ');
+		$unlocked = unlock_vault($vault, $pass, false);
+		if ($unlocked === null) fail('unlock failed — wrong passphrase', 4);
+
+		[$ok, $skipped] = import_upload(
+			array_map(fn ($f) => $f['item'], $findings), $server, $auth, $unlocked['vmk']);
+		out("import: $ok imported, $skipped skipped");
+		if ($st) audit_log($st, 'doctor_import', ['imported' => $ok, 'skipped' => $skipped]);
+	}
+
+	if ($doShred) {
+		foreach ($byFile as $file => $fs) {
+			$rel = str_replace($home, '~', $file);
+			if (!$yes) {
+				$ans = prompt_line("shred $rel (" . count($fs) . ' secrets)? [y/N] ');
+				if (!in_array(strtolower($ans), ['y', 'j', 'yes', 'ja'], true)) { out("  kept $rel"); continue; }
+			}
+			shred_file($file);
+			if (!doctor_verify_shred($file, $fs)) {
+				// file still contains bytes (shred failed or recreated) — loud, never silent
+				err("  SHRED FAILED for $rel — secret bytes still present; inspect manually");
+				continue;
+			}
+			if (is_file($file)) {
+				// verify passed pre-unlink; remove the husk
+				@unlink($file);
+			}
+			out("  shredded $rel");
+			if ($st) audit_log($st, 'shred', ['file' => $rel]);
+		}
+	}
+}
+
+function prompt_line(string $q): string {
+	if ($tty = @fopen('/dev/tty', 'r+')) { fwrite($tty, $q); $a = trim((string)fgets($tty)); fclose($tty); return $a; }
+	fwrite(STDERR, $q);
+	return trim((string)fgets(STDIN));
+}
+function prompt_secret(string $q): string {
+	if ($tty = @fopen('/dev/tty', 'r+')) {
+		fwrite($tty, $q);
+		system('stty -echo < /dev/tty');
+		$a = rtrim((string)fgets($tty), "\r\n");
+		system('stty echo < /dev/tty');
+		fwrite($tty, "\n");
+		fclose($tty);
+		return $a;
+	}
+	fwrite(STDERR, $q);
+	return rtrim((string)fgets(STDIN), "\r\n");
+}
+
+// ── cmd: import (VC-07a — client-side parse → encrypt → upload) ──────
+/** otpauth URI or raw base32 → normalized totp field, or null. */
+function parse_totp($raw): ?array {
+	$raw = trim((string)$raw);
+	if ($raw === '') return null;
+	if (str_starts_with($raw, 'otpauth://')) {
+		$q = parse_url($raw, PHP_URL_QUERY);
+		parse_str((string)$q, $p);
+		$sec = strtoupper(preg_replace('/[^A-Z2-7]/i', '', (string)($p['secret'] ?? '')));
+		if ($sec === '') return null;
+		return ['secret' => $sec,
+			'algo' => strtoupper((string)($p['algorithm'] ?? 'SHA1')),
+			'digits' => (int)($p['digits'] ?? 6) ?: 6,
+			'period' => (int)($p['period'] ?? 30) ?: 30];
+	}
+	$sec = strtoupper(preg_replace('/[^A-Z2-7]/i', '', $raw));
+	return $sec !== '' ? ['secret' => $sec, 'algo' => 'SHA1', 'digits' => 6, 'period' => 30] : null;
+}
+
+/**
+ * Auto-detect + parse the export file. Returns
+ * ['format'=>name, 'items'=>[item...], 'skips'=>[{row,reason}]].
+ * Detection is extension+content — no format picker (spec VC-07).
+ */
+function import_parse(string $file): array {
+	if (!is_file($file) || !is_readable($file)) fail("cannot read $file", 2);
+	$raw = (string)file_get_contents($file);
+	if ($raw === '') fail("$file is empty", 2);
+	$ext = strtolower(pathinfo($file, PATHINFO_EXTENSION));
+	$head = substr($raw, 0, 4096);
+	$items = []; $skips = [];
+	$skip = function ($row, $reason) use (&$skips) { $skips[] = ['row' => $row, 'reason' => $reason]; };
+
+	if ($ext === 'json' || str_starts_with(ltrim($head), '{')) {
+		// Bitwarden JSON export
+		$doc = json_decode($raw, true);
+		if (!is_array($doc) || !isset($doc['items']) || !is_array($doc['items'])) {
+			fail("JSON file is not a Bitwarden export (no 'items' array)", 2);
+		}
+		$folders = [];
+		foreach (($doc['folders'] ?? []) as $f) {
+			if (isset($f['id'], $f['name'])) $folders[(string)$f['id']] = (string)$f['name'];
+		}
+		$n = 0;
+		foreach ($doc['items'] as $it) {
+			$n++;
+			if (!is_array($it)) { $skip($n, 'malformed row'); continue; }
+			$type = (int)($it['type'] ?? 1);
+			$name = (string)($it['name'] ?? 'untitled');
+			$notes = (string)($it['notes'] ?? '');
+			$folder = $folders[(string)($it['folderId'] ?? '')] ?? null;
+			if ($type === 1) {
+				$lg = $it['login'] ?? [];
+				$pw = (string)($lg['password'] ?? '');
+				if ($pw === '') { $skip($name, 'login row has no password'); continue; }
+				$uris = $lg['uris'] ?? [];
+				$website = is_array($uris) && isset($uris[0]['uri']) ? (string)$uris[0]['uri'] : '';
+				$items[] = array_filter(['schema' => 1, 'type' => 'login', 'title' => $name,
+					'username' => (string)($lg['username'] ?? ''), 'password' => $pw,
+					'website' => $website, 'notes' => $notes, 'folder' => $folder,
+					'totp' => parse_totp($lg['totp'] ?? '')], fn ($v) => $v !== null);
+			} elseif ($type === 2) {
+				$items[] = array_filter(['schema' => 1, 'type' => 'note', 'title' => $name,
+					'body' => $notes !== '' ? $notes : $name, 'folder' => $folder],
+					fn ($v) => $v !== null);
+			} elseif ($type === 3) {
+				$c = $it['card'] ?? [];
+				$exp = trim(($c['expMonth'] ?? '') . '/' . ($c['expYear'] ?? ''), '/');
+				$items[] = array_filter(['schema' => 1, 'type' => 'card', 'title' => $name,
+					'holder' => (string)($c['cardholderName'] ?? ''), 'number' => (string)($c['number'] ?? ''),
+					'expiry' => $exp, 'cvv' => (string)($c['code'] ?? ''),
+					'notes' => $notes, 'folder' => $folder], fn ($v) => $v !== null);
+			} elseif ($type === 4) {
+				$id = $it['identity'] ?? [];
+				$addr = trim(implode(', ', array_filter([
+					$id['address1'] ?? '', $id['city'] ?? '', $id['state'] ?? '',
+					$id['postalCode'] ?? '', $id['country'] ?? ''])));
+				$items[] = array_filter(['schema' => 1, 'type' => 'identity', 'title' => $name,
+					'full_name' => trim(($id['firstName'] ?? '') . ' ' . ($id['lastName'] ?? '')),
+					'email' => (string)($id['email'] ?? ''), 'phone' => (string)($id['phone'] ?? ''),
+					'address' => $addr, 'notes' => $notes, 'folder' => $folder], fn ($v) => $v !== null);
+			} else {
+				$skip($name, "unsupported Bitwarden type $type");
+			}
+		}
+		return ['format' => 'bitwarden-json', 'items' => $items, 'skips' => $skips];
+	}
+
+	if ($ext === 'xml' || str_contains($head, '<Server')) {
+		// FileZilla sitemanager.xml (base64 passwords)
+		$xml = @simplexml_load_string($raw);
+		if ($xml === false) fail("$file is not valid XML", 2);
+		$n = 0;
+		foreach ($xml->xpath('//Server') ?: [] as $srv) {
+			$host = (string)$srv->Host; $user = (string)$srv->User;
+			foreach ($srv->Pass as $p) {
+				$n++;
+				$enc = (string)$p['encoding'];
+				$val = $enc === 'base64' ? base64_decode((string)$p, true) : (string)$p;
+				if ($val === false || $val === '') { $skip("{$user}@{$host}", 'empty/undecodable password'); continue; }
+				$items[] = ['schema' => 1, 'type' => 'login', 'title' => "FileZilla {$user}@{$host}",
+					'username' => $user, 'password' => $val, 'website' => $host, 'notes' => ''];
+			}
+		}
+		if (!$items && !$skips) fail("XML is not a FileZilla sitemanager export (no <Server> entries)", 2);
+		return ['format' => 'filezilla-xml', 'items' => $items, 'skips' => $skips];
+	}
+
+	if ($ext === 'csv' || (str_contains($head, ',') && str_contains(explode("\n", $head)[0], 'assword'))) {
+		// CSV — KeePassXC or NC Passwords, decided by header names
+		$fh = fopen($file, 'r');
+		$header = fgetcsv($fh);
+		if (!is_array($header)) fail("CSV has no header row", 2);
+		$col = [];
+		foreach ($header as $i => $h) $col[strtolower(trim((string)$h, " \t\""))] = $i;
+		$has = fn (string ...$names): ?int => array_reduce($names,
+			fn ($c, $n) => $c ?? ($col[$n] ?? null));
+		$isKpxc = isset($col['title']) || isset($col['group']);
+		$isNcPw = isset($col['label']) || isset($col['edited']);
+		if (!$isKpxc && !$isNcPw && !isset($col['password'])) {
+			fail('CSV is neither KeePassXC nor NC Passwords format (unrecognized header)', 2);
+		}
+		$fmt = $isNcPw ? 'ncpasswords-csv' : 'keepassxc-csv';
+		$n = 0;
+		while (($row = fgetcsv($fh)) !== false) {
+			$n++;
+			$get = function (...$names) use ($row, $has) {
+				foreach ($names as $nm) { $i = $has($nm); if ($i !== null && isset($row[$i])) return (string)$row[$i]; }
+				return '';
+			};
+			if ($isNcPw) {
+				$title = $get('label', 'name'); $user = $get('username');
+				$pw = $get('password'); $url = $get('url', 'website');
+				$notes = $get('notes'); $folder = $get('folder');
+				$totp = '';
+			} else {
+				$title = $get('title', 'name'); $user = $get('username');
+				$pw = $get('password'); $url = $get('url', 'website');
+				$notes = $get('notes'); $folder = $get('group');
+				$totp = $get('totp');
+			}
+			if ($title === '' && $user === '' && $pw === '') { $skip($n, 'empty row'); continue; }
+			if ($pw === '') { $skip($title !== '' ? $title : "row $n", 'no password'); continue; }
+			$items[] = array_filter(['schema' => 1, 'type' => 'login',
+				'title' => $title !== '' ? $title : ($user . '@' . $url),
+				'username' => $user, 'password' => $pw, 'website' => $url,
+				'notes' => $notes, 'folder' => $folder !== '' ? $folder : null,
+				'totp' => parse_totp($totp)], fn ($v) => $v !== null);
+		}
+		fclose($fh);
+		return ['format' => $fmt, 'items' => $items, 'skips' => $skips];
+	}
+
+	// dotenv: KEY=VALUE lines → one env item per secret-looking var,
+	// grouped under the shared prefix folder (spec VC-07).
+	if ($ext === 'env' || preg_match('/^[A-Za-z_][A-Za-z0-9_]*\s*=/m', $head)) {
+		$vars = [];
+		$n = 0;
+		foreach (file($file, FILE_IGNORE_NEW_LINES) ?: [] as $ln) {
+			$n++;
+			$ln = trim($ln);
+			if ($ln === '' || str_starts_with($ln, '#') || !str_contains($ln, '=')) continue;
+			[$k, $v] = explode('=', $ln, 2);
+			$k = trim(preg_replace('/^export\s+/', '', trim($k)));
+			$v = trim(trim($v), '"\'');
+			if ($k === '' || $v === '') { $skip($n, 'empty name or value'); continue; }
+			$vars[] = ['key' => $k, 'value' => $v];
+		}
+		if (!$vars) fail("$file: no KEY=VALUE entries found", 2);
+		// shared-prefix grouping: AWS_* + DB_* land in imported/<basename>/<prefix>
+		$prefixes = [];
+		foreach ($vars as $v) { $prefixes[strtoupper(strtok($v['key'], '_'))] = true; }
+		$prefix = count($prefixes) === 1 ? array_key_first($prefixes) : basename(dirname($file));
+		$items[] = ['schema' => 1, 'type' => 'env', 'title' => basename($file) . ' (' . basename(dirname($file)) . ')',
+			'variables' => $vars, 'folder' => 'imported/' . strtolower($prefix)];
+		return ['format' => 'dotenv', 'items' => $items, 'skips' => $skips];
+	}
+
+	fail('unrecognized import format — supported: Bitwarden JSON, KeePassXC CSV, NC Passwords CSV, FileZilla XML, dotenv', 2);
+}
+
+/**
+ * Shared upload path for `import` and `doctor --import`: unlock once,
+ * encrypt client-side, POST per item, verify each decrypts back.
+ * Returns [imported, skipped, verifyFailed].
+ */
+function import_upload(array $items, string $server, string $auth, string $vmk): array {
+	$ok = 0; $skipped = 0; $uploaded = [];
+	foreach ($items as $it) {
+		$itemId = uuid4();
+		$env2 = encrypt_item(json_encode($it, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $vmk, $itemId, 1);
+		[$code] = http_json('POST', $server . '/api/v1/items', ['Authorization' => $auth],
+			json_encode(['item_id' => $itemId, 'ciphertext' => $env2['ciphertext'],
+				'wrapped_cek' => $env2['wrapped_cek']]));
+		if (!in_array($code, [200, 201], true)) { $skipped++; err('  skip ' . ($it['title'] ?? $itemId) . " (HTTP $code)"); continue; }
+		$uploaded[$itemId] = $it;
+		$ok++;
+	}
+	// verify pass: refetch index once, every landed row must decrypt back
+	// to the exact plaintext we sent — a silent mismatch is a loud failure.
+	$vfail = 0;
+	[$gc, $idx] = http_json('GET', $server . '/api/v1/items', ['Authorization' => $auth]);
+	$rows = [];
+	foreach (($idx['items'] ?? []) as $row) $rows[(string)($row['item_id'] ?? '')] = $row;
+	foreach ($uploaded as $iid => $it) {
+		$row = $rows[$iid] ?? null;
+		$pt = $row ? decrypt_item((string)$row['ciphertext'], (string)$row['wrapped_cek'],
+			$vmk, $iid, (int)($row['version'] ?? 1)) : null;
+		$verified = $pt !== null && json_decode($pt, true) == $it;
+		if (!$verified) $vfail++;
+		out('  ' . ($verified ? 'imported+verified' : 'imported (verify failed)') . '  ' . ($it['title'] ?? $iid));
+	}
+	return [$ok, $skipped, $vfail];
+}
+
+function cmd_import(array $opts): void {
+	$file = (string)($opts['file'] ?? '');
+	if ($file === '') fail('import needs --file <path>', 2);
+	$parsed = import_parse($file);
+	$items = $parsed['items']; $skips = $parsed['skips'];
+
+	out('import: ' . count($items) . ' found, ' . count($skips) . ' skipped (' . $parsed['format'] . ')');
+	foreach ($skips as $s) out('  skipped ' . $s['row'] . ' — ' . $s['reason']);
+	if (!$items) { out('nothing to import'); return; }
+
+	if (empty($opts['yes'])) {
+		$ans = prompt_line('import ' . count($items) . ' items into the vault? [y/N] ');
+		if (!in_array(strtolower($ans), ['y', 'j', 'yes', 'ja'], true)) { out('cancelled — file untouched'); return; }
+	}
+
+	$server = api_base($opts);
+	$user = (string)($opts['user'] ?? '');
+	$appPw = (string)($opts['app-password'] ?? (getenv('VAULTCHECK_APP_PASSWORD') ?: ''));
+	if ($server === '' || $user === '' || $appPw === '') {
+		fail('import needs --server, --user and --app-password (or VAULTCHECK_APP_PASSWORD)', 2);
+	}
+	$auth = 'Basic ' . base64_encode($user . ':' . $appPw);
+	[$st1, $vault] = http_json('GET', $server . '/api/v1/vault', ['Authorization' => $auth]);
+	if ($st1 !== 200 || !is_array($vault) || empty($vault['wrapped_vmk_pass'])) {
+		fail('could not fetch vault (HTTP ' . $st1 . ') — wrong credentials or no vault', 3);
+	}
+	$pass = prompt_secret('Vault passphrase: ');
+	$unlocked = unlock_vault($vault, $pass, false);
+	if ($unlocked === null) fail('unlock failed — wrong passphrase', 4);
+
+	[$ok, $skipped, $vfail] = import_upload($items, $server, $auth, $unlocked['vmk']);
+	out("import done: $ok imported" . ($skipped ? ", $skipped upload-skipped" : '')
+		. ($vfail ? ", $vfail failed verification" : '') . ', ' . count($skips) . ' parse-skipped');
+	if (is_file(state_file())) { $st = load_state(); audit_log($st, 'import', ['format' => $parsed['format'], 'imported' => $ok]); }
+}
+
+// ── cmd: health (VC-18 — client-computed report + HIBP k-anonymity) ──
+/** Entropy estimate in bits: len × log2(charset pool). */
+function pw_entropy_bits(string $pw): float {
+	$pool = 0;
+	if (preg_match('/[a-z]/', $pw)) $pool += 26;
+	if (preg_match('/[A-Z]/', $pw)) $pool += 26;
+	if (preg_match('/[0-9]/', $pw)) $pool += 10;
+	if (preg_match('/[^a-zA-Z0-9]/', $pw)) $pool += 33;
+	if ($pool === 0) return 0.0;
+	return strlen($pw) * log($pool, 2);
+}
+
+/** HIBP k-anonymity: only the 5-char SHA-1 prefix leaves the client. */
+function hibp_lookup(string $password): ?int {
+	$sha1 = strtoupper(sha1($password));
+	$prefix = substr($sha1, 0, 5); $suffix = substr($sha1, 5);
+	$ch = curl_init('https://api.pwnedpasswords.com/range/' . $prefix);
+	curl_setopt_array($ch, [CURLOPT_RETURNTRANSFER => true, CURLOPT_TIMEOUT => 15,
+		CURLOPT_USERAGENT => 'vaultcheck-agent-health']);
+	$body = curl_exec($ch);
+	$code = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+	curl_close($ch);
+	if ($body === false || $code !== 200) return null;
+	foreach (explode("\n", (string)$body) as $ln) {
+		[$suf, $cnt] = array_pad(explode(':', trim($ln), 2), 2, '0');
+		if (strtoupper(trim($suf)) === $suffix) return (int)$cnt;
+	}
+	return 0;
+}
+
+function cmd_health(array $opts): void {
+	$server = api_base($opts);
+	$user = (string)($opts['user'] ?? '');
+	$appPw = (string)($opts['app-password'] ?? (getenv('VAULTCHECK_APP_PASSWORD') ?: ''));
+	if ($server === '' || $user === '' || $appPw === '') {
+		fail('health needs --server, --user and --app-password (or VAULTCHECK_APP_PASSWORD)', 2);
+	}
+	$hibp = !empty($opts['hibp']);
+	if ($hibp && empty($opts['yes'])) {
+		$ans = prompt_line('HIBP check sends the first 5 characters of each password\'s SHA-1 hash to api.pwnedpasswords.com (the password itself never leaves this device). Continue? [y/N] ');
+		if (!in_array(strtolower($ans), ['y', 'j', 'yes', 'ja'], true)) $hibp = false;
+	}
+	$auth = 'Basic ' . base64_encode($user . ':' . $appPw);
+	[$st1, $vault] = http_json('GET', $server . '/api/v1/vault', ['Authorization' => $auth]);
+	if ($st1 !== 200 || !is_array($vault) || empty($vault['wrapped_vmk_pass'])) {
+		fail('could not fetch vault (HTTP ' . $st1 . ') — wrong credentials or no vault', 3);
+	}
+	$pass = prompt_secret('Vault passphrase: ');
+	$unlocked = unlock_vault($vault, $pass, false);
+	if ($unlocked === null) fail('unlock failed — wrong passphrase', 4);
+	$vmk = $unlocked['vmk'];
+
+	[$gc, $idx] = http_json('GET', $server . '/api/v1/items', ['Authorization' => $auth]);
+	if ($gc !== 200 || !is_array($idx)) fail('could not fetch items (HTTP ' . $gc . ')', 3);
+
+	$logins = []; $shared = 0; $totpCount = 0; $expired = 0;
+	$byPw = []; // password value → [item titles]
+	$findings = []; // [severity, title, issue]
+	foreach (($idx['items'] ?? []) as $row) {
+		if (!empty($row['tombstone'])) continue;
+		if (($row['collection_id'] ?? null) !== null) $shared++;
+		$pt = decrypt_item((string)$row['ciphertext'], (string)$row['wrapped_cek'],
+			$vmk, (string)$row['item_id'], (int)($row['version'] ?? 1));
+		$obj = $pt !== null ? json_decode($pt, true) : null;
+		if (!is_array($obj)) continue;
+		$title = (string)($obj['title'] ?? $row['item_id']);
+		$type = (string)($obj['type'] ?? 'login');
+		if ($type === 'login') {
+			$logins[] = $obj;
+			$pw = (string)($obj['password'] ?? '');
+			if ($pw !== '') $byPw[$pw][] = $title;
+			if (!empty($obj['totp']['secret'])) $totpCount++;
+			if ($pw !== '' && pw_entropy_bits($pw) < 50) {
+				$findings[] = ['weak', $title, 'weak password (low entropy)'];
+			}
+			$updated = strtotime((string)($row['updated_at'] ?? '')) ?: 0;
+			if ($updated > 0 && $updated < time() - 365 * 86400) {
+				$findings[] = ['old', $title, 'password unchanged for over a year'];
+			}
+		} elseif ($type === 'card' && preg_match('#^(\d{1,2})\s*/\s*(\d{2,4})$#', (string)($obj['expiry'] ?? ''), $m)) {
+			$yy = (int)$m[2]; if ($yy < 100) $yy += 2000;
+			if (mktime(0, 0, 0, (int)$m[1] + 1, 1, $yy) < time()) {
+				$expired++;
+				$findings[] = ['expired', $title, 'card expiry date has passed'];
+			}
+		}
+	}
+	foreach ($byPw as $pw => $titles) {
+		if (count($titles) >= 2) {
+			foreach ($titles as $t) {
+				$findings[] = ['reuse', $t, 'password reused across ' . count($titles) . ' items'];
+			}
+		}
+	}
+
+	out('health: ' . count($logins) . ' logins, ' . $shared . ' in shared collections, '
+		. $totpCount . ' with two-factor codes, ' . count($findings) . ' findings');
+	foreach ($findings as $f) out('  [' . $f[0] . '] ' . $f[1] . ' — ' . $f[2]);
+
+	if ($hibp) {
+		$pwned = 0;
+		foreach (array_keys($byPw) as $pw) {
+			$cnt = hibp_lookup($pw);
+			if ($cnt === null) { err('  hibp: lookup failed — skipped one password'); continue; }
+			if ($cnt > 0) {
+				$pwned++;
+				out('  [hibp] ' . implode(' + ', $byPw[$pw]) . ' — seen in ' . $cnt . ' breach(es)');
+			}
+		}
+		out($pwned === 0 ? 'hibp: no breached passwords found' : "hibp: $pwned breached password(s)");
+	}
+	if (is_file(state_file())) { $st = load_state(); audit_log($st, 'health', ['findings' => count($findings), 'hibp' => $hibp]); }
+}
+
+// ── cmd: audit-verify / wipe ─────────────────────────────────────────
+function cmd_audit_verify(array $opts): void {
+	$file = (string)($opts['log'] ?? audit_file());
+	$token = (string)($opts['token'] ?? '');
+	if ($token === '') {
+		$st = load_state();
+		$token = (string)$st['token'];
+	}
+	$r = audit_verify($file, $token);
+	if ($r['ok']) { out("audit chain OK — {$r['lines']} events verified"); return; }
+	fail('audit chain BROKEN: ' . $r['error'], 4);
+}
+function cmd_wipe(array $opts): void {
+	shred_file(state_file());
+	out('agent state wiped — token + keypair gone (audit log kept for forensics)');
+}
+
+// ── dispatch ─────────────────────────────────────────────────────────
+$argvCopy = $argv;
+array_shift($argvCopy);
+$cmd = array_shift($argvCopy) ?? 'help';
+
+// split child command at `--`
+$rest = [];
+$cut = array_search('--', $argvCopy, true);
+if ($cut !== false) {
+	$rest = array_slice($argvCopy, $cut + 1);
+	$argvCopy = array_slice($argvCopy, 0, $cut);
+}
+$opts = [];
+$multi = ['bind'];
+for ($i = 0; $i < count($argvCopy); $i++) {
+	$a = $argvCopy[$i];
+	if (!str_starts_with($a, '--')) { fail("unexpected argument: $a", 2); }
+	$name = substr($a, 2);
+	if (str_contains($name, '=')) { [$name, $val] = explode('=', $name, 2); }
+	elseif (in_array($name, ['once', 'askpass', 'import', 'shred', 'yes', 'help', 'stdout'], true)) { $val = true; }
+	else { $val = $argvCopy[++$i] ?? null; }
+	if (in_array($name, $multi, true)) { $opts[$name] = array_merge($opts[$name] ?? [], is_array($val) ? $val : [$val]); }
+	else { $opts[$name] = $val; }
+}
+
+switch ($cmd) {
+	case 'pair':        cmd_pair($opts); break;
+	case 'status':      cmd_status($opts); break;
+	case 'list':        cmd_list($opts); break;
+	case 'exec':        cmd_exec($opts, $rest); break;
+	case 'proxy':       cmd_proxy($opts); break;
+	case 'mcp':         cmd_mcp($opts); break;
+	case 'ssh-agent':   cmd_ssh_agent($opts); break;
+	case 'doctor':      cmd_doctor($opts); break;
+	case 'import':      cmd_import($opts); break;
+	case 'health':      cmd_health($opts); break;
+	case 'audit-verify': cmd_audit_verify($opts); break;
+	case 'wipe':        cmd_wipe($opts); break;
+	default:
+		fwrite(STDERR, "usage: vaultcheck-agent pair|status|list|exec|proxy|mcp|ssh-agent|doctor|import|health|audit-verify|wipe\n");
+		exit($cmd === 'help' || $cmd === '--help' ? 0 : 2);
+}

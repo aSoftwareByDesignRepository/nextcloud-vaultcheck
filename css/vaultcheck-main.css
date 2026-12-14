@@ -660,3 +660,52 @@
 	background: var(--vc-tint-critical);
 	color: var(--vc-danger-ink);
 }
+
+/* ── Vault health report (VC-18) ─────────────────────────────── */
+.vc-health-list {
+	list-style: none;
+	margin: var(--vc-space-3) 0;
+	padding: 0;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2);
+}
+.vc-health-row {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2) var(--vc-space-3);
+	padding: var(--vc-space-2) var(--vc-space-3);
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-md);
+}
+.vc-health-row--reuse,
+.vc-health-row--hibp {
+	border-color: var(--vc-danger-ink);
+	background: var(--vc-tint-critical);
+}
+.vc-health-row--weak,
+.vc-health-row--old,
+.vc-health-row--expired {
+	border-color: var(--vc-border-strong);
+	background: var(--vc-tint-warning);
+}
+.vc-health-title {
+	font-weight: 600;
+}
+.vc-health-issue {
+	color: var(--vc-muted);
+	flex: 1 1 auto;
+	min-width: 12rem;
+}
+.vc-health-hibp {
+	margin-top: var(--vc-space-4);
+	padding-top: var(--vc-space-3);
+	border-top: 1px solid var(--vc-border);
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2);
+}
+.vc-health-hibp-out {
+	margin-top: var(--vc-space-2);
+}

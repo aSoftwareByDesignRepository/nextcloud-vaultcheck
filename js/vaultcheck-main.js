@@ -36,8 +36,8 @@
 	function Sf(id, subs) {
 		var out = String(S(id));
 		var i = 0;
-		return out.replace(/%s/g, function () {
-			var v = (subs || [])[i++];
+		return out.replace(/%(\d+)\$s|%s/g, function (_m, pos) {
+			var v = (subs || [])[pos ? parseInt(pos, 10) - 1 : i++];
 			return v === undefined ? '' : String(v);
 		});
 	}
@@ -152,7 +152,8 @@
 		lastActivity: Date.now(), idleWarned: false, hiddenSince: 0,
 		lockdownRetried: false,
 		collections: new Map(),
-		rotating: new Set()
+		rotating: new Set(),
+		settings: null
 	};
 
 	/* ---------- DOM helpers (textContent only for user data) ---------- */
@@ -674,6 +675,207 @@
 				renderDms(parentBody);
 			}
 		});
+	}
+
+	/* ---------- VC-18 vault health (client-computed report) ---------- */
+	// All findings are computed locally over decrypted plaintext. HIBP is
+	// opt-in (hibp_consent setting, default off) and k-anonymous: only the
+	// first 5 chars of the SHA-1 hex leave the client — the password itself
+	// and the full hash never reach the network.
+	function pwEntropyBits(pw) {
+		var pool = 0;
+		if (/[a-z]/.test(pw)) pool += 26;
+		if (/[A-Z]/.test(pw)) pool += 26;
+		if (/[0-9]/.test(pw)) pool += 10;
+		if (/[^a-zA-Z0-9]/.test(pw)) pool += 33;
+		return pool === 0 ? 0 : pw.length * Math.log2(pool);
+	}
+	async function sha1Hex(text) {
+		var buf = await crypto.subtle.digest('SHA-1', new TextEncoder().encode(text));
+		return Array.from(new Uint8Array(buf)).map(function (b) {
+			return b.toString(16).padStart(2, '0');
+		}).join('').toUpperCase();
+	}
+	function computeHealthFindings() {
+		var findings = []; // {sev, itemId, title, issue}
+		var stats = { logins: 0, shared: 0, totp: 0, reusedClusters: 0 };
+		var byPw = {}; // password → [recs]
+		state.items.forEach(function (rec) {
+			var p = plainOf(rec);
+			if (!p) return;
+			if (rec.collectionId) stats.shared++;
+			var type = p.type || 'login';
+			var title = String(p.title || rec.itemId);
+			if (type === 'login') {
+				stats.logins++;
+				var pw = String(p.password || '');
+				if (pw !== '') {
+					(byPw[pw] = byPw[pw] || []).push(rec);
+					if (pwEntropyBits(pw) < 50) {
+						findings.push({ sev: 'weak', itemId: rec.itemId, title: title,
+							issue: S('Weak password — too short or too simple') });
+					}
+				}
+				if (p.totp && p.totp.secret) stats.totp++;
+				var age = rec.updatedAt ? Date.parse(rec.updatedAt) : 0;
+				if (age > 0 && age < Date.now() - 365 * 864e5) {
+					findings.push({ sev: 'old', itemId: rec.itemId, title: title,
+						issue: S('Password unchanged for over a year') });
+				}
+			} else if (type === 'card' && /^(\d{1,2})\s*\/\s*(\d{2,4})$/.test(String(p.expiry || ''))) {
+				var m = String(p.expiry).match(/^(\d{1,2})\s*\/\s*(\d{2,4})$/);
+				var yy = parseInt(m[2], 10); if (yy < 100) yy += 2000;
+				if (new Date(yy, m[1], 1) < new Date()) {
+					findings.push({ sev: 'expired', itemId: rec.itemId, title: title,
+						issue: S('Card expiry date has passed') });
+				}
+			}
+		});
+		Object.keys(byPw).forEach(function (pw) {
+			var recs = byPw[pw];
+			if (recs.length >= 2) {
+				stats.reusedClusters++;
+				recs.forEach(function (rec) {
+					findings.push({ sev: 'reuse', itemId: rec.itemId, title: String(plainOf(rec).title || rec.itemId),
+						issue: Sf('Password reused across %s items', [String(recs.length)]) });
+				});
+			}
+		});
+		return { findings: findings, stats: stats, byPw: byPw,
+			uniquePasswords: Object.keys(byPw) };
+	}
+	function openHealthDialog() {
+		if (!state.vmk) { announce(errText('session_expired')); return; }
+		var body = el('div', {});
+		var dialogApi = VC.openDialog({
+			title: S('Vault health'),
+			body: body,
+			submitLabel: S('Done'),
+			cancelLabel: S('Close'),
+			noDirtyGuard: true,
+			wide: true
+		});
+		renderHealth(body, dialogApi);
+	}
+	async function renderHealth(body, dialogApi) {
+		while (body.firstChild) body.removeChild(body.firstChild);
+		var loadEl = el('p', { class: 'vc-loading', 'aria-busy': 'true', role: 'status', text: S('Analyzing your vault…') });
+		body.appendChild(loadEl);
+		var report;
+		try {
+			report = computeHealthFindings();
+		} catch (e) {
+			while (body.firstChild) body.removeChild(body.firstChild);
+			var errRow = el('p', { class: 'vc-field-error', role: 'alert', text: e.message });
+			var retry = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Try again') });
+			retry.addEventListener('click', function () { renderHealth(body, dialogApi); });
+			body.appendChild(errRow); body.appendChild(retry);
+			return;
+		}
+		while (body.firstChild) body.removeChild(body.firstChild);
+		var stats = report.stats;
+		body.appendChild(el('p', { class: 'vc-auth__hint', text: Sf('%1$s logins, %2$s in shared collections, %3$s with two-factor codes — %4$s findings',
+			[String(stats.logins), String(stats.shared), String(stats.totp), String(report.findings.length)]) }));
+		if (!report.findings.length) {
+			body.appendChild(el('p', { class: 'vc-callout vc-callout--success', text: S('No issues found — your vault looks healthy.') }));
+		}
+		var list = el('ul', { class: 'vc-health-list' });
+		report.findings.forEach(function (f) {
+			var jump = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-health-jump', text: S('Open item') });
+			jump.addEventListener('click', function () {
+				if (dialogApi && dialogApi.close) dialogApi.close();
+				var rec = state.items.get(f.itemId);
+				if (rec) {
+					selectItem(f.itemId);
+					openEditor((plainOf(rec) || {}).type || 'login', rec);
+				}
+			});
+			list.appendChild(el('li', { class: 'vc-health-row vc-health-row--' + f.sev }, [
+				el('span', { class: 'vc-health-title', text: f.title }),
+				el('span', { class: 'vc-health-issue', text: f.issue }),
+				jump
+			]));
+		});
+		if (report.findings.length) body.appendChild(list);
+
+		// ── HIBP k-anonymity (opt-in, consent persisted in settings) ──
+		var hibpBox = el('div', { class: 'vc-health-hibp' });
+		var hibpCheck = el('input', { type: 'checkbox', id: 'vc-health-hibp' });
+		// Consent state: settings are fetched lazily on first open — until
+		// the GET lands the box stays unchecked (fail-closed opt-in).
+		hibpCheck.checked = !!(state.settings && state.settings.hibp_consent);
+		api('/settings').then(function (data) {
+			if (data && data.settings) {
+				state.settings = data.settings;
+				hibpCheck.checked = !!data.settings.hibp_consent;
+			}
+		}).catch(function () { /* keep fail-closed default */ });
+		hibpCheck.addEventListener('change', async function () {
+			try {
+				var res = await api('/settings', { method: 'PUT', json: { hibp_consent: hibpCheck.checked } });
+				if (res && res.settings) state.settings = res.settings;
+			} catch (e) {
+				hibpCheck.checked = !hibpCheck.checked;
+				announce(normalizeError(e).message || errText('generic_fallback'));
+			}
+		});
+		hibpBox.appendChild(el('div', { class: 'vc-field vc-switch-field' }, [
+			el('label', { 'for': 'vc-health-hibp' }, [
+				hibpCheck,
+				document.createTextNode(' ' + S('Check passwords against HaveIBeenPwned breach data'))
+			])
+		]));
+		hibpBox.appendChild(el('p', { class: 'vc-auth__hint', text: S('Only the first 5 characters of each password\u2019s hash are sent; the password itself never leaves this device.') }));
+		var hibpBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Run breach check') });
+		var hibpOut = el('div', { class: 'vc-health-hibp-out' });
+		hibpBtn.addEventListener('click', async function () {
+			if (!hibpCheck.checked) {
+				announce(S('Turn on breach checking first — it is off by default to protect your privacy.'));
+				return;
+			}
+			while (hibpOut.firstChild) hibpOut.removeChild(hibpOut.firstChild);
+			hibpOut.appendChild(el('p', { class: 'vc-loading', 'aria-busy': 'true', role: 'status', text: S('Checking breach data…') }));
+			var flagged = [];
+			try {
+				for (var pw of report.uniquePasswords) {
+					var hex = await sha1Hex(pw);
+					var prefix = hex.slice(0, 5), suffix = hex.slice(5);
+					// k-anonymity: the request carries the prefix ONLY.
+					var res = await fetch('https://api.pwnedpasswords.com/range/' + prefix);
+					if (!res.ok) continue;
+					var textRes = await res.text();
+					var lines = textRes.split('\n');
+					for (var li = 0; li < lines.length; li++) {
+						var parts = lines[li].split(':');
+						if ((parts[0] || '').trim().toUpperCase() === suffix && parseInt(parts[1], 10) > 0) {
+							// never render the password itself — name the items that share it
+							var names = report.byPw[pw].map(function (r) {
+								return String((plainOf(r) || {}).title || r.itemId);
+							});
+							flagged.push({ count: parseInt(parts[1], 10), names: names });
+							break;
+						}
+					}
+				}
+			} catch (e) { /* network failure — show partial below */ }
+			while (hibpOut.firstChild) hibpOut.removeChild(hibpOut.firstChild);
+			if (!flagged.length) {
+				hibpOut.appendChild(el('p', { class: 'vc-callout vc-callout--success', text: S('No breached passwords found.') }));
+			} else {
+				var pl = el('ul', { class: 'vc-health-list' });
+				flagged.forEach(function (fl) {
+					pl.appendChild(el('li', { class: 'vc-health-row vc-health-row--hibp' }, [
+						el('span', { class: 'vc-health-title', text: fl.names.join(', ') }),
+						el('span', { class: 'vc-health-issue', text: Sf('This password appears in %s breach(es) — change it everywhere it is used.', [fmtNum(fl.count)]) })
+					]));
+				});
+				hibpOut.appendChild(pl);
+			}
+			announce(S('Breach check complete.'));
+		});
+		hibpBox.appendChild(hibpBtn);
+		hibpBox.appendChild(hibpOut);
+		body.appendChild(hibpBox);
 	}
 
 	/* ---------- boot ---------- */
@@ -3434,6 +3636,7 @@
 			'#passphrase': openChangePassphrase,
 			'#freeze': freezeVault,
 			'#handover': openDmsDialog,
+			'#health': openHealthDialog,
 		};
 		// Admin surfaces that configure the app itself, not vault contents —
 		// they must not require an unlocked VMK.
@@ -3442,11 +3645,14 @@
 		};
 		document.querySelectorAll('#app-navigation a.vc-nav__link').forEach(function (link) {
 			var href = link.getAttribute('href');
-			var action = vaultNavActions[href] || vaultNavNoUnlock[href];
+			// Hrefs render as full routes ('/apps/vaultcheck/#health') — the
+			// action maps key on the hash sentinel, so match on that suffix.
+			var hash = href && href.indexOf('#') >= 0 ? href.slice(href.indexOf('#')) : href;
+			var action = vaultNavActions[hash] || vaultNavNoUnlock[hash];
 			if (!action) return;
 			link.addEventListener('click', function (ev) {
 				ev.preventDefault();
-				if (!vaultNavNoUnlock[href] && !state.vmk) {
+				if (!vaultNavNoUnlock[hash] && !state.vmk) {
 					announce(S('Vault locked. Unlock to continue.'));
 					return;
 				}
