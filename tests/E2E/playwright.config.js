@@ -25,6 +25,15 @@ module.exports = defineConfig({
 		screenshot: 'only-on-failure',
 	},
 	projects: [
-		{ name: 'chromium', use: { ...devices['Desktop Chrome'] } },
+		{ name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: /capture-store-screenshots\.spec\.js/ },
+		{
+			name: 'chromium-store',
+			use: {
+				...devices['Desktop Chrome'],
+				viewport: { width: 1920, height: 1040 },
+				deviceScaleFactor: 1,
+			},
+			testMatch: /capture-store-screenshots\.spec\.js/,
+		},
 	],
 })
