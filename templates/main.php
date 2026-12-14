@@ -1,5 +1,8 @@
 <?php
 declare(strict_types=1);
+
+use OCA\VaultCheck\Service\IconCatalog;
+
 /** @var array $_ @var \OCP\IL10N $l */
 
 \OCP\Util::addScript('vaultcheck', 'common/l10n-boot');
@@ -107,6 +110,13 @@ require __DIR__ . '/common/page-start.php';
 		'Your items stay encrypted with the same vault key; only the passphrase changes.', 'Freeze vault', 'Freeze this vault?', 'Freezing blocks agent tokens, claim links and key handovers until you verify your key again. Item reads still work.',
 		'Freeze', 'Item saved.', 'Item deleted.', 'Vault created.',
 		'Vault unlocked.', 'Passphrase changed.', 'Vault frozen.', 'A vault already exists for your account.',
+		'Choose what kind of secret to store. Tap a card to open its form — nothing is saved until you tap Save item.',
+		'Username and password for a website or app', 'Free text, notes and one-time codes',
+		'Card number, expiry and security code', 'Name, email, phone and address',
+		'Public and private key pair', 'Key=value lines for your apps and CI',
+		'Show passphrase', 'Hide passphrase', 'Caps Lock is on.',
+		'Dashes and spaces are optional — we tidy the key for you.',
+		'Creating: %s.', 'e.g. XXXX-XXXX-XXXX-XXXX',
 		'No vault found. Create your vault to get started.', 'This item was changed on the server while you were editing. Reload the list and try again.', 'The vault key-derivation settings are too weak and were refused for your protection.', 'The required public key was not found.',
 		'You do not have permission to do that.', 'This item is too large to save.', 'Your vault item limit has been reached.', 'The request could not be processed. Please check your input.',
 		'Your vault is frozen. Verify your key to unfreeze it.', 'Key verification failed. Please try again.', 'The requested item was not found.', 'Network error. Please check your connection and try again.',
@@ -220,6 +230,7 @@ require __DIR__ . '/common/page-start.php';
 		'unlock_challenge_invalid' => 'Key verification failed. Please try again.',
 		'member_exists' => 'That user is already a member of this collection.',
 		'last_manager' => 'Promote another manager before removing or demoting the last one.',
+		'member_conflict' => 'This collection changed while you were working. Reload and try again.',
 		'key_version_conflict' => 'The collection key has changed. Reload and try again.',
 		'rotation_incomplete' => 'Key rotation is incomplete. Reload and try again.',
 		'wrap_not_ready' => 'The key handover has not arrived yet. Try again later.',
@@ -298,18 +309,42 @@ $vcStringsJson = json_encode(
 		<span><?php p($l->t('Loading your vault…')); ?></span>
 	</div>
 
+	<!--
+		Icon sprite for JS-built choice cards (new-item picker). Server-rendered
+		via the canonical IconCatalog so app-local JS never forks SVG paths;
+		templates stay inert (not displayed) and are cloned on demand.
+	-->
+	<template data-vc-icon="login"><?php print_unescaped(IconCatalog::render('lock')); ?></template>
+	<template data-vc-icon="note"><?php print_unescaped(IconCatalog::render('file-text')); ?></template>
+	<template data-vc-icon="card"><?php print_unescaped(IconCatalog::render('cards')); ?></template>
+	<template data-vc-icon="identity"><?php print_unescaped(IconCatalog::render('users')); ?></template>
+	<template data-vc-icon="sshkey"><?php print_unescaped(IconCatalog::render('license')); ?></template>
+	<template data-vc-icon="env"><?php print_unescaped(IconCatalog::render('clipboard-list')); ?></template>
+	<template data-vc-icon="chevron"><?php print_unescaped(IconCatalog::render('chevron-right')); ?></template>
+	<template data-vc-icon="review"><?php print_unescaped(IconCatalog::render('review')); ?></template>
+
 	<!-- Locked state: passphrase unlock + recovery-key alternative -->
 	<section id="vc-locked" class="vc-auth" hidden aria-labelledby="vc-locked-title">
 		<div class="vc-auth__card">
-			<h2 id="vc-locked-title"><?php p($l->t('Unlock your vault')); ?></h2>
+			<div class="vc-auth__head">
+				<span class="vc-auth__icon" aria-hidden="true"><?php print_unescaped(IconCatalog::render('lock', 'vc-icon vc-auth__icon-svg')); ?></span>
+				<h2 id="vc-locked-title"><?php p($l->t('Unlock your vault')); ?></h2>
+			</div>
 
 			<form id="vc-unlock-form" novalidate> <!-- form-rhythm:ok vc-auth card owns the rhythm -->
 				<p class="vc-auth__hint"><?php p($l->t('Enter your vault passphrase to unlock your items.')); ?></p>
 				<p class="vc-auth__error" id="vc-unlock-error" role="alert" hidden></p>
 				<div class="vc-field">
 					<label class="vc-label" for="vc-unlock-passphrase"><?php p($l->t('Vault passphrase')); ?></label>
-					<input class="vc-input" id="vc-unlock-passphrase" name="passphrase" type="password"
-						autocomplete="current-password" required />
+					<div class="vc-pass-wrap">
+						<input class="vc-input" id="vc-unlock-passphrase" name="passphrase" type="password"
+							autocomplete="current-password" required aria-describedby="vc-unlock-caps" />
+						<button type="button" class="vc-pass-toggle" id="vc-unlock-toggle" aria-pressed="false"
+							aria-controls="vc-unlock-passphrase" aria-label="<?php p($l->t('Show passphrase')); ?>">
+							<?php print_unescaped(IconCatalog::render('review', 'vc-icon vc-pass-toggle__icon')); ?>
+						</button>
+					</div>
+					<p class="vc-auth__caps" id="vc-unlock-caps" hidden><?php p($l->t('Caps Lock is on.')); ?></p>
 				</div>
 				<div class="vc-auth__actions">
 					<button type="submit" class="vc-btn vc-btn--primary vc-btn--large" id="vc-unlock-submit">
@@ -329,7 +364,9 @@ $vcStringsJson = json_encode(
 				<div class="vc-field">
 					<label class="vc-label" for="vc-unlock-recovery-key"><?php p($l->t('Recovery key')); ?></label>
 					<input class="vc-input" id="vc-unlock-recovery-key" name="recovery_key" type="text"
-						autocomplete="off" autocapitalize="characters" spellcheck="false" required />
+						autocomplete="off" autocapitalize="characters" spellcheck="false" required
+						placeholder="<?php p($l->t('e.g. XXXX-XXXX-XXXX-XXXX')); ?>" />
+					<p class="vc-auth__caps"><?php p($l->t('Dashes and spaces are optional — we tidy the key for you.')); ?></p>
 				</div>
 				<div class="vc-auth__actions">
 					<button type="submit" class="vc-btn vc-btn--primary vc-btn--large" id="vc-unlock-recovery-submit">
@@ -349,13 +386,23 @@ $vcStringsJson = json_encode(
 	<section id="vc-init" class="vc-auth" hidden aria-labelledby="vc-init-title">
 		<div class="vc-auth__card">
 			<form id="vc-init-form" novalidate> <!-- form-rhythm:ok vc-auth card owns the rhythm -->
-				<h2 id="vc-init-title"><?php p($l->t('Create your vault')); ?></h2>
+				<div class="vc-auth__head">
+					<span class="vc-auth__icon" aria-hidden="true"><?php print_unescaped(IconCatalog::render('shield', 'vc-icon vc-auth__icon-svg')); ?></span>
+					<h2 id="vc-init-title"><?php p($l->t('Create your vault')); ?></h2>
+				</div>
 				<p class="vc-auth__hint"><?php p($l->t('Choose a strong passphrase. You cannot recover your vault without it or your recovery key.')); ?></p>
 				<p class="vc-auth__error" id="vc-init-error" role="alert" hidden></p>
 				<div class="vc-field">
 					<label class="vc-label" for="vc-init-passphrase"><?php p($l->t('Passphrase')); ?></label>
-					<input class="vc-input" id="vc-init-passphrase" name="passphrase" type="password"
-						autocomplete="new-password" required aria-describedby="vc-meter-label" />
+					<div class="vc-pass-wrap">
+						<input class="vc-input" id="vc-init-passphrase" name="passphrase" type="password"
+							autocomplete="new-password" required aria-describedby="vc-meter-label vc-init-caps" />
+						<button type="button" class="vc-pass-toggle" id="vc-init-toggle" aria-pressed="false"
+							aria-controls="vc-init-passphrase" aria-label="<?php p($l->t('Show passphrase')); ?>">
+							<?php print_unescaped(IconCatalog::render('review', 'vc-icon vc-pass-toggle__icon')); ?>
+						</button>
+					</div>
+					<p class="vc-auth__caps" id="vc-init-caps" hidden><?php p($l->t('Caps Lock is on.')); ?></p>
 					<div class="vc-meter">
 						<span class="vc-meter__label" id="vc-meter-label"><?php p($l->t('Strength: %s', [''])); ?></span>
 						<div class="vc-meter__track" id="vc-meter" role="meter"
@@ -369,8 +416,14 @@ $vcStringsJson = json_encode(
 				</div>
 				<div class="vc-field">
 					<label class="vc-label" for="vc-init-passphrase-confirm"><?php p($l->t('Repeat passphrase')); ?></label>
-					<input class="vc-input" id="vc-init-passphrase-confirm" name="passphrase_confirm" type="password"
-						autocomplete="new-password" required />
+					<div class="vc-pass-wrap">
+						<input class="vc-input" id="vc-init-passphrase-confirm" name="passphrase_confirm" type="password"
+							autocomplete="new-password" required />
+						<button type="button" class="vc-pass-toggle" id="vc-init-confirm-toggle" aria-pressed="false"
+							aria-controls="vc-init-passphrase-confirm" aria-label="<?php p($l->t('Show passphrase')); ?>">
+							<?php print_unescaped(IconCatalog::render('review', 'vc-icon vc-pass-toggle__icon')); ?>
+						</button>
+					</div>
 				</div>
 				<div class="vc-auth__actions">
 					<button type="submit" class="vc-btn vc-btn--primary vc-btn--large" id="vc-init-submit">
@@ -380,7 +433,10 @@ $vcStringsJson = json_encode(
 			</form>
 
 			<div id="vc-init-recovery" hidden>
-				<h2 id="vc-init-recovery-title"><?php p($l->t('Save your recovery key')); ?></h2>
+				<div class="vc-auth__head">
+					<span class="vc-auth__icon" aria-hidden="true"><?php print_unescaped(IconCatalog::render('license', 'vc-icon vc-auth__icon-svg')); ?></span>
+					<h2 id="vc-init-recovery-title"><?php p($l->t('Save your recovery key')); ?></h2>
+				</div>
 				<div class="vc-recovery">
 					<div class="vc-recovery__groups" id="vc-recovery-groups" role="group"
 						aria-label="<?php p($l->t('Recovery key')); ?>"></div>

@@ -898,3 +898,249 @@
 	background: transparent;
 }
 
+/* ---------- dialog & auth upgrade (2026-12-14 picker/unlock sweep) ----------
+   App-local layer loaded AFTER the synced pack, so it upgrades every
+   vc-dialog (confirm/input/editor/feature) without forking synced files.
+   Tokens only; primary/large actions get the 48-56px giant-target recipe. */
+
+/* Shared chrome: softer giant card, calmer hairlines, roomier title. */
+dialog.vc-dialog {
+	padding: var(--vc-space-6);
+	box-shadow: var(--vc-shadow-lg);
+}
+.vc-dialog__head {
+	border-bottom: 1px solid var(--vc-border);
+	padding-block-end: var(--vc-space-4);
+}
+.vc-dialog__title {
+	margin: 0;
+	font-size: var(--vc-fs-xl);
+	line-height: var(--vc-line-tight);
+}
+.vc-dialog__close {
+	border-radius: var(--vc-radius-pill);
+	background: var(--vc-bg-soft);
+}
+.vc-dialog__lead,
+.vc-dialog__text {
+	font-size: var(--vc-fs-md);
+	line-height: var(--vc-line-base);
+	color: var(--vc-muted-on-tint);
+}
+.vc-dialog__lead {
+	margin: 0 0 var(--vc-space-4);
+}
+/* Footer: one obvious primary, never a 36px afterthought. */
+.vc-dialog__actions .vc-btn {
+	min-height: var(--vc-touch-lg, 48px);
+	padding-inline: var(--vc-space-5);
+}
+.vc-dialog__actions .vc-btn--primary,
+.vc-dialog__actions .vc-btn--danger {
+	min-height: calc(var(--vc-touch) + var(--vc-space-2));
+}
+.vc-dialog__actions .vc-btn--secondary {
+	background: transparent;
+}
+/* Editor helper actions (generate / import / add variable): full-width
+   48px rows inside dialogs — one giant obvious tap, not a small chip. */
+.vc-dialog .vc-gen-row .vc-btn {
+	width: 100%;
+	min-height: var(--vc-touch-lg, 48px);
+	justify-content: center;
+}
+
+/* New-item picker: action cards (§3.3.1 — each card FIRES the editor,
+   no dead submit step). Whole card is the target; icon well + title +
+   one-line hint + chevron. Title stays the accessible name (aria-label
+   on the button, hint via aria-describedby) so exact-name journeys hold. */
+.vc-type-picker__lead {
+	margin: 0 0 var(--vc-space-4);
+	color: var(--vc-muted-on-tint);
+	line-height: var(--vc-line-base);
+}
+.vc-type-grid {
+	display: grid;
+	grid-template-columns: 1fr;
+	gap: var(--vc-space-3);
+}
+@media (min-width: 520px) {
+	.vc-type-grid { grid-template-columns: 1fr 1fr; }
+}
+.vc-type-card {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-3);
+	width: 100%;
+	min-height: calc(var(--vc-touch) + var(--vc-space-4));
+	margin: 0;
+	padding: var(--vc-space-4);
+	border: 2px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-lg);
+	background: var(--vc-bg-card);
+	color: var(--vc-text);
+	text-align: start;
+	cursor: pointer;
+	box-sizing: border-box;
+}
+.vc-type-card:hover {
+	border-color: var(--color-primary-element);
+	background: color-mix(in srgb, var(--color-primary-element) 6%, var(--vc-bg-card));
+}
+.vc-type-card:active { transform: translateY(1px); }
+.vc-type-card:focus-visible {
+	outline: 3px solid var(--color-primary-element);
+	outline-offset: 2px;
+}
+.vc-type-card__icon {
+	display: grid;
+	place-items: center;
+	flex: 0 0 auto;
+	width: var(--vc-space-7, 48px);
+	height: var(--vc-space-7, 48px);
+	border-radius: var(--vc-radius-md);
+	background: color-mix(in srgb, var(--color-primary-element) 12%, var(--vc-bg-card));
+	color: var(--color-primary-element);
+}
+.vc-type-card__icon .vc-icon {
+	width: var(--vc-space-5, 24px);
+	height: var(--vc-space-5, 24px);
+}
+.vc-type-card__copy {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.vc-type-card__title {
+	font-size: var(--vc-fs-lg);
+	font-weight: 700;
+	line-height: var(--vc-line-tight);
+}
+.vc-type-card__hint {
+	font-size: var(--vc-fs-sm);
+	line-height: var(--vc-line-base);
+	color: var(--vc-muted-on-tint);
+}
+.vc-type-card__chevron {
+	flex: 0 0 auto;
+	color: var(--vc-muted);
+}
+.vc-type-card__chevron .vc-icon {
+	width: var(--vc-icon-md, 18px);
+	height: var(--vc-icon-md, 18px);
+}
+
+/* Auth surfaces (unlock / init): icon-well headline, giant full-width CTA,
+   show/hide passphrase inside the field, honest Caps-Lock + format hints. */
+.vc-auth__card {
+	box-shadow: var(--vc-shadow-md);
+	padding: var(--vc-space-6);
+}
+.vc-auth__head {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-4);
+	margin-block-end: var(--vc-space-4);
+}
+.vc-auth__head h2,
+#vc-init-recovery .vc-auth__head h2 {
+	margin: 0;
+}
+.vc-auth__icon {
+	display: grid;
+	place-items: center;
+	flex: 0 0 auto;
+	width: var(--vc-space-7, 48px);
+	height: var(--vc-space-7, 48px);
+	border-radius: var(--vc-radius-md);
+	background: color-mix(in srgb, var(--color-primary-element) 12%, var(--vc-bg-card));
+	color: var(--color-primary-element);
+}
+.vc-auth__icon-svg {
+	width: var(--vc-space-5, 24px);
+	height: var(--vc-space-5, 24px);
+}
+.vc-auth .vc-auth__actions .vc-btn {
+	width: 100%;
+	justify-content: center;
+}
+.vc-auth__switch .vc-btn {
+	width: 100%;
+	min-height: var(--vc-touch-lg, 48px);
+	justify-content: center;
+}
+.vc-auth__caps {
+	margin: var(--vc-space-2) 0 0;
+	font-size: var(--vc-fs-sm);
+	color: var(--vc-muted-on-tint);
+}
+.vc-pass-wrap {
+	position: relative;
+}
+.vc-pass-wrap .vc-input {
+	padding-inline-end: calc(var(--vc-touch) + var(--vc-space-3));
+}
+.vc-pass-toggle {
+	position: absolute;
+	inset-inline-end: var(--vc-space-1);
+	top: 50%;
+	transform: translateY(-50%);
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	min-width: var(--vc-touch, 44px);
+	min-height: var(--vc-touch, 44px);
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: var(--vc-radius-sm);
+	background: transparent;
+	color: var(--vc-muted-on-tint);
+	cursor: pointer;
+}
+.vc-pass-toggle:hover {
+	background: var(--vc-bg-soft);
+	color: var(--vc-text);
+}
+.vc-pass-toggle:focus-visible {
+	outline: 3px solid var(--color-primary-element);
+	outline-offset: -2px;
+}
+.vc-pass-toggle__icon {
+	width: var(--vc-space-5, 24px);
+	height: var(--vc-space-5, 24px);
+}
+/* Choice rows in dialogs (Share move/copy radios, HIBP + backup + link
+   passphrase checkboxes): the whole label row is the ≥48px target — the
+   native control alone is a 19px dead end for touch. The control itself
+   grows to 24px so the choice reads at a glance. */
+.vc-dialog label:has(> input[type="radio"]),
+.vc-dialog label:has(> input[type="checkbox"]) {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-3);
+	min-height: var(--vc-touch-lg, 48px);
+	padding-block: var(--vc-space-2);
+	cursor: pointer;
+}
+/* Same :is() roots as the pack rule (20px) — loaded after it, this wins
+   the specificity tie with the larger native control. */
+:is(#content.app-vaultcheck #app-content, .vc-dialog) input[type="radio"],
+:is(#content.app-vaultcheck #app-content, .vc-dialog) input[type="checkbox"]:not(.vc-switch-field__input) {
+	width: var(--vc-space-5, 24px);
+	height: var(--vc-space-5, 24px);
+	min-width: var(--vc-space-5, 24px);
+	min-height: var(--vc-space-5, 24px);
+	flex: 0 0 auto;
+}
+@media (prefers-reduced-motion: reduce) {
+	.vc-type-card:active { transform: none; }
+}
+@media (forced-colors: active) {
+	.vc-type-card,
+	.vc-auth__card { border-color: ButtonBorder; }
+	.vc-type-card__icon,
+	.vc-auth__icon { border: 1px solid ButtonBorder; }
+}
+

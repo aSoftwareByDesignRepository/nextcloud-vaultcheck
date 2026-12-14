@@ -394,8 +394,8 @@
 		VC.openDialog({
 			title: S('Trusted handover'),
 			body: body,
-			submitLabel: S('Done'),
-			cancelLabel: S('Close'),
+			hideSubmit: true,
+			cancelLabel: S('Done'),
 			noDirtyGuard: true,
 			wide: true
 		});
@@ -754,8 +754,8 @@
 		var dialogApi = VC.openDialog({
 			title: S('Vault health'),
 			body: body,
-			submitLabel: S('Done'),
-			cancelLabel: S('Close'),
+			hideSubmit: true,
+			cancelLabel: S('Done'),
 			noDirtyGuard: true,
 			wide: true
 		});
@@ -929,6 +929,30 @@
 			identity: 'Identity', sshkey: 'SSH key', env: 'Environment variables'
 		};
 		return S(map[type] || 'Login');
+	}
+	/* New-item picker meta: one-line hint + IconCatalog sprite name per type
+	   (templates/main.php renders <template data-vc-icon> from the catalog —
+	   JS clones, never forks, SVG paths). The button's accessible name stays
+	   the bare type label (aria-label) with the hint as its description, so
+	   exact-name journeys ('Login', 'SSH key', …) keep working while screen
+	   readers still announce what each card stores. */
+	function typeMeta(type) {
+		var map = {
+			login: { icon: 'login', hint: 'Username and password for a website or app' },
+			note: { icon: 'note', hint: 'Free text, notes and one-time codes' },
+			card: { icon: 'card', hint: 'Card number, expiry and security code' },
+			identity: { icon: 'identity', hint: 'Name, email, phone and address' },
+			sshkey: { icon: 'sshkey', hint: 'Public and private key pair' },
+			env: { icon: 'env', hint: 'Key=value lines for your apps and CI' }
+		};
+		return map[type] || map.login;
+	}
+	function iconClone(name) {
+		var tpl = document.querySelector('template[data-vc-icon="' + name + '"]');
+		if (tpl && tpl.content && tpl.content.firstElementChild) {
+			return tpl.content.firstElementChild.cloneNode(true);
+		}
+		return null;
 	}
 	function fmtDateTime(iso) {
 		if (!iso) return '';
@@ -1276,10 +1300,17 @@
 			class: 'vc-input', id: 'vc-reauth-pass', name: 'passphrase',
 			type: 'password', autocomplete: 'current-password', required: 'required'
 		});
+		var toggle = el('button', {
+			type: 'button', class: 'vc-pass-toggle', id: 'vc-reauth-toggle',
+			'aria-label': S('Show passphrase'), 'aria-pressed': 'false'
+		});
+		var eye = typeof iconClone === 'function' ? iconClone('review') : null;
+		if (eye) toggle.appendChild(el('span', { class: 'vc-pass-toggle__icon', 'aria-hidden': 'true' }, [eye]));
 		var body = el('div', { class: 'vc-form' }, [
 			el('div', { class: 'vc-field' }, [
 				el('label', { class: 'vc-label', 'for': 'vc-reauth-pass', text: S('Current passphrase') }),
-				input
+				el('div', { class: 'vc-pass-wrap' }, [input, toggle]),
+				el('p', { class: 'vc-auth__caps', id: 'vc-reauth-caps', hidden: 'hidden', text: S('Caps Lock is on.') })
 			])
 		]);
 		VC.openDialog({
@@ -1288,6 +1319,10 @@
 			submitLabel: S('Reveal'),
 			cancelLabel: S('Cancel'),
 			noDirtyGuard: true,
+			onOpen: function () {
+				bindPassToggle('vc-reauth-toggle', 'vc-reauth-pass');
+				bindCapsLock('vc-reauth-pass', 'vc-reauth-caps');
+			},
 			onSubmit: async function (fd) {
 				var entered = String(fd.get('passphrase') || '');
 				var res = null;
@@ -1433,7 +1468,7 @@
 			manageBtn.addEventListener('click', function () { openManageDialog(rec.collectionId); });
 			actionBtns.push(manageBtn);
 		}
-		if (coll && coll.rotationPending && coll.ck && roleRank(coll.role) >= 2) {
+		if (coll && coll.rotationPending && coll.ck && roleRank(coll.role) >= 3) {
 			var rotBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Rotate collection key') });
 			rotBtn.addEventListener('click', function () {
 				rotateCollection(coll.id).then(function () { selectItem(rec.itemId, state.lastRowEl); })
@@ -1655,6 +1690,12 @@
 		var body = el('div', {});
 		var titleF = textField('vc-ed-title', S('Title'), p.title || '');
 		titleF.input.required = true;
+		if (!existingRec) {
+			body.appendChild(el('p', {
+				class: 'vc-dialog__lead',
+				text: Sf('Creating: %s.', [typeLabel(type)])
+			}));
+		}
 		body.appendChild(titleF.node);
 		var fields = {};
 		function keep(name, f) { fields[name] = f; body.appendChild(f.node); return f; }
@@ -1694,8 +1735,18 @@
 			keep('body', areaField('vc-ed-body', S('Body'), p.body || ''));
 		} else if (type === 'card') {
 			keep('holder', textField('vc-ed-holder', S('Card holder'), p.holder || ''));
-			keep('number', textField('vc-ed-number', S('Card number'), p.number || '', { inputmode: 'numeric' }));
-			keep('expiry', textField('vc-ed-expiry', S('Expiry (MM/YY)'), p.expiry || '', { placeholder: 'MM/YY' }));
+			var numF = keep('number', textField('vc-ed-number', S('Card number'), p.number || '', { inputmode: 'numeric' }));
+			/* Forgiving auto-format: digits only, grouped in 4s as you type —
+			   pasted numbers with spaces/dashes tidy themselves. */
+			numF.input.addEventListener('input', function () {
+				var d = numF.input.value.replace(/\D/g, '').slice(0, 19);
+				numF.input.value = d.replace(/(.{4})/g, '$1 ').trim();
+			});
+			var expF = keep('expiry', textField('vc-ed-expiry', S('Expiry (MM/YY)'), p.expiry || '', { placeholder: 'MM/YY', inputmode: 'numeric' }));
+			expF.input.addEventListener('input', function () {
+				var d = expF.input.value.replace(/\D/g, '').slice(0, 4);
+				expF.input.value = d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
+			});
 			var cvv = keep('cvv', textField('vc-ed-cvv', S('Security code (CVV)'), p.cvv || '', { type: 'password', inputmode: 'numeric' }));
 			var genPin = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Generate PIN') });
 			genPin.addEventListener('click', function () {
@@ -1713,7 +1764,7 @@
 		} else if (type === 'sshkey') {
 			keep('public_key', areaField('vc-ed-public', S('Public key'), p.public_key || '', { rows: '3', spellcheck: 'false' }));
 			keep('private_key', areaField('vc-ed-private', S('Private key'), p.private_key || '', { rows: '6', spellcheck: 'false' }));
-			keepAdv('fingerprint', textField('vc-ed-fingerprint', S('Fingerprint'), p.fingerprint || '', { spellcheck: 'false' }));
+			keep('fingerprint', textField('vc-ed-fingerprint', S('Fingerprint'), p.fingerprint || '', { spellcheck: 'false' }));
 		} else if (type === 'env') {
 			var envBox = el('div', { id: 'vc-ed-env-rows' });
 			(p.variables || []).forEach(function (v) { addEnvRow(envBox, v.key || '', v.value || ''); });
@@ -1897,21 +1948,71 @@
 	}
 	function openNewItem() {
 		if (!state.vmk) { announce(errText('session_expired')); return; }
-		var list = el('div', { class: 'vc-gen-row' });
+		/* Action cards (§3.3.1): each card FIRES the editor directly — one
+		   click from the vault to the form. The old picker shipped a dead
+		   "Add item" submit that closed the dialog creating nothing; the
+		   picker is now hideSubmit with Cancel as the only exit besides a
+		   card (or Escape/×). Nothing is saved until Save item in the editor. */
+		var wrap = el('div', {});
+		wrap.appendChild(el('p', {
+			class: 'vc-type-picker__lead',
+			text: S('Choose what kind of secret to store. Tap a card to open its form — nothing is saved until you tap Save item.')
+		}));
+		var grid = el('div', { class: 'vc-type-grid', role: 'group', 'aria-label': S('New item') });
 		var picker = null;
-		['login', 'note', 'card', 'identity', 'sshkey', 'env'].forEach(function (t) {
-			var btn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: typeLabel(t) });
+		['login', 'note', 'card', 'identity', 'sshkey', 'env'].forEach(function (t, idx) {
+			var meta = typeMeta(t);
+			var hintId = 'vc-type-hint-' + t;
+			var btn = el('button', {
+				type: 'button', class: 'vc-type-card',
+				'aria-label': typeLabel(t), 'aria-describedby': hintId, 'data-vc-type': t
+			});
+			var iconWell = el('span', { class: 'vc-type-card__icon', 'aria-hidden': 'true' });
+			var svg = iconClone(meta.icon);
+			if (svg) iconWell.appendChild(svg);
+			var title = el('span', { class: 'vc-type-card__title', text: typeLabel(t) });
+			var hint = el('span', { class: 'vc-type-card__hint', id: hintId, text: S(meta.hint) });
+			var copy = el('span', { class: 'vc-type-card__copy' }, [title, hint]);
+			var chev = el('span', { class: 'vc-type-card__chevron', 'aria-hidden': 'true' });
+			var chevSvg = iconClone('chevron');
+			if (chevSvg) chev.appendChild(chevSvg);
+			btn.appendChild(iconWell); btn.appendChild(copy); btn.appendChild(chev);
 			btn.addEventListener('click', function () {
 				if (picker) picker.close();
 				openEditor(t, null);
 			});
-			list.appendChild(btn);
+			grid.appendChild(btn);
 		});
+		/* Arrow-key roving across the card grid (mirrors the visual rows):
+		   Tab still walks every card; arrows jump by row/column. */
+		grid.addEventListener('keydown', function (ev) {
+			var cards = Array.prototype.slice.call(grid.querySelectorAll('.vc-type-card'));
+			var idx = cards.indexOf(document.activeElement);
+			if (idx < 0) return;
+			var cols = 1;
+			try {
+				var colsCss = window.getComputedStyle(grid).gridTemplateColumns || '';
+				cols = Math.max(1, colsCss.split(' ').filter(Boolean).length);
+			} catch (e) { cols = 1; }
+			var next = null;
+			if (ev.key === 'ArrowRight') next = idx + 1;
+			else if (ev.key === 'ArrowLeft') next = idx - 1;
+			else if (ev.key === 'ArrowDown') next = idx + cols;
+			else if (ev.key === 'ArrowUp') next = idx - cols;
+			else if (ev.key === 'Home') next = 0;
+			else if (ev.key === 'End') next = cards.length - 1;
+			else return;
+			ev.preventDefault();
+			if (next >= 0 && next < cards.length) cards[next].focus();
+		});
+		wrap.appendChild(grid);
 		picker = VC.openDialog({
 			title: S('New item'),
-			body: list,
-			submitLabel: S('Add item'),
-			cancelLabel: S('Cancel')
+			body: wrap,
+			wide: true,
+			hideSubmit: true,
+			cancelLabel: S('Cancel'),
+			noDirtyGuard: true
 		});
 		state.editorApi = picker;
 		picker.dialog.addEventListener('close', function () {
@@ -2021,10 +2122,12 @@
 				}
 			}
 		}
-		// Mandatory rotation after a removal (VC-09): the next editor
+		// Mandatory rotation after a removal (VC-09): the next manager
 		// session holding the old CK re-seals everything under a fresh key.
+		// (Rotate is manager-only server-side; editors see the pending
+		// state but cannot re-seal — same gate as Manage members.)
 		for (var c3 of state.collections.values()) {
-			if (c3.rotationPending && c3.status === 'active' && c3.ck && roleRank(c3.role) >= 2) {
+			if (c3.rotationPending && c3.status === 'active' && c3.ck && roleRank(c3.role) >= 3) {
 				try { await rotateCollection(c3.id); }
 				catch (e) { /* manual ceremony stays available in the UI */ }
 			}
@@ -2278,7 +2381,7 @@
 					mb.addEventListener('click', function () { openManageDialog(coll.id); });
 					row.appendChild(mb);
 				}
-				if (coll.rotationPending && coll.ck && roleRank(coll.role) >= 2) {
+				if (coll.rotationPending && coll.ck && roleRank(coll.role) >= 3) {
 					var rb = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Rotate collection key') });
 					rb.addEventListener('click', function () {
 						rotateCollection(coll.id).then(renderRows).catch(function (e) { reportError(e); });
@@ -2310,8 +2413,7 @@
 		body.appendChild(el('div', { class: 'vc-gen-row' }, [createBtn]));
 		VC.openDialog({
 			title: S('Shared collections'), body: body,
-			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true,
-			onSubmit: async function () {}
+			hideSubmit: true, cancelLabel: S('Done'), noDirtyGuard: true
 		});
 	}
 	async function openManageDialog(collectionId) {
@@ -2634,8 +2736,7 @@
 		var body = el('div', {});
 		VC.openDialog({
 			title: S('Activity'), body: body,
-			submitLabel: S('Close'), cancelLabel: S('Cancel'), noDirtyGuard: true, wide: true,
-			onSubmit: async function () {}
+			hideSubmit: true, cancelLabel: S('Close'), noDirtyGuard: true, wide: true
 		});
 		api('/collections/' + coll.id + '/audit').then(function (res) {
 			var rows = (res && res.activity) || [];
@@ -2796,8 +2897,7 @@
 		var body = el('div', {});
 		VC.openDialog({
 			title: S('Item history'), body: body,
-			submitLabel: S('Close'), cancelLabel: S('Cancel'), noDirtyGuard: true, wide: true,
-			onSubmit: async function () {}
+			hideSubmit: true, cancelLabel: S('Close'), noDirtyGuard: true, wide: true
 		});
 		var zoneKey = zoneKeyOf(rec);
 		var coll = rec.collectionId ? state.collections.get(rec.collectionId) : null;
@@ -3163,6 +3263,31 @@
 	}
 
 	/* ---------- unlock forms ---------- */
+	/* Show/hide passphrase toggles for the auth surfaces: a mistyped,
+	   invisible passphrase is the #1 unlock dead end — one 44px tap makes
+	   it visible, aria-pressed + label track the state for AT users. */
+	function bindPassToggle(btnId, inputId) {
+		var btn = $(btnId); var input = $(inputId);
+		if (!btn || !input) return;
+		btn.addEventListener('click', function () {
+			var show = input.type === 'password';
+			input.type = show ? 'text' : 'password';
+			btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+			btn.setAttribute('aria-label', show ? S('Hide passphrase') : S('Show passphrase'));
+			input.focus();
+		});
+	}
+	function bindCapsLock(inputId, capsId) {
+		var input = $(inputId); var caps = $(capsId);
+		if (!input || !caps) return;
+		function probe(ev) {
+			try { caps.hidden = !(ev.getModifierState && ev.getModifierState('CapsLock')); }
+			catch (e) { caps.hidden = true; }
+		}
+		input.addEventListener('keydown', probe);
+		input.addEventListener('keyup', probe);
+		input.addEventListener('blur', function () { caps.hidden = true; });
+	}
 	function switchUnlockForm(toRecovery) {
 		$('vc-unlock-form').hidden = toRecovery;
 		$('vc-unlock-recovery-form').hidden = !toRecovery;
@@ -3316,7 +3441,7 @@
 		VC.openDialog({
 			title: S('Link ready'), noDirtyGuard: true,
 			body: el('div', {}, children),
-			submitLabel: S('Done'), cancelLabel: S('Close')
+			hideSubmit: true, cancelLabel: S('Done')
 		});
 	}
 	async function createClaim(params, fragment, pass) {
@@ -3476,7 +3601,7 @@
 		]);
 		VC.openDialog({
 			title: S('One-time links'), body: body, wide: true,
-			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true,
+			hideSubmit: true, cancelLabel: S('Done'), noDirtyGuard: true,
 			onOpen: function (api2) {
 				renderLinksPanel(api2).catch(function (e) {
 					var st = $('vc-links-status');
@@ -3664,13 +3789,14 @@
 			el('span', { class: 'vc-label', text: S('What the agent may see') })
 		]);
 		fieldNames.forEach(function (name) {
-			var sel = el('select', { class: 'vc-select', 'data-agent-field': name });
+			var fieldId = 'vc-ag-field-' + name.replace(/[^A-Za-z0-9_-]/g, '-');
+			var sel = el('select', { class: 'vc-select', id: fieldId, 'data-agent-field': name });
 			var def = name === 'password' ? 'inject-only' : (name === 'notes' ? 'deny' : 'expose');
 			AGENT_FIELD_CHOICES.forEach(function (opt) {
 				sel.appendChild(el('option', { value: opt[0], text: S(opt[1]), selected: opt[0] === def ? 'selected' : null }));
 			});
 			fieldRows.appendChild(el('div', { class: 'vc-secret__row' }, [
-				el('span', { class: 'vc-detail-field__label', text: name }), sel
+				el('label', { class: 'vc-detail-field__label', 'for': fieldId, text: name }), sel
 			]));
 		});
 		var injectInput = el('textarea', {
@@ -3752,7 +3878,7 @@
 		]);
 		VC.openDialog({
 			title: S('Agent access'), body: body,
-			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true,
+			hideSubmit: true, cancelLabel: S('Done'), noDirtyGuard: true,
 			onOpen: function (api2) {
 				renderAgentsPanel(api2).catch(function (e) {
 					var st = $('vc-agents-status');
@@ -3933,6 +4059,26 @@
 		$('vc-switch-to-passphrase').addEventListener('click', function () { switchUnlockForm(false); });
 		$('vc-init-form').addEventListener('submit', startInit);
 		$('vc-init-passphrase').addEventListener('input', updateMeter);
+		bindPassToggle('vc-unlock-toggle', 'vc-unlock-passphrase');
+		bindPassToggle('vc-init-toggle', 'vc-init-passphrase');
+		bindPassToggle('vc-init-confirm-toggle', 'vc-init-passphrase-confirm');
+		bindCapsLock('vc-unlock-passphrase', 'vc-unlock-caps');
+		bindCapsLock('vc-init-passphrase', 'vc-init-caps');
+		/* Forgiving recovery key: uppercase, strip everything but A-Z0-9,
+		   regroup in 4s with dashes as you type or paste. */
+		var recKey = $('vc-unlock-recovery-key');
+		if (recKey) {
+			recKey.addEventListener('input', function () {
+				var clean = recKey.value.toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 32);
+				recKey.value = clean.replace(/(.{4})/g, '$1-').replace(/-$/, '');
+			});
+		}
+		var recGroup = $('vc-recovery-confirm-input');
+		if (recGroup) {
+			recGroup.addEventListener('input', function () {
+				recGroup.value = recGroup.value.toUpperCase().replace(/[^A-Z0-9]/g, '');
+			});
+		}
 		$('vc-recovery-copy').addEventListener('click', function () {
 			if (!state.pendingInit) return;
 			copyText(state.pendingInit.recoveryDisplay, 'Recovery key copied.').catch(function (e) { reportError(e); });
