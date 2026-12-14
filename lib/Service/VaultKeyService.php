@@ -43,6 +43,8 @@ use OCP\ISession;
 class VaultKeyService
 {
 	public const OP_UNLOCK = 'unlock';
+	/** VC-19: same unseal primitive, separate op label — a response minted for one op never verifies for the other. */
+	public const OP_ALIVE = 'alive';
 	public const ENVELOPE_ALG = 'xchacha20poly1305-ietf';
 	public const SEAL_ALG = 'x25519-seal';
 	public const KDF_FLOOR_M = 19456;
@@ -71,6 +73,7 @@ class VaultKeyService
 		private readonly UnlockMapper $unlocks,
 		private readonly AuditService $audit,
 		private readonly ?ISession $session = null,
+		private readonly ?\Closure $aliveHook = null,
 	) {
 	}
 
@@ -149,16 +152,19 @@ class VaultKeyService
 	 * material: 48 B = 32 B key + 16 B tag) or within
 	 * [MIN_CIPHER_BYTES, MAX_CIPHER_BYTES] by default.
 	 *
+	 * $maxCipherBytes raises the default upper bound only (file payloads,
+	 * VC-12 ≤2 MiB); the lower bound stays MIN_CIPHER_BYTES.
+	 *
 	 * @throws VaultException validation_failed (422)
 	 */
-	public static function assertValidEnvelope(string $json, string $field, ?int $exactCipherBytes = null): void
+	public static function assertValidEnvelope(string $json, string $field, ?int $exactCipherBytes = null, ?int $maxCipherBytes = null, ?int $maxEnvelopeBytes = null): void
 	{
 		$fail = static fn (): VaultException => new VaultException(
 			'validation_failed',
 			'Invalid envelope for ' . $field,
 			422,
 		);
-		if (strlen($json) > self::MAX_ENVELOPE_BYTES) {
+		if (strlen($json) > ($maxEnvelopeBytes ?? self::MAX_ENVELOPE_BYTES)) {
 			throw $fail();
 		}
 		$env = json_decode($json, true);
@@ -190,7 +196,7 @@ class VaultKeyService
 			if ($cipherLen !== $exactCipherBytes) {
 				throw $fail();
 			}
-		} elseif ($cipherLen < self::MIN_CIPHER_BYTES || $cipherLen > self::MAX_CIPHER_BYTES) {
+		} elseif ($cipherLen < self::MIN_CIPHER_BYTES || $cipherLen > ($maxCipherBytes ?? self::MAX_CIPHER_BYTES)) {
 			throw $fail();
 		}
 	}
@@ -560,6 +566,26 @@ class VaultKeyService
 	 */
 	public function issueUnlockChallenge(string $uid, string $sessionId): array
 	{
+		return $this->issueChallenge($uid, $sessionId, self::OP_UNLOCK);
+	}
+
+	/**
+	 * VC-19 alive check-in challenge — identical primitive to unlock,
+	 * but the sealed payload + stored row carry op 'alive' so the
+	 * response cannot be spent as an unlock (and vice versa).
+	 *
+	 * @return array{sealed:string,op:string,expires_at:string}
+	 */
+	public function issueAliveChallenge(string $uid, string $sessionId): array
+	{
+		return $this->issueChallenge($uid, $sessionId, self::OP_ALIVE);
+	}
+
+	/**
+	 * @return array{sealed:string,op:string,expires_at:string}
+	 */
+	private function issueChallenge(string $uid, string $sessionId, string $op): array
+	{
 		$vault = $this->requireVault($uid);
 		$pubkeyRaw = self::decodeB64($vault->getPubkey());
 		if ($pubkeyRaw === null || strlen($pubkeyRaw) !== SODIUM_CRYPTO_BOX_PUBLICKEYBYTES) {
@@ -567,7 +593,7 @@ class VaultKeyService
 		}
 		$nonceRaw = random_bytes(32);
 		$payload = json_encode([
-			'op' => self::OP_UNLOCK,
+			'op' => $op,
 			'nonce' => base64_encode($nonceRaw),
 		], JSON_THROW_ON_ERROR);
 		$sealedRaw = sodium_crypto_box_seal($payload, $pubkeyRaw);
@@ -582,7 +608,7 @@ class VaultKeyService
 		$challenge = new UnlockEntity();
 		$challenge->setUid($uid);
 		$challenge->setSessionHash(hash('sha256', $sessionId));
-		$challenge->setOp(self::OP_UNLOCK);
+		$challenge->setOp($op);
 		$challenge->setNonceHash(hash('sha256', $nonceRaw));
 		$challenge->setExpiresAt($expires);
 		$challenge->setCreatedAt($now);
@@ -590,7 +616,7 @@ class VaultKeyService
 
 		return [
 			'sealed' => $envelope,
-			'op' => self::OP_UNLOCK,
+			'op' => $op,
 			'expires_at' => $expires->format(DATE_ATOM),
 		];
 	}
@@ -606,9 +632,55 @@ class VaultKeyService
 	public function verifyUnlock(string $uid, string $sessionId, string $op, string $nonceB64, ?string $ip): array
 	{
 		$vault = $this->requireVault($uid);
+		$challenge = $this->consumeVerifiedChallenge($uid, $sessionId, $op, $nonceB64, self::OP_UNLOCK);
+		$nonceHash = $challenge->getNonceHash();
+
+		$this->markKeyVerified($uid, $sessionId, $nonceHash);
+		$wasLocked = $vault->getLockdownAt() !== null;
+		if ($wasLocked) {
+			$expectedVersion = (int)$vault->getVersion();
+			$vault->setLockdownAt(null);
+			$vault->setVersion($expectedVersion + 1);
+			$vault->setUpdatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
+			$this->persistCas($vault, $expectedVersion);
+		}
+		$this->audit->record($uid, 'vault_unlock', null, $ip);
+		// A successful unseal IS key-possession proof — it feeds the
+		// dead man's switch timer (VC-19 alive source).
+		$this->touchAlive($uid);
+		return ['ok' => true, 'locked_down' => $vault->getLockdownAt() !== null];
+	}
+
+	/**
+	 * VC-19 alive check-in: verify an op='alive' unseal response and
+	 * refresh the owner's last_alive_at via the injected hook. Unlike
+	 * verifyUnlock this does NOT mark the session key-verified and
+	 * does NOT clear a lockdown — the alive proof is not an unlock.
+	 *
+	 * @return array{ok:true}
+	 */
+	public function verifyAlive(string $uid, string $sessionId, string $op, string $nonceB64, ?string $ip): array
+	{
+		$this->requireVault($uid);
+		$this->consumeVerifiedChallenge($uid, $sessionId, $op, $nonceB64, self::OP_ALIVE);
+		$this->audit->record($uid, 'dms_alive', null, $ip);
+		$this->touchAlive($uid);
+		return ['ok' => true];
+	}
+
+	/**
+	 * Consume-first challenge verification for a fixed expected op:
+	 * the stored row is deleted atomically before any check (replay-
+	 * safe even on failure), then the submitted op label AND the
+	 * stored op must both equal $expectedOp — so a response minted as
+	 * 'alive' fails at /unlock and an 'unlock' response fails at
+	 * /alive (SEC-A02 both directions).
+	 */
+	private function consumeVerifiedChallenge(string $uid, string $sessionId, string $op, string $nonceB64, string $expectedOp): UnlockEntity
+	{
 		$invalid = static fn (): VaultException => new VaultException(
 			'unlock_challenge_invalid',
-			'Invalid or expired unlock challenge',
+			'Invalid or expired challenge',
 			403,
 		);
 
@@ -623,7 +695,7 @@ class VaultKeyService
 		if ($challenge === null) {
 			throw $invalid();
 		}
-		if (!hash_equals(self::OP_UNLOCK, $op) || !hash_equals(self::OP_UNLOCK, $challenge->getOp())) {
+		if (!hash_equals($expectedOp, $op) || !hash_equals($expectedOp, $challenge->getOp())) {
 			throw $invalid(); // wrong-op (SEC-A02) — already consumed above
 		}
 		if (!hash_equals($challenge->getNonceHash(), $nonceHash)) {
@@ -632,18 +704,20 @@ class VaultKeyService
 		if ($challenge->getExpiresAt() <= new \DateTime('now', new \DateTimeZone('UTC'))) {
 			throw $invalid();
 		}
+		return $challenge;
+	}
 
-		$this->markKeyVerified($uid, $sessionId, $nonceHash);
-		$wasLocked = $vault->getLockdownAt() !== null;
-		if ($wasLocked) {
-			$expectedVersion = (int)$vault->getVersion();
-			$vault->setLockdownAt(null);
-			$vault->setVersion($expectedVersion + 1);
-			$vault->setUpdatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
-			$this->persistCas($vault, $expectedVersion);
+	/** Best-effort hook: refresh the DMS last_alive_at for a proven-alive uid. */
+	private function touchAlive(string $uid): void
+	{
+		if ($this->aliveHook === null) {
+			return;
 		}
-		$this->audit->record($uid, 'vault_unlock', null, $ip);
-		return ['ok' => true, 'locked_down' => $vault->getLockdownAt() !== null];
+		try {
+			($this->aliveHook)($uid);
+		} catch (\Throwable) {
+			// A DMS bookkeeping failure must never break the unseal path.
+		}
 	}
 
 	// ── key-verified session state ────────────────────────────────────────

@@ -127,6 +127,12 @@ class ItemService
 		VaultKeyService::assertValidEnvelope($ciphertext, 'ciphertext');
 		VaultKeyService::assertValidEnvelope($wrappedCek, 'wrapped_cek', VaultKeyService::WRAPPED_KEY_BYTES);
 
+		// VC-12 request-sourced items: source/untrusted ride as server
+		// columns (the client also mirrors them in the plaintext) so
+		// the untrusted gate survives every client.
+		$itemSource = self::sourceField($params);
+		$itemUntrusted = self::untrustedField($params) ? 1 : 0;
+
 		[, $collRaw] = VaultKeyService::pickParam($params, 'collection_id', 'collectionId');
 		$collectionId = null;
 		if ($collRaw !== null && $collRaw !== '') {
@@ -141,7 +147,7 @@ class ItemService
 		// ADV-17a: existing-check + quota count + insert run inside one
 		// transaction that row-locks the author's vault row, so
 		// concurrent creates cannot both pass the quota check.
-		$result = $this->items->transaction(function () use ($uid, $itemId, $ciphertext, $wrappedCek, $collectionId): array {
+		$result = $this->items->transaction(function () use ($uid, $itemId, $ciphertext, $wrappedCek, $collectionId, $itemSource, $itemUntrusted): array {
 			$this->items->lockUserVault($uid);
 
 			$existing = $collectionId === null
@@ -161,6 +167,8 @@ class ItemService
 			$item->setVersion(1);
 			$item->setCiphertext($ciphertext);
 			$item->setWrappedCek($wrappedCek);
+			$item->setSource($itemSource);
+			$item->setUntrusted($itemUntrusted);
 			$item->setTombstone(0);
 			$item->setDeletedAt(null);
 			$item->setCreatedAt($now);
@@ -256,6 +264,13 @@ class ItemService
 			VaultKeyService::assertValidEnvelope($wrappedCek, 'wrapped_cek', VaultKeyService::WRAPPED_KEY_BYTES);
 			$item->setWrappedCek($wrappedCek);
 		}
+		// VC-12 owner-trust action: PUT {untrusted:false} clears the
+		// request-origin flag (role gate already enforced above via
+		// resolveVisible editor). Source itself is immutable here.
+		$untrustedVal = self::untrustedField($params, $hasUntrustedParam);
+		if ($hasUntrustedParam) {
+			$item->setUntrusted($untrustedVal ? 1 : 0);
+		}
 		if ($moveTo !== null) {
 			$item->setCollectionId($moveTo);
 		}
@@ -270,6 +285,25 @@ class ItemService
 			}
 		});
 		$this->audit->record($uid, 'item_update', $itemId, $ip);
+		return $item;
+	}
+
+	/**
+	 * Owner trust approval for request-sourced items (SEC-13/OC-5):
+	 * personal-zone only, untrusted flag cleared. Idempotent.
+	 */
+	public function trust(string $uid, string $itemId, ?string $ip, string $sessionId = ''): ItemEntity
+	{
+		$this->assertMutationAllowed($uid, $sessionId);
+		$item = $this->resolveVisible($uid, $itemId);
+		if ((int)$item->getTombstone() === 1 || $item->getCollectionId() !== null) {
+			throw new VaultException('not_found', 'Item not found', 404);
+		}
+		if ((int)$item->getUntrusted() === 1) {
+			$this->items->clearUntrusted((int)$item->getId());
+			$item->setUntrusted(0);
+			$this->audit->record($uid, 'item_trust', $itemId, $ip);
+		}
 		return $item;
 	}
 
@@ -401,6 +435,46 @@ class ItemService
 		$this->items->deleteByUid($uid);
 	}
 
+	/**
+	 * VC-12 item origin: 'vault' (default) or 'request'. Anything else
+	 * is a client bug — refuse loudly instead of storing junk state.
+	 *
+	 * @param array<string,mixed> $params
+	 */
+	public static function sourceField(array $params): string
+	{
+		[$has, $value] = VaultKeyService::pickParam($params, 'source');
+		if (!$has || $value === null || $value === '') {
+			return 'vault';
+		}
+		if ($value !== 'vault' && $value !== 'request') {
+			throw new VaultException('validation_failed', 'Invalid source', 422);
+		}
+		return $value;
+	}
+
+	/**
+	 * VC-12 untrusted flag (bool-ish intake). $present reports whether
+	 * the field was supplied at all (update-trust semantics).
+	 *
+	 * @param array<string,mixed> $params
+	 */
+	public static function untrustedField(array $params, ?bool &$present = null): bool
+	{
+		[$has, $value] = VaultKeyService::pickParam($params, 'untrusted');
+		$present = $has;
+		if (!$has) {
+			return false;
+		}
+		if ($value === true || $value === 1 || $value === '1') {
+			return true;
+		}
+		if ($value === false || $value === 0 || $value === '0' || $value === null) {
+			return false;
+		}
+		throw new VaultException('validation_failed', 'Invalid untrusted flag', 422);
+	}
+
 	// ── field validation ──────────────────────────────────────────────────
 
 	/**
@@ -457,6 +531,8 @@ class ItemService
 			'version' => (int)$item->getVersion(),
 			'ciphertext' => $item->getCiphertext(),
 			'wrapped_cek' => $item->getWrappedCek(),
+			'source' => (string)($item->getSource() ?? 'vault'),
+			'untrusted' => (int)($item->getUntrusted() ?? 0) === 1,
 			'tombstone' => (int)$item->getTombstone() === 1,
 			'deleted_at' => $fmt($item->getDeletedAt()),
 			'created_at' => $fmt($item->getCreatedAt()),

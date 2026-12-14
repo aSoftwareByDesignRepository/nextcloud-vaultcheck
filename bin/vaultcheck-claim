@@ -1,0 +1,216 @@
+#!/usr/bin/env php
+<?php
+/**
+ * vaultcheck-claim — one-time claim-link client (VC-12).
+ *
+ * Fetches a sealed claim payload from a VaultCheck claim URL and unseals
+ * it locally. The URL fragment secret never leaves this machine.
+ *
+ * Usage:
+ *   vaultcheck-claim '<url>' [--out-env NAME | --out-file PATH [--mode OCT] | --stdout]
+ *                    [--unlink-after <dur>] [--pass <passphrase>]
+ *
+ * Output modes (plaintext never reaches a transcript by default):
+ *   --out-env NAME     print `export NAME='...'` for `eval "$(vaultcheck-claim url --out-env X)"`
+ *   --out-file PATH    write plaintext bytes to PATH (default mode 600)
+ *   --stdout           print plaintext to stdout — explicit opt-in
+ *   (no flag)          same as --out-env VAULTCHECK_CLAIM
+ *
+ * --unlink-after <dur>  (with --out-file) remove the file after e.g. 30s, 10m, 2h
+ * --pass <pass>         passphrase for pass-gated links (or $VAULTCHECK_CLAIM_PASS)
+ * --field <name>        for item payloads, emit only this JSON field
+ */
+
+declare(strict_types=1);
+
+const CLAIM_UNWRAP_PREFIX = 'vaultcheck-claim-unwrap-v1|';
+const CLAIM_PASS_PREFIX   = 'vaultcheck-claim-pass-v1|';
+const CLAIM_CEKK_AAD      = 'vaultcheck-claim-ceck-v1';
+const CLAIM_PAYLOAD_AAD   = 'vaultcheck-claim-payload-v1';
+const ALG_AEAD            = 'xchacha20poly1305-ietf';
+
+function fail(string $msg, int $code = 1): never {
+	fwrite(STDERR, "vaultcheck-claim: $msg\n");
+	exit($code);
+}
+
+function b64url_decode(string $s): string {
+	$std = strtr($s, '-_', '+/');
+	$std .= str_repeat('=', (4 - strlen($std) % 4) % 4);
+	$out = base64_decode($std, true);
+	if ($out === false) fail('invalid fragment encoding');
+	return $out;
+}
+
+function open_aead(string $envelopeJson, string $key32, string $aad): ?string {
+	$env = json_decode($envelopeJson, true);
+	if (!is_array($env)) return null;
+	if (array_keys($env) !== ['v', 'alg', 'n', 'c']) return null; // ADV-07 pinning
+	if ($env['v'] !== 1 || $env['alg'] !== ALG_AEAD) return null;
+	if (!is_string($env['n']) || !is_string($env['c'])) return null;
+	$nonce = base64_decode($env['n'], true);
+	$ct = base64_decode($env['c'], true);
+	if ($nonce === false || $ct === false) return null;
+	try {
+		$pt = sodium_crypto_aead_xchacha20poly1305_ietf_decrypt($ct, $aad, $nonce, $key32);
+	} catch (SodiumException) {
+		return null;
+	}
+	return $pt === false ? null : $pt;
+}
+
+function claim_unwrap_key(string $secretB64u): string {
+	return hash('sha256', CLAIM_UNWRAP_PREFIX . b64url_decode($secretB64u), true);
+}
+
+function item_aad(string $itemId, int $version): string {
+	if ($version < 1 || $version > 2147483647) fail('item_aad_version_invalid');
+	return json_encode(['item_id' => $itemId, 'version' => $version, 'schema' => 1],
+		JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE);
+}
+
+// ── args ─────────────────────────────────────────────────────────────
+$argv0 = array_shift($argv);
+$opts = ['out-env' => null, 'out-file' => null, 'mode' => '600', 'stdout' => false,
+	'unlink-after' => null, 'pass' => getenv('VAULTCHECK_CLAIM_PASS') ?: null, 'field' => null];
+$url = null;
+for ($i = 0; $i < count($argv); $i++) {
+	$a = $argv[$i];
+	if (str_starts_with($a, '--')) {
+		$name = substr($a, 2);
+		if (str_contains($name, '=')) { [$name, $val] = explode('=', $name, 2); }
+		elseif ($name === 'stdout') { $val = true; }
+		else { $val = $argv[++$i] ?? null; }
+		if (!array_key_exists($name, $opts)) fail("unknown option --$name", 2);
+		$opts[$name] = $val;
+	} elseif ($url === null) { $url = $a; }
+	else fail("unexpected argument: $a", 2);
+}
+if ($url === null || $opts['pass'] === true || $opts['out-env'] === true || $opts['out-file'] === true || $opts['field'] === true || $opts['unlink-after'] === true) {
+	fwrite(STDERR, "usage: vaultcheck-claim '<url>' [--out-env NAME | --out-file PATH [--mode OCT] | --stdout] [--unlink-after <dur>] [--pass <pass>] [--field <name>]\n");
+	exit(2);
+}
+$modes = ($opts['stdout'] ? 1 : 0) + ($opts['out-env'] !== null ? 1 : 0) + ($opts['out-file'] !== null ? 1 : 0);
+if ($modes > 1) fail('choose exactly one of --out-env / --out-file / --stdout', 2);
+if ($opts['unlink-after'] !== null && $opts['out-file'] === null) fail('--unlink-after needs --out-file', 2);
+
+// ── parse claim URL: .../claim/{claimId}#{secretB64u} ────────────────
+$parts = parse_url($url);
+if ($parts === false || empty($parts['scheme']) || empty($parts['host']) || empty($parts['path'])) {
+	fail('not a valid claim URL', 2);
+}
+if (!preg_match('#/apps/vaultcheck/claim/([0-9a-fA-F]{32,128})#', $parts['path'], $m)) {
+	fail('URL does not contain a vaultcheck claim path', 2);
+}
+$claimId = strtolower($m[1]);
+$secret = $parts['fragment'] ?? '';
+if ($secret === '') fail('URL has no fragment secret — send the whole link, including the part after #', 2);
+// request-mode fragment is "<secret>.<fingerprint>"; fetch mode uses the secret part
+$dot = strpos($secret, '.');
+if ($dot !== false) $secret = substr($secret, 0, $dot);
+if (!preg_match('/^[A-Za-z0-9_-]{16,}$/', $secret)) fail('invalid fragment secret', 2);
+
+$apiUrl = $parts['scheme'] . '://' . $parts['host']
+	. (isset($parts['port']) ? ':' . $parts['port'] : '')
+	. preg_replace('#/claim/[0-9a-fA-F]+.*$#', '', $parts['path'])
+	. '/api/v1/claims/' . $claimId;
+
+// ── fetch (consuming — first success burns the claim) ────────────────
+$ch = curl_init($apiUrl);
+$headers = ['Accept: application/json'];
+if ($opts['pass'] !== null && $opts['pass'] !== '') {
+	$headers[] = 'X-VaultCheck-Claim-Pass: ' . hash('sha256', CLAIM_PASS_PREFIX . $opts['pass']);
+}
+curl_setopt_array($ch, [
+	CURLOPT_RETURNTRANSFER => true, CURLOPT_HTTPHEADER => $headers,
+	CURLOPT_TIMEOUT => 30, CURLOPT_FOLLOWLOCATION => false,
+]);
+$body = curl_exec($ch);
+$status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+curl_close($ch);
+if ($body === false || $status === 0) fail('could not reach the server');
+$resp = json_decode($body, true);
+if ($status !== 200) {
+	$err = is_array($resp) ? ($resp['error'] ?? 'error') : 'error';
+	match ($err) {
+		'claim_consumed' => fail('this link was already used', 3),
+		'claim_expired'  => fail('this link has expired', 3),
+		'claim_pass_required' => fail('this link needs a passphrase — pass --pass or set VAULTCHECK_CLAIM_PASS', 3),
+		'rate_limited'   => fail('rate limited — try again later', 3),
+		'lockdown_active'=> fail('vault is in lockdown', 3),
+		default          => fail("claim failed ($err, HTTP $status)", 3),
+	};
+}
+if (!is_array($resp) || ($resp['mode'] ?? '') !== 'send') fail('not a send-mode claim', 3);
+
+// ── unseal locally ───────────────────────────────────────────────────
+$unwrap = claim_unwrap_key($secret);
+try {
+	$plain = null;
+	$kind = $resp['payload_kind'] ?? '';
+	if ($kind === 'item') {
+		$cek = open_aead((string)$resp['sealed_cek'], $unwrap, CLAIM_CEKK_AAD);
+		if ($cek !== null) {
+			$plain = open_aead((string)$resp['ciphertext'], $cek,
+				item_aad((string)$resp['item_id'], (int)$resp['item_version']));
+			sodium_memzero($cek);
+		}
+	} else {
+		$k = open_aead((string)$resp['sealed_cek'], $unwrap, CLAIM_CEKK_AAD);
+		if ($k !== null) {
+			$plain = open_aead((string)$resp['ciphertext'], $k, CLAIM_PAYLOAD_AAD);
+			sodium_memzero($k);
+		}
+	}
+	sodium_memzero($unwrap);
+} catch (SodiumException) {
+	fail('could not unseal the payload', 4);
+}
+if ($plain === null) fail('could not unseal the payload — wrong link fragment?', 4);
+
+// ── shape output bytes ───────────────────────────────────────────────
+$outBytes = $plain;
+$outName = null;
+if ($kind === 'item') {
+	$item = json_decode($plain, true);
+	if (is_array($item)) {
+		if ($opts['field'] !== null) {
+			if (!array_key_exists($opts['field'], $item)) fail("item has no field '{$opts['field']}'", 4);
+			$outBytes = (string)$item[$opts['field']];
+		} else {
+			$outBytes = $plain; // whole item JSON
+		}
+	}
+} elseif ($kind === 'file') {
+	$file = json_decode($plain, true);
+	if (is_array($file) && isset($file['data_b64'], $file['file_name'])) {
+		$outBytes = base64_decode((string)$file['data_b64'], true);
+		if ($outBytes === false) fail('corrupt file payload', 4);
+		$outName = basename((string)$file['file_name']);
+	}
+}
+
+// ── emit ─────────────────────────────────────────────────────────────
+if ($opts['stdout']) {
+	fwrite(STDOUT, $outBytes);
+	exit(0);
+}
+if ($opts['out-file'] !== null) {
+	$path = (string)$opts['out-file'];
+	if (@file_put_contents($path, $outBytes) === false) fail("cannot write $path", 4);
+	$mode = intval($opts['mode'] ?: '600', 8);
+	@chmod($path, $mode);
+	if ($opts['unlink-after'] !== null) {
+		if (!preg_match('/^(\d+)([smhd]?)$/', (string)$opts['unlink-after'], $dm)) fail('bad --unlink-after duration (use e.g. 30s, 10m, 2h)', 2);
+		$secs = (int)$dm[1] * ['' => 1, 's' => 1, 'm' => 60, 'h' => 3600, 'd' => 86400][$dm[2]];
+		$cmd = sprintf('(sleep %d && rm -f %s) >/dev/null 2>&1 &', $secs, escapeshellarg($path));
+		exec($cmd);
+	}
+	fwrite(STDERR, "written to $path" . ($outName ? " ($outName)" : '') . "\n");
+	exit(0);
+}
+// env mode (default when no flag given)
+$name = $opts['out-env'] !== null ? (string)$opts['out-env'] : 'VAULTCHECK_CLAIM';
+if (!preg_match('/^[A-Za-z_][A-Za-z0-9_]*$/', $name)) fail('bad env name', 2);
+$val = rtrim($outBytes, "\n");
+fwrite(STDOUT, 'export ' . $name . '=' . escapeshellarg($val) . "\n");

@@ -44,6 +44,7 @@ class CollectionService
 		private readonly IUserManager $userManager,
 		private readonly IGroupManager $groupManager,
 		private readonly LoggerInterface $logger,
+		private readonly ?\Closure $dmsRekeyHook = null,
 	) {
 	}
 
@@ -788,7 +789,7 @@ class CollectionService
 			throw new VaultException('validation_failed', 'wraps and item_wraps objects are required', 422);
 		}
 
-		return $this->items->transaction(function () use ($actor, $collectionId, $baseRaw, $wrapsRaw, $itemWrapsRaw, $ip): CollectionEntity {
+		$coll = $this->items->transaction(function () use ($actor, $collectionId, $baseRaw, $wrapsRaw, $itemWrapsRaw, $ip): CollectionEntity {
 			$this->collections->lockCollection($collectionId);
 			$coll = $this->collections->findById($collectionId);
 			if ($coll === null || (int)$coll->getTombstone() === 1) {
@@ -858,6 +859,16 @@ class CollectionService
 			}
 			return $coll;
 		});
+		// VC-19: committed rotation → trustee packages scoped to this
+		// collection carry a stale CK; flag them for owner re-seal.
+		if ($this->dmsRekeyHook !== null) {
+			try {
+				($this->dmsRekeyHook)($collectionId);
+			} catch (\Throwable $e) {
+				$this->logger->warning('vaultcheck DMS rekey flag failed for collection ' . $collectionId . ': ' . $e->getMessage());
+			}
+		}
+		return $coll;
 	}
 
 	// ── retention + erasure helpers ───────────────────────────────────────

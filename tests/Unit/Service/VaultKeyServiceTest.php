@@ -530,4 +530,100 @@ final class VaultKeyServiceTest extends TestCase
 			403,
 		);
 	}
+
+	// ── VC-19 alive check-in (SEC-A02 op-label both directions) ────────
+
+	public function testAliveChallengeCarriesAliveOp(): void
+	{
+		$kp = sodium_crypto_box_keypair();
+		$vault = $this->vaultEntity();
+		$vault->setPubkey(base64_encode(sodium_crypto_box_publickey($kp)));
+		$this->vaults->method('findByUid')->willReturn($vault);
+		$captured = null;
+		$this->unlocks->method('insert')->willReturnCallback(function ($e) use (&$captured) {
+			$captured = $e;
+			return $e;
+		});
+		$challenge = $this->svc->issueAliveChallenge('alice', 'sess-1');
+		$this->assertSame('alive', $challenge['op']);
+		$env = json_decode($challenge['sealed'], true);
+		$plain = sodium_crypto_box_seal_open(base64_decode($env['c']), $kp);
+		$payload = json_decode((string)$plain, true);
+		$this->assertSame('alive', $payload['op']);
+		$this->assertSame('alive', $captured->getOp());
+	}
+
+	public function testVerifyAliveRefreshesWithoutMarkingVerified(): void
+	{
+		$aliveCalls = [];
+		$svc = new VaultKeyService(
+			$this->vaults,
+			$this->unlocks,
+			$this->audit,
+			$this->session,
+			static function (string $uid) use (&$aliveCalls): void {
+				$aliveCalls[] = $uid;
+			},
+		);
+		$nonceRaw = random_bytes(32);
+		$entity = $this->unlockEntity('sess-1', hash('sha256', $nonceRaw), 'alive');
+		$this->unlocks->method('consume')->willReturn($entity);
+		// Owner vault stays in lockdown — an alive proof must NOT unfreeze.
+		$this->vaults->method('findByUid')->willReturn(
+			$this->vaultEntity(lockdown: new \DateTime('now', new \DateTimeZone('UTC'))),
+		);
+		$this->vaults->expects($this->never())->method('updateCas');
+
+		$result = $svc->verifyAlive('alice', 'sess-1', 'alive', base64_encode($nonceRaw), null);
+		$this->assertTrue($result['ok']);
+		$this->assertSame(['alice'], $aliveCalls);
+		// Alive is NOT an unlock: no key-verified session, no lockdown clear.
+		$this->assertFalse($svc->isKeyVerified('alice', 'sess-1'));
+	}
+
+	public function testAliveResponseRejectedAtUnlock(): void
+	{
+		$nonceRaw = random_bytes(32);
+		$entity = $this->unlockEntity('sess-1', hash('sha256', $nonceRaw), 'alive');
+		$this->unlocks->method('consume')->willReturn($entity);
+		$this->vaults->method('findByUid')->willReturn($this->vaultEntity());
+		$this->assertVaultError(
+			fn () => $this->svc->verifyUnlock('alice', 'sess-1', 'alive', base64_encode($nonceRaw), null),
+			'unlock_challenge_invalid',
+			403,
+		);
+	}
+
+	public function testUnlockResponseRejectedAtAlive(): void
+	{
+		$nonceRaw = random_bytes(32);
+		$entity = $this->unlockEntity('sess-1', hash('sha256', $nonceRaw), 'unlock');
+		$this->unlocks->method('consume')->willReturn($entity);
+		$this->vaults->method('findByUid')->willReturn($this->vaultEntity());
+		$this->assertVaultError(
+			fn () => $this->svc->verifyAlive('alice', 'sess-1', 'unlock', base64_encode($nonceRaw), null),
+			'unlock_challenge_invalid',
+			403,
+		);
+	}
+
+	public function testUnlockProofFeedsAliveHook(): void
+	{
+		$aliveCalls = [];
+		$svc = new VaultKeyService(
+			$this->vaults,
+			$this->unlocks,
+			$this->audit,
+			$this->session,
+			static function (string $uid) use (&$aliveCalls): void {
+				$aliveCalls[] = $uid;
+			},
+		);
+		$nonceRaw = random_bytes(32);
+		$entity = $this->unlockEntity('sess-1', hash('sha256', $nonceRaw), 'unlock');
+		$this->unlocks->method('consume')->willReturn($entity);
+		$this->vaults->method('findByUid')->willReturn($this->vaultEntity());
+		$svc->verifyUnlock('alice', 'sess-1', 'unlock', base64_encode($nonceRaw), null);
+		$this->assertSame(['alice'], $aliveCalls);
+	}
 }

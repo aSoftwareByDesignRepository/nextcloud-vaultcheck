@@ -12,7 +12,7 @@ foreach ([
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }
 foreach ([
-	'common/toasts', 'common/field-errors', 'common/focus-preservation', 'common/mobile-nav', 'common/view-components', 'app',
+	'common/toasts', 'common/field-errors', 'common/app-feedback', 'common/focus-preservation', 'common/mobile-nav', 'common/view-components', 'app',
 	'vendor/libsodium-sumo', 'vendor/libsodium-wrappers', 'vendor/vaultcrypto',
 	'vaultcheck-main',
 ] as $vcScript) {
@@ -108,6 +108,70 @@ require __DIR__ . '/common/page-start.php';
 		'Copying is not available in this browser context.', 'This item could not be decrypted. It may be damaged.', 'Your session has expired. Please unlock your vault again.', 'JavaScript is required to unlock and use your vault.',
 		'Select an item to view its details.',
 		'Add member', 'Add people or groups', 'All items in this collection will be removed for everyone. This cannot be undone.', 'Collection', 'Collection created.', 'Collection deleted.', 'Collection key rotated.', 'Collection name', 'Collection renamed.', 'Copy item (keep my copy)', 'Create collection', 'Delete collection', 'Delete this collection?', 'Done', 'Editor', 'Group', 'Group linked.', 'Group unlinked.', 'History', 'Invitation pending', 'Item history', 'Item shared.', 'Key rotation needed', 'Link group', 'Manage collection', 'Manage members', 'Manager', 'Member added.', 'Member removed.', 'Members', 'Move item (remove from My Vault)', 'New collection', 'New collection name', 'No earlier versions.', 'Remove member?', 'Restore', 'Role updated.', 'Rotate collection key', 'Save name', 'Save to', 'Share', 'Share into', 'Share item', 'Shared collection', 'Shared collections', 'The current version will be replaced by this earlier version. The current version stays in the history.', 'Type at least 2 characters', 'Unlink group', 'Version restored.', 'Waiting for key handover', 'You do not belong to any shared collection yet.', 'Version %s', 'Restore version %s?', 'Remove %s from this collection?', '1 month', '2 weeks', 'Access expires', 'Activity', 'Add at least one person or group.', 'Collection activity', 'Collection created', 'Collection deleted', 'Collection key rotated', 'Collection renamed', 'Expires', 'Group linked', 'Group unlinked', 'Invitation accepted', 'Key access revoked', 'Key handover completed', 'Member added', 'Member removed', 'Moving removes your personal copy.', 'Never', 'No activity yet.', 'Role updated', 'They keep whatever they could already read. The collection key will be rotated so they cannot read new changes.', '%s will be able to read this item.',
+		'Share via link', 'One-time links', 'One-time link', 'Link ready', 'Link copied.', 'Copy link', 'Create link',
+		'Create a one-time link to this item. Whoever opens it sees the secret once.',
+		'Anyone with this link can open it once. After that it stops working.',
+		'Send the whole link — including the part after #. Without it, the secret cannot be opened.',
+		'Link lifetime', '1 hour', '6 hours', '24 hours',
+		'Passphrase for the link (optional)', 'Leave empty for no passphrase',
+		'What are you sharing?', 'Text', 'Text to share', 'File (up to 2 MB)', 'Share text or file',
+		'Request a secret', 'Request link',
+		'Create a link someone can use to send you a secret. They encrypt on their device; the server never sees it.',
+		'Waiting', 'Used', 'Landed', 'Received secrets', 'Someone sent you a secret',
+		'Add to vault', 'Add to vault?', 'Secret added to your vault.', 'Received secret',
+		'“%s” arrived through a request link. It will stay marked as received via link until you trust it.',
+		'No links yet.', 'Revoke', 'Link revoked.', 'Via link', 'Secret',
+		'This item arrived through a request link. Check it before trusting it — its links could lead anywhere.',
+		'Trust this item', 'Trust this item?', 'Trust', 'Item trusted.',
+		'Only trust it if you expected it and it looks right. It will stop being marked as received via link.',
+		'Export and backups', 'Download .vcx', 'Export verified and downloaded.',
+		'Download a signed backup file (.vcx). Everything inside stays encrypted — it only opens with your passphrase.',
+		'Automatic backups', 'When enabled, a signed copy is saved to your Files while your vault is unlocked.',
+		'Save backups to my Files', 'Back up every (hours)', 'Backup folder', 'Back up now',
+		'Backup saved to your Files.', 'Settings saved.', 'Loading…', 'Vault item',
+		// VC-11 agent grants
+		'Agent access', 'Grant agent access', 'Grant access', 'Pairing code',
+		'Agent fingerprint', 'Name for this access', 'Access lifetime',
+		'What the agent may see', 'Show value', 'Inject only (never returned as a value)',
+		'Do not share', 'Allowed injection targets (optional)',
+		'The agent may fill these fields only on the listed hosts.',
+		'host header-name — one per line, e.g. internal.example.com x-vaultcheck',
+		'e.g. Browser assistant on my laptop',
+		'Let a helper program (agent) read parts of this item for a limited time. Run "vaultcheck-agent pair" on the device and paste the code it prints.',
+		'Grant created — but these hosts did not resolve: ',
+		'Agent access granted. The agent picks it up on its next pair poll.',
+		'Agent access revoked.', 'No agent access granted yet.', 'Waiting to pair',
+		'Revoking stops new fetches within a minute, but an agent may keep secrets it already fetched.',
+		'7 days', '8 hours', 'Active',
+		// VC-19 trusted handover (dead man's switch)
+		'Trusted handover', 'Check in now', 'Checked in.', 'Veto the handover — I am here',
+		'Handover vetoed — the switch is armed again.', 'Enable trusted handover',
+		'No handover configured. When enabled, missing your check-in starts a veto window; silence past it releases sealed packages to your trustees.',
+		'Handover armed. Name your trustees below.', 'Schedule', 'Save schedule', 'Schedule saved.',
+		'Days between check-ins (7–365)', 'Warn me these many days before (comma list)',
+		'Veto window in days after a missed check-in', 'Trustees', 'Add trustee',
+		'No trustees yet. A trustee receives a sealed copy of your vault keys only if the switch releases.',
+		're-seal needed (a key rotated)', 'Re-seal', 'Trustee removed.',
+		'Handovers addressed to you', 'Re-download package', 'Claim handover', 'Claim and import',
+		'Seal trustee package', 'Seal and store', 'Pick a trustee first.',
+		'Trustee package sealed and stored.',
+		'Your recovery key (sealed into the package)',
+		'Also hand over collections you manage alone:',
+		'next deadline %s', 'veto until %s',
+		'Imported %s item(s) — %s skipped.',
+		'%s released a handover to you. Claiming imports the released items into your own vault, re-encrypted to your key.',
+		'Re-seal the package for %s — new keys are sealed to their current public key.',
+		'Your vault check-in was missed — the handover veto window is now open.',
+		'The handover checks for silence, not for death. It releases when you stop checking in — illness, a lost account or a forgotten passphrase trigger it too. Choose an interval you can keep.',
+		'Not configured', 'Armed — watching for check-ins', 'Check-in missed — veto window open',
+		'Released — trustees can claim',
+		'Dead man\'s switch for your vault',
+		// Access door (admin)
+		'App access', 'Who may open VaultCheck',
+		'Open — everyone can use the app', 'Restricted — only listed people and groups',
+		'Allowed users', 'Allowed groups', 'App admins',
+		'Nextcloud administrators always have access. App admins can also change these settings.',
+		'Access settings saved.',
 	];
 	$vcErrorSentences = [
 		'vault_exists' => 'A vault already exists for your account.',
@@ -142,6 +206,22 @@ require __DIR__ . '/common/page-start.php';
 		'rotation_incomplete' => 'Key rotation is incomplete. Reload and try again.',
 		'wrap_not_ready' => 'The key handover has not arrived yet. Try again later.',
 		'wrap_not_pending' => 'That member already holds the collection key.',
+		'claim_pass_required' => 'A passphrase is required for this link.',
+		'claim_consumed' => 'This link was already used.',
+		'claim_expired' => 'This link has expired.',
+		'pow_required' => 'Please try again.',
+		'rate_limited' => 'Too many attempts. Please wait and try again.',
+		'export_too_large' => 'The export is too large to save as a backup.',
+		'export_verify_failed' => 'The export signature could not be created. Please try again.',
+		'grant_invalid' => 'This agent credential is not valid.',
+		'grant_expired' => 'This agent access has expired.',
+		'grant_revoked' => 'This agent access was revoked.',
+		'ttl_exceeds_max' => 'Agent access may not exceed 7 days.',
+		'dms_release_committed' => 'The handover is already released. You can still revoke a trustee.',
+		'dms_release_pending' => 'This handover is not released yet.',
+		'access_denied' => 'You do not have permission to do that.',
+		'unknown_user' => 'That user does not exist.',
+		'unknown_group' => 'That group does not exist.',
 	];
 	$vcPlurals = [
 		['%n item', '%n items'],
@@ -190,7 +270,7 @@ $vcStringsJson = json_encode(
 		<div class="vc-auth__card">
 			<h2 id="vc-locked-title"><?php p($l->t('Unlock your vault')); ?></h2>
 
-			<form id="vc-unlock-form" novalidate>
+			<form id="vc-unlock-form" novalidate> <!-- form-rhythm:ok vc-auth card owns the rhythm -->
 				<p class="vc-auth__hint"><?php p($l->t('Enter your vault passphrase to unlock your items.')); ?></p>
 				<p class="vc-auth__error" id="vc-unlock-error" role="alert" hidden></p>
 				<div class="vc-field">
@@ -210,7 +290,7 @@ $vcStringsJson = json_encode(
 				</p>
 			</form>
 
-			<form id="vc-unlock-recovery-form" novalidate hidden>
+			<form id="vc-unlock-recovery-form" novalidate hidden> <!-- form-rhythm:ok vc-auth card owns the rhythm -->
 				<p class="vc-auth__hint"><?php p($l->t('Enter the 32-character recovery key you saved when creating your vault.')); ?></p>
 				<p class="vc-auth__error" id="vc-unlock-recovery-error" role="alert" hidden></p>
 				<div class="vc-field">
@@ -235,7 +315,7 @@ $vcStringsJson = json_encode(
 	<!-- Init state: passphrase + strength meter, then recovery-key ceremony (OC-1) -->
 	<section id="vc-init" class="vc-auth" hidden aria-labelledby="vc-init-title">
 		<div class="vc-auth__card">
-			<form id="vc-init-form" novalidate>
+			<form id="vc-init-form" novalidate> <!-- form-rhythm:ok vc-auth card owns the rhythm -->
 				<h2 id="vc-init-title"><?php p($l->t('Create your vault')); ?></h2>
 				<p class="vc-auth__hint"><?php p($l->t('Choose a strong passphrase. You cannot recover your vault without it or your recovery key.')); ?></p>
 				<p class="vc-auth__error" id="vc-init-error" role="alert" hidden></p>
@@ -276,7 +356,7 @@ $vcStringsJson = json_encode(
 					</button>
 				</div>
 				<p class="vc-auth__hint"><?php p($l->t('Write down this recovery key and keep it somewhere safe. You will need it if you forget your passphrase. It is shown only once.')); ?></p>
-				<form id="vc-init-recovery-form" novalidate>
+				<form id="vc-init-recovery-form" novalidate> <!-- form-rhythm:ok vc-auth card owns the rhythm -->
 					<p class="vc-auth__error" id="vc-init-recovery-error" role="alert" hidden></p>
 					<p class="vc-auth__hint">
 						<span id="vc-recovery-confirm-hint"><?php p($l->t('Re-type one group to confirm you saved it.')); ?></span>
@@ -308,12 +388,13 @@ $vcStringsJson = json_encode(
 					</span>
 				</div>
 
-				<div class="vc-filter-panel" id="vc-filter-panel">
-					<div class="vc-filter-panel__head">
-						<h3 class="vc-sr-only"><?php p($l->t('Search items')); ?></h3>
-					</div>
+				<section class="vc-card vc-filter-panel" id="vc-filter-panel" aria-labelledby="vc-filter-title">
+					<header class="vc-filter-panel__head">
+						<h2 id="vc-filter-title"><?php p($l->t('Search and filter')); ?></h2>
+						<p class="vc-filter-panel__intro"><?php p($l->t('Narrow the list, then click Apply.')); ?></p>
+					</header>
 					<div class="vc-filter-panel__body">
-						<form class="vc-filter-panel__form" id="vc-filter-form" novalidate>
+						<form class="vc-filter-panel__form" id="vc-filter-form" role="search" aria-label="<?php p($l->t('Search and filter')); ?>" novalidate>
 							<div class="vc-filter-grid vc-filter-grid--search">
 								<div class="vc-filter-field">
 									<label class="vc-filter-field__label" for="vc-filter-q"><?php p($l->t('Search items')); ?></label>
@@ -374,7 +455,7 @@ $vcStringsJson = json_encode(
 							<div data-filter-summary id="vc-filter-summary" hidden></div>
 						</form>
 					</div>
-				</div>
+				</section>
 
 				<ul class="vc-item-list" id="vc-item-list"></ul>
 
@@ -386,17 +467,6 @@ $vcStringsJson = json_encode(
 					</button>
 				</div>
 
-				<div class="vc-security-row">
-					<button type="button" class="vc-btn vc-btn--secondary" id="vc-collections-btn">
-						<?php p($l->t('Shared collections')); ?>
-					</button>
-					<button type="button" class="vc-btn vc-btn--secondary" id="vc-change-passphrase-btn">
-						<?php p($l->t('Change passphrase')); ?>
-					</button>
-					<button type="button" class="vc-btn vc-btn--danger" id="vc-freeze-btn">
-						<?php p($l->t('Freeze vault')); ?>
-					</button>
-				</div>
 			</div>
 
 			<section class="vc-detail-pane" id="vc-detail" aria-labelledby="vc-detail-title">

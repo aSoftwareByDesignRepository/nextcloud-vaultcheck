@@ -78,11 +78,24 @@ foreach ($vendorCandidates as $vendorAutoload) {
 	}
 }
 
+// Docker: sibling-vendor composer loaders prepend over NC's own, so stale
+// nextcloud/ocp stubs (e.g. whistlecheck's snapshot) bind OCP interfaces
+// before the real ones. Core classes with new #[\Override] methods then
+// fatal at class-compile (NC35: FilesMetadata::getStorageId, hit via
+// createUser → DAV CardDAV listener → avatar → AppData → MetadataQuery).
+// Preload the real interface so the stub never gets to bind it.
+if ($base !== null && !interface_exists(\OCP\FilesMetadata\Model\IFilesMetadata::class, false)) {
+	$real = dirname($base) . '/public/FilesMetadata/Model/IFilesMetadata.php';
+	if (is_file($real)) {
+		require_once $real;
+	}
+}
+
 if (!class_exists(\Test\TestCase::class)) {
 	eval('namespace Test; class TestCase extends \\PHPUnit\\Framework\\TestCase {}');
 }
 
-if (!class_exists(\Symfony\Component\Console\Command\Command::class, false)) {
+if ($base === null && !class_exists(\Symfony\Component\Console\Command\Command::class, false)) {
 	eval('namespace Symfony\Component\Console\Command; class Command {}');
 }
 

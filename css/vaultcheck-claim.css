@@ -1,0 +1,305 @@
+/* SPDX-License-Identifier: AGPL-3.0-or-later */
+/*
+ * VC-12 guest claim page (VIS-01). Guest canvas — vc tokens only, no
+ * check-shell sidebar. Colors derive from NC --color-* via the vc token
+ * block; zero literal colors, zero invented spacing.
+ */
+
+/*
+ * NC's guest reset (guest.scss: `section { display:block }`) beats the UA
+ * `[hidden] { display:none }` — every section stayed visible. Restore the
+ * attribute's meaning inside our canvas.
+ */
+.vc-claim-root [hidden] {
+	display: none !important;
+}
+
+.vc-claim-root {
+	/* #body-public's #content is overflow-clip and cannot scroll; the root is
+	 * the page's own scroller. Card centers via margin:auto — with overflow,
+	 * justify-content:center would clip the top of tall content. */
+	height: 100%;
+	overflow-y: auto;
+	display: flex;
+	flex-direction: column;
+	/* #body-public #content is display:flex (row): a bare flex child
+	 * shrink-wraps its content, which pinned the card to the left edge.
+	 * width:100% keeps the scroller full-width so margin:auto can center. */
+	width: 100%;
+	padding: var(--vc-space-4);
+	box-sizing: border-box;
+}
+
+.vc-claim-card {
+	width: 100%;
+	max-width: 560px;
+	margin: auto;
+	background: var(--color-main-background);
+	color: var(--color-main-text);
+	border: 1px solid var(--color-border);
+	border-radius: var(--vc-radius-lg);
+	box-shadow: 0 2px 12px color-mix(in srgb, var(--color-box-shadow) 40%, transparent);
+}
+
+.vc-claim-card__body {
+	padding: var(--vc-space-6);
+}
+
+.vc-claim__brand {
+	margin: 0 0 var(--vc-space-2);
+	font-size: var(--vc-fs-sm);
+	font-weight: 600;
+	letter-spacing: 0.04em;
+	text-transform: uppercase;
+	color: var(--color-text-maxcontrast);
+}
+
+.vc-claim__title {
+	margin: 0 0 var(--vc-space-3);
+	font-size: var(--vc-fs-xl);
+	font-weight: 700;
+	line-height: 1.25;
+}
+
+.vc-claim__title:focus {
+	outline: none;
+}
+
+.vc-claim__lead {
+	margin: 0 0 var(--vc-space-4);
+	font-size: var(--vc-fs-md);
+	color: var(--color-text-maxcontrast);
+	line-height: 1.5;
+}
+
+.vc-claim__hint {
+	margin: var(--vc-space-4) 0 0;
+	font-size: var(--vc-fs-sm);
+	color: var(--color-text-maxcontrast);
+	line-height: 1.5;
+}
+
+.vc-claim__actions {
+	margin-top: var(--vc-space-5);
+	display: flex;
+	gap: var(--vc-space-3);
+	flex-wrap: wrap;
+}
+
+.vc-claim__actions .vc-btn {
+	min-height: 48px; /* primary/danger target = 48px (a11y floor) */
+}
+
+.vc-claim__fields {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-3);
+	margin: var(--vc-space-3) 0;
+}
+
+.vc-claim-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+	padding: var(--vc-space-3);
+	border: 1px solid var(--color-border);
+	border-radius: var(--vc-radius-md);
+	background: color-mix(in srgb, var(--color-background-hover) 45%, var(--color-main-background));
+}
+
+.vc-claim-field__label {
+	font-size: var(--vc-fs-sm);
+	font-weight: 600;
+	color: var(--color-text-maxcontrast);
+}
+
+.vc-claim-field__row {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-2);
+}
+
+.vc-claim-field__value {
+	flex: 1;
+	min-width: 0;
+	font-size: var(--vc-fs-md);
+	font-family: var(--font-face-mono, monospace);
+	word-break: break-all;
+	user-select: all;
+}
+
+.vc-claim-field__copy {
+	flex-shrink: 0;
+	min-height: 44px;
+	min-width: 44px;
+}
+
+/*
+ * Guest-canvas controls: the shared form-controls / surfaces packs scope
+ * every field, input, label and error rule to #app-content.vc-app or
+ * .vc-dialog — neither exists on #body-public, so the request-mode and
+ * passphrase forms rendered as bare UA chrome. Mirror the same recipes
+ * under .vc-claim-root (same pattern as the .vc-callout mirror below);
+ * the --vc-form-* vars already resolve via #content.app-vaultcheck.
+ */
+:is(.vc-claim-root form, .vc-claim-root .vc-form) {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-3);
+}
+
+:is(.vc-claim-root form, .vc-claim-root .vc-form) > .vc-btn {
+	align-self: flex-start;
+}
+
+/* Large primary CTA recipe (same shape as plancheck's .plc-btn--large):
+   56px touch target on the claim/unlock submit buttons. */
+.vc-claim-root .vc-btn--large {
+	padding: var(--vc-space-3) var(--vc-space-5);
+	font-size: var(--vc-fs-md);
+	min-height: calc(var(--vc-touch) + var(--vc-space-2));
+}
+
+/* Button variant guards: NC core `button:not(.button-vue)` (0-1-1) repaints
+   every <button> to --color-primary-element-light unless an ID-scoped
+   !important rule wins. The pack guards live in shell-chrome.css, which this
+   page does NOT load — mirror the two variants actually used here. */
+.vc-claim-root .vc-btn--primary {
+	background: var(--color-primary-element) !important;
+	color: var(--color-primary-element-text) !important;
+	border: 1px solid var(--color-primary-element) !important;
+}
+.vc-claim-root .vc-btn--secondary {
+	background: color-mix(in srgb, var(--color-main-background) 82%, var(--color-main-text) 18%) !important;
+	color: var(--vc-text) !important;
+	border: 1px solid var(--vc-control-border, var(--vc-border-strong)) !important;
+}
+
+.vc-claim-root .vc-field {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+	min-width: 0;
+}
+
+.vc-claim-root .vc-field > label,
+.vc-claim-root .vc-label {
+	display: block;
+	margin: 0;
+	font-size: var(--vc-fs-sm);
+	font-weight: 600;
+	color: var(--color-main-text);
+}
+
+.vc-claim-root .vc-input {
+	display: block;
+	width: 100%;
+	max-width: 100%;
+	min-height: var(--vc-touch, 44px);
+	padding: var(--vc-space-2) var(--vc-space-3);
+	box-sizing: border-box;
+	font-family: inherit;
+	font-size: var(--vc-fs-md);
+	line-height: var(--vc-line-base);
+	font-weight: 400;
+	color: var(--vc-form-fg, var(--color-main-text));
+	background-color: var(--vc-form-bg, var(--color-main-background));
+	border: 1px solid var(--vc-form-border, var(--color-border-maxcontrast, var(--color-border)));
+	border-radius: var(--vc-radius-sm);
+	transition: border-color 0.15s ease-in-out, box-shadow 0.15s ease-in-out;
+}
+
+.vc-claim-root textarea.vc-input {
+	min-height: 100px;
+	resize: vertical;
+}
+
+.vc-claim-root .vc-input:focus,
+.vc-claim-root .vc-input:focus-visible {
+	border-color: var(--color-primary-element);
+	outline: var(--vc-focus, 3px solid var(--color-primary-element));
+	outline-offset: var(--vc-focus-offset, 2px);
+	box-shadow: 0 0 0 3px var(--vc-form-ring, color-mix(in srgb, var(--color-primary-element) 28%, transparent));
+}
+
+.vc-claim-root .vc-input:disabled {
+	background-color: var(--color-background-dark, var(--color-background-hover));
+	cursor: not-allowed;
+}
+
+.vc-claim-root .vc-input[aria-invalid="true"],
+.vc-claim-root input[aria-invalid="true"],
+.vc-claim-root textarea[aria-invalid="true"] {
+	border-color: var(--color-error-text, var(--color-element-error));
+	box-shadow: 0 0 0 1px var(--color-error-text, var(--color-element-error));
+}
+
+.vc-claim-root .vc-field-error {
+	margin: 0;
+	font-size: var(--vc-fs-sm);
+	font-weight: 600;
+	line-height: 1.4;
+	color: var(--color-error-text, var(--color-element-error));
+}
+
+/* Guest-canvas callout (mirrors the vc-callout recipe, scoped to the
+ * claim root since #app-content.vc-app is absent on public pages). */
+.vc-claim-root .vc-callout {
+	display: flex;
+	align-items: flex-start;
+	gap: var(--vc-space-3);
+	padding: var(--vc-space-3) var(--vc-space-4);
+	border-radius: var(--vc-radius-md);
+	border: 1px solid var(--color-border);
+	font-size: var(--vc-fs-sm);
+	line-height: 1.5;
+}
+
+.vc-claim-root .vc-callout--warning {
+	border-color: color-mix(in srgb, var(--color-warning) 60%, var(--color-border));
+	background: color-mix(in srgb, var(--color-warning) 12%, var(--color-main-background));
+}
+
+.vc-claim__foot {
+	padding: 0 var(--vc-space-6) var(--vc-space-5);
+	font-size: var(--vc-fs-sm);
+	color: var(--color-text-maxcontrast);
+	text-align: center;
+	line-height: 1.5;
+}
+
+@media (max-width: 480px) {
+	.vc-claim-card__body {
+		padding: var(--vc-space-4);
+	}
+	.vc-claim__foot {
+		padding: 0 var(--vc-space-4) var(--vc-space-4);
+	}
+	.vc-claim__actions .vc-btn {
+		width: 100%;
+	}
+}
+
+/*
+ * Guest header chrome: core inks .header-title with
+ * --color-background-plain-text (white on the default theme) and lets it
+ * float over the body's plain color or a background IMAGE. Over light image
+ * regions the title fails contrast (axe color-contrast, wcag2aa). Give the
+ * info block a solid plate in our canvas tokens — the same pattern core
+ * uses for the public-page footer — so the title keeps >=4.5:1 on any
+ * theming/background combination. The logo stays untouched platform chrome.
+ */
+#body-public .header-info {
+	padding: var(--vc-space-1) var(--vc-space-3);
+	border-radius: var(--vc-radius-md);
+	background: var(--color-main-background);
+	color: var(--color-main-text);
+}
+#body-public .header-title,
+#body-public .header-appname,
+#body-public .header-shared-by {
+	color: var(--color-main-text);
+}
+#body-public #nextcloud:focus-visible::after {
+	background-color: var(--color-main-text);
+}

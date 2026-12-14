@@ -52,7 +52,7 @@ test.describe.serial('SEC-B03 visibility lock', () => {
 	test('passphrase rotation: change, old passphrase rejected, new unlocks (VC-01)', async ({ page }) => {
 		const next = 'rotated vault passphrase 99!'
 		await unlockWithPassphrase(page, passphrase)
-		await page.getByRole('button', { name: 'Change passphrase' }).click()
+		await page.getByRole('link', { name: 'Change passphrase' }).click()
 		await page.getByLabel('Current passphrase').fill(passphrase)
 		await page.getByLabel('New passphrase', { exact: true }).fill(next)
 		await page.getByLabel('Repeat new passphrase').fill(next)

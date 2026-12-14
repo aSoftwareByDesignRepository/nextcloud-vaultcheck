@@ -10,6 +10,7 @@ declare(strict_types=1);
 namespace OCA\VaultCheck\BackgroundJob;
 
 use OCA\VaultCheck\Db\AuditMapper;
+use OCA\VaultCheck\Db\ClaimMapper;
 use OCA\VaultCheck\Db\CollectionMapper;
 use OCA\VaultCheck\Db\CollGroupMapper;
 use OCA\VaultCheck\Db\CollMemberMapper;
@@ -40,7 +41,10 @@ class RetentionPurgeJob extends TimedJob
 		private readonly CollGroupMapper $groups,
 		private readonly ItemRevMapper $revisions,
 		private readonly CollectionService $collectionService,
+		private readonly ClaimMapper $claims,
+		private readonly \OCA\VaultCheck\Service\AgentService $agents,
 		private readonly LoggerInterface $logger,
+		private readonly ?\OCA\VaultCheck\Db\HandoverMapper $handovers = null,
 	) {
 		parent::__construct($time);
 		$this->setInterval(86400);
@@ -54,6 +58,8 @@ class RetentionPurgeJob extends TimedJob
 			$tombstoneCutoff = (clone $now)->modify('-90 days');
 			$challengeCutoff = (clone $now)->modify('-1 day');
 			$collectionCutoff = (clone $now)->modify('-30 days');
+			// VC-12: never-claimed (and claimed) entries purge at ttl+30 d.
+			$claimCutoff = (clone $now)->modify('-30 days');
 
 			$auditDeleted = $this->audit->deleteOlderThan($auditCutoff);
 			// Revisions purge with the parent item (no orphan ciphertext).
@@ -75,14 +81,22 @@ class RetentionPurgeJob extends TimedJob
 				$this->groups->deleteByCollection($collId);
 			}
 			$collectionsDeleted = $this->collections->deleteTombstonedBefore($collectionCutoff);
+			$claimsDeleted = $this->claims->deleteExpiredBefore($claimCutoff);
+			// VC-11: grants expire at ttl+30 d; orphan view rows die with them.
+			$agentsDeleted = $this->agents->purgeExpired();
+			// VC-19: terminal trustee packages (revoked/claimed) purge at 90 d.
+			$handoversDeleted = $this->handovers?->deleteTerminalBefore($auditCutoff) ?? 0;
 
-			$this->logger->info('VaultCheck retention purge: audit={audit} items={items} unlocks={unlocks} expired_members={members} removed_members_purged={removed} collections={collections}', [
+			$this->logger->info('VaultCheck retention purge: audit={audit} items={items} unlocks={unlocks} expired_members={members} removed_members_purged={removed} collections={collections} claims={claims} agents={agents} handovers={handovers}', [
 				'audit' => $auditDeleted,
 				'items' => $itemsDeleted,
 				'unlocks' => $unlocksDeleted,
 				'members' => $expiredMemberships,
 				'removed' => $membersDeleted,
 				'collections' => $collectionsDeleted,
+				'claims' => $claimsDeleted,
+				'agents' => $agentsDeleted,
+				'handovers' => $handoversDeleted,
 			]);
 		} catch (\Throwable $e) {
 			$this->logger->error('VaultCheck retention purge failed: ' . $e->getMessage(), ['exception' => $e]);

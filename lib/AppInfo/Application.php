@@ -9,28 +9,49 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\AppInfo;
 
+use OCA\VaultCheck\BackgroundJob\DmsTransitionJob;
 use OCA\VaultCheck\BackgroundJob\RetentionPurgeJob;
+use OCA\VaultCheck\Controller\AccessSettingsController;
+use OCA\VaultCheck\Controller\ClaimController;
+use OCA\VaultCheck\Controller\ClaimPageController;
 use OCA\VaultCheck\Controller\CollectionController;
 use OCA\VaultCheck\Controller\DirectoryController;
+use OCA\VaultCheck\Controller\DmsController;
+use OCA\VaultCheck\Controller\ExportController;
 use OCA\VaultCheck\Controller\ItemController;
 use OCA\VaultCheck\Controller\PageController;
+use OCA\VaultCheck\Controller\SettingsController;
 use OCA\VaultCheck\Controller\VaultController;
+use OCA\VaultCheck\Controller\AgentController;
+use OCA\VaultCheck\Db\AgentItemMapper;
+use OCA\VaultCheck\Db\AgentMapper;
 use OCA\VaultCheck\Db\AuditMapper;
+use OCA\VaultCheck\Db\ClaimMapper;
 use OCA\VaultCheck\Db\CollectionMapper;
 use OCA\VaultCheck\Db\CollGroupMapper;
 use OCA\VaultCheck\Db\CollMemberMapper;
+use OCA\VaultCheck\Db\DmsMapper;
+use OCA\VaultCheck\Db\HandoverMapper;
 use OCA\VaultCheck\Db\ItemRevMapper;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Db\UnlockMapper;
 use OCA\VaultCheck\Db\VaultMapper;
 use OCA\VaultCheck\Listener\GroupMembershipListener;
 use OCA\VaultCheck\Listener\UserDeletedListener;
+use OCA\VaultCheck\Middleware\AppAccessMiddleware;
+use OCA\VaultCheck\Notification\Notifier;
 use OCA\VaultCheck\Repair\EnsureVaultCheckDefaults;
 use OCA\VaultCheck\Repair\EnsureVaultCheckSchema;
 use OCA\VaultCheck\Repair\UninstallDropTables;
+use OCA\VaultCheck\Service\AccessControlService;
+use OCA\VaultCheck\Service\AgentService;
 use OCA\VaultCheck\Service\AuditService;
+use OCA\VaultCheck\Service\ClaimService;
 use OCA\VaultCheck\Service\CollectionService;
 use OCA\VaultCheck\Service\CursorService;
+use OCA\VaultCheck\Service\DmsNotificationService;
+use OCA\VaultCheck\Service\DmsService;
+use OCA\VaultCheck\Service\ExportService;
 use OCA\VaultCheck\Service\ItemService;
 use OCA\VaultCheck\Service\VaultKeyService;
 use OCP\AppFramework\App;
@@ -38,12 +59,16 @@ use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
 use OCP\AppFramework\Bootstrap\IRegistrationContext;
 use OCP\AppFramework\Utility\ITimeFactory;
+use OCP\Files\IRootFolder;
+use OCP\ICacheFactory;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\IRequest;
 use OCP\ISession;
 use OCP\IURLGenerator;
 use OCP\IUserSession;
+use OCP\L10N\IFactory;
+use OCP\Security\Bruteforce\IThrottler;
 use OCP\Group\Events\GroupDeletedEvent;
 use OCP\Group\Events\UserAddedEvent;
 use OCP\Group\Events\UserRemovedEvent;
@@ -79,13 +104,21 @@ class Application extends App implements IBootstrap
 		});
 		$context->registerService(UninstallDropTables::class, function ($c): UninstallDropTables {
 			return new UninstallDropTables(
-				$c->get(IDBConnection::class),
-				$c->get(IConfig::class),
+				$c->get(\OCP\IDBConnection::class),
+				$c->get(\OCP\IConfig::class),
+				$c->get(IRootFolder::class),
 			);
 		});
 
 		// Core services (explicit factories so ISession/IConfig wiring is
 		// deterministic in every container path).
+		$context->registerService(AccessControlService::class, function ($c): AccessControlService {
+			return new AccessControlService(
+				$c->get(IConfig::class),
+				$c->get(IGroupManager::class),
+				$c->get(IUserManager::class),
+			);
+		});
 		$context->registerService(AuditService::class, function ($c): AuditService {
 			return new AuditService(
 				new AuditMapper($c->get(IDBConnection::class)),
@@ -102,6 +135,10 @@ class Application extends App implements IBootstrap
 				new UnlockMapper($db),
 				$c->get(AuditService::class),
 				$c->get(ISession::class),
+				// VC-19: every successful unseal is a key-possession proof →
+				// it feeds the DMS timer. Lazy closure — resolving
+				// DmsService here would circularly build CollectionService.
+				static fn (string $uid) => $c->get(DmsService::class)->touchAlive($uid),
 			);
 		});
 		$context->registerService(CollectionService::class, function ($c): CollectionService {
@@ -116,6 +153,8 @@ class Application extends App implements IBootstrap
 				$c->get(IUserManager::class),
 				$c->get(IGroupManager::class),
 				$c->get(LoggerInterface::class),
+				// VC-19 rekey flag, lazy (DmsService → CollectionService).
+				static fn (int $collectionId) => $c->get(DmsService::class)->flagRekeyRequired($collectionId),
 			);
 		});
 		$context->registerService(ItemService::class, function ($c): ItemService {
@@ -141,6 +180,77 @@ class Application extends App implements IBootstrap
 				new CollGroupMapper($db),
 				new ItemRevMapper($db),
 				$c->get(CollectionService::class),
+				new ClaimMapper($db),
+				$c->get(AgentService::class),
+				$c->get(LoggerInterface::class),
+				new HandoverMapper($db),
+			);
+		});
+		$context->registerService(ClaimService::class, function ($c): ClaimService {
+			$db = $c->get(IDBConnection::class);
+			return new ClaimService(
+				new ClaimMapper($db),
+				new ItemMapper($db),
+				$c->get(CollectionService::class),
+				$c->get(AuditService::class),
+				$c->get(VaultKeyService::class),
+				$c->get(ICacheFactory::class)->createDistributed(self::APP_ID),
+			);
+		});
+		$context->registerService(AgentService::class, function ($c): AgentService {
+			$db = $c->get(IDBConnection::class);
+			return new AgentService(
+				new AgentMapper($db),
+				new AgentItemMapper($db),
+				new ItemMapper($db),
+				$c->get(CollectionService::class),
+				$c->get(AuditService::class),
+				$c->get(VaultKeyService::class),
+				$c->get(ICacheFactory::class)->createDistributed(self::APP_ID),
+			);
+		});
+		$context->registerService(ExportService::class, function ($c): ExportService {
+			$db = $c->get(IDBConnection::class);
+			return new ExportService(
+				$c->get(VaultKeyService::class),
+				new ItemMapper($db),
+				new CollectionMapper($db),
+				new CollMemberMapper($db),
+				$c->get(CollectionService::class),
+				$c->get(AuditService::class),
+				$c->get(IRootFolder::class),
+			);
+		});
+		// VC-19 dead man's switch.
+		$context->registerService(DmsNotificationService::class, function ($c): DmsNotificationService {
+			return new DmsNotificationService(
+				$c->get(\OCP\Notification\IManager::class),
+				$c->get(\OCP\Mail\IMailer::class),
+				$c->get(IFactory::class),
+				$c->get(IConfig::class),
+				$c->get(IUserManager::class),
+				$c->get(LoggerInterface::class),
+			);
+		});
+		$context->registerService(DmsService::class, function ($c): DmsService {
+			$db = $c->get(IDBConnection::class);
+			return new DmsService(
+				new DmsMapper($db),
+				new HandoverMapper($db),
+				new ItemMapper($db),
+				$c->get(VaultKeyService::class),
+				$c->get(CollectionService::class),
+				$c->get(AuditService::class),
+				$c->get(IUserManager::class),
+				$c->get(LoggerInterface::class),
+				$c->get(DmsNotificationService::class),
+				$c->get(ICacheFactory::class)->createDistributed(self::APP_ID),
+			);
+		});
+		$context->registerService(DmsTransitionJob::class, function ($c): DmsTransitionJob {
+			return new DmsTransitionJob(
+				$c->get(ITimeFactory::class),
+				$c->get(DmsService::class),
 				$c->get(LoggerInterface::class),
 			);
 		});
@@ -153,7 +263,10 @@ class Application extends App implements IBootstrap
 				new UnlockMapper($db),
 				new ItemRevMapper($db),
 				$c->get(CollectionService::class),
+				new ClaimMapper($db),
+				$c->get(AgentService::class),
 				$c->get(LoggerInterface::class),
+				$c->get(DmsService::class),
 			);
 		});
 		$context->registerService(GroupMembershipListener::class, function ($c): GroupMembershipListener {
@@ -192,6 +305,42 @@ class Application extends App implements IBootstrap
 				$c->get(ISession::class),
 			);
 		});
+		$context->registerService(AgentController::class, function ($c): AgentController {
+			return new AgentController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(AgentService::class),
+				$c->get(ISession::class),
+			);
+		});
+		$context->registerService(ClaimController::class, function ($c): ClaimController {
+			return new ClaimController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(ClaimService::class),
+				$c->get(ISession::class),
+			);
+		});
+		$context->registerService(ExportController::class, function ($c): ExportController {
+			return new ExportController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(ExportService::class),
+			);
+		});
+		$context->registerService(DmsController::class, function ($c): DmsController {
+			return new DmsController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(VaultKeyService::class),
+				$c->get(DmsService::class),
+				$c->get(ISession::class),
+			);
+		});
 		$context->registerService(DirectoryController::class, function ($c): DirectoryController {
 			return new DirectoryController(
 				self::APP_ID,
@@ -206,8 +355,46 @@ class Application extends App implements IBootstrap
 				$c->get(IRequest::class),
 				$c->get(IUserSession::class),
 				$c->get(IURLGenerator::class),
+				$c->get(IConfig::class),
+				$c->get(AccessControlService::class),
 			);
 		});
+		$context->registerService(ClaimPageController::class, function ($c): ClaimPageController {
+			return new ClaimPageController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IFactory::class),
+			);
+		});
+		$context->registerService(SettingsController::class, function ($c): SettingsController {
+			return new SettingsController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(IConfig::class),
+			);
+		});
+		$context->registerService(AccessSettingsController::class, function ($c): AccessSettingsController {
+			return new AccessSettingsController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(AccessControlService::class),
+			);
+		});
+
+		$context->registerService(AppAccessMiddleware::class, function ($c): AppAccessMiddleware {
+			return new AppAccessMiddleware(
+				$c->get(IUserSession::class),
+				$c->get(AccessControlService::class),
+				$c->get(IRequest::class),
+				$c->get(IURLGenerator::class),
+				$c->get(IFactory::class),
+			);
+		});
+		$context->registerMiddleware(AppAccessMiddleware::class);
+
+		$context->registerNotifierService(Notifier::class);
 
 		$context->registerEventListener(UserDeletedEvent::class, UserDeletedListener::class);
 		$context->registerEventListener(UserAddedEvent::class, GroupMembershipListener::class);
@@ -217,7 +404,7 @@ class Application extends App implements IBootstrap
 
 	public function boot(IBootContext $context): void
 	{
-		// Slice 1: no navigation registration here — info.xml carries no
-		// static navigation and the web UI slice owns the menu entry.
+		// The app-menu entry is static in info.xml <navigation> — VaultCheck is
+		// member-scoped (every user owns their vault), so no NavGate is needed.
 	}
 }

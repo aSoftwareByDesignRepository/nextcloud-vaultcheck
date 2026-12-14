@@ -56,5 +56,8 @@ class EnsureVaultCheckDefaults implements IRepairStep
 		// 90-day sweeps never run. JobList::add() is idempotent.
 		$this->jobs->add(RetentionPurgeJob::class);
 		$output->info('VaultCheck: retention purge job scheduled');
+		// VC-19: hourly dead man's switch transitions (warn → pending → release).
+		$this->jobs->add(\OCA\VaultCheck\BackgroundJob\DmsTransitionJob::class);
+		$output->info('VaultCheck: DMS transition job scheduled');
 	}
 }

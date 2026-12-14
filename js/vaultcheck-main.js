@@ -322,6 +322,8 @@
 		refreshPageActions();
 		resetIdle();
 		announce(S('Vault unlocked.'));
+		maybeAutoBackup();
+		dmsSchedulePoll();
 	}
 
 	/* ---------- boot ---------- */
@@ -381,12 +383,21 @@
 	function clearClipboardTimer() {
 		if (state.clipboardTimer) { clearTimeout(state.clipboardTimer); state.clipboardTimer = null; }
 	}
+	function wipeClipboardBestEffort() {
+		try {
+			if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+			var r = navigator.clipboard.writeText('');
+			if (r && typeof r.catch === 'function') r.catch(function () { /* ignored */ });
+		} catch (e) { /* ignored */ }
+	}
 	async function copyText(text, copiedMsgid) {
 		var ok = false;
 		try {
 			if (navigator.clipboard && navigator.clipboard.writeText) {
-				await navigator.clipboard.writeText(text);
-				ok = true;
+				// A real Clipboard.writeText returns a Promise; insecure-context
+				// stubs return undefined — fall through to execCommand then.
+				var w = navigator.clipboard.writeText(text);
+				if (w && typeof w.then === 'function') { await w; ok = true; }
 			}
 		} catch (e) { ok = false; }
 		if (!ok) {
@@ -407,9 +418,7 @@
 		// Best-effort auto-clear (60 s unified, SPEC VC-03).
 		state.clipboardTimer = window.setTimeout(function () {
 			state.clipboardTimer = null;
-			if (navigator.clipboard && navigator.clipboard.writeText) {
-				navigator.clipboard.writeText('').catch(function () { /* ignored */ });
-			}
+			wipeClipboardBestEffort();
 			announce(S('Clipboard cleared.'));
 		}, CLIPBOARD_CLEAR_MS);
 		announce(S(copiedMsgid || 'Copied to clipboard. It will be cleared automatically.'));
@@ -455,6 +464,8 @@
 			version: Number(row.version) || 1,
 			ciphertext: row.ciphertext,
 			wrappedCek: row.wrapped_cek || row.wrappedCek,
+			source: row.source || 'vault',
+			untrusted: row.untrusted === true || row.untrusted === 1,
 			createdAt: row.created_at || row.createdAt || null,
 			updatedAt: row.updated_at || row.updatedAt || null,
 			plain: null
@@ -573,6 +584,11 @@
 				el('span', { class: 'vc-item-row__sub', text: sub })
 			]);
 			var children = [label];
+			if (rec.untrusted) {
+				children.push(el('span', { class: 'vc-badge vc-badge--neutral' }, [
+					el('span', { class: 'vc-badge__label', text: S('Via link') })
+				]));
+			}
 			if (p && p.favorite) {
 				children.push(el('span', { class: 'vc-item-row__fav', 'aria-label': S('Favorite'), text: '★' }));
 			}
@@ -617,6 +633,16 @@
 					? S('Add your first item to get started.')
 					: S('No items match your filters. Clear the filters or add a new item.');
 			}
+		}
+		// An empty vault has nothing to filter — surface the empty state and
+		// its CTA instead of a 600px filter card above it.
+		var filterPanel = $('vc-filter-panel');
+		if (filterPanel) {
+			filterPanel.hidden = state.items.size === 0 && !currentFilterHasValues();
+		}
+		var detailPane = $('vc-detail');
+		if (detailPane) {
+			detailPane.hidden = state.items.size === 0;
 		}
 		refreshPageActions();
 	}
@@ -694,7 +720,7 @@
 			class: 'vc-input', id: 'vc-reauth-pass', name: 'passphrase',
 			type: 'password', autocomplete: 'current-password', required: 'required'
 		});
-		var body = el('div', {}, [
+		var body = el('div', { class: 'vc-form' }, [
 			el('div', { class: 'vc-field' }, [
 				el('label', { class: 'vc-label', 'for': 'vc-reauth-pass', text: S('Current passphrase') }),
 				input
@@ -830,7 +856,23 @@
 			var shareBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Share') });
 			shareBtn.addEventListener('click', function () { openShareDialog(rec); });
 			actionBtns.push(shareBtn);
-		} else if (canManage) {
+		}
+		// VC-12: one-time link issuance — personal items owner-only,
+		// collection items manager-only (server enforces the same gate).
+		if (!rec.collectionId || canManage) {
+			var linkBtn2 = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Share via link') });
+			linkBtn2.addEventListener('click', function () { openClaimLinkDialog(rec); });
+			actionBtns.push(linkBtn2);
+			var agentBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Agent access') });
+			agentBtn.addEventListener('click', function () { openAgentGrantDialog(rec); });
+			actionBtns.push(agentBtn);
+		}
+		if (rec.untrusted) {
+			var trustBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Trust this item') });
+			trustBtn.addEventListener('click', function () { trustItem(rec); });
+			actionBtns.push(trustBtn);
+		}
+		if (rec.collectionId && canManage) {
 			var manageBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Manage members') });
 			manageBtn.addEventListener('click', function () { openManageDialog(rec.collectionId); });
 			actionBtns.push(manageBtn);
@@ -860,6 +902,12 @@
 		if (p.favorite) metaBits.push(S('Favorite'));
 		if (coll) metaBits.push(S('Collection') + ': ' + (coll.name || S('Shared collection')));
 		body.appendChild(el('p', { class: 'vc-detail__meta', text: metaBits.join(' · ') }));
+		if (rec.untrusted) {
+			body.appendChild(el('p', {
+				class: 'vc-callout vc-callout--warning', role: 'alert',
+				text: S('This item arrived through a request link. Check it before trusting it — its links could lead anywhere.')
+			}));
+		}
 		var fields = el('div', { class: 'vc-detail-fields' });
 		var type = p.type || 'login';
 		if (type === 'login') {
@@ -1321,7 +1369,7 @@
 			});
 		};
 	}
-	function pickerField(id, searchFn, onChange) {
+	function pickerField(id, searchFn, onChange, labelText, initial) {
 		var input = el('input', {
 			class: 'vc-input', id: id, type: 'search', autocomplete: 'off',
 			role: 'combobox', 'aria-expanded': 'false', 'aria-controls': id + '-results',
@@ -1332,17 +1380,18 @@
 		});
 		var chips = el('div', { class: 'vc-picker__chips', role: 'list' });
 		var node = el('div', { class: 'vc-field vc-picker' }, [
-			el('label', { class: 'vc-label', 'for': id, text: S('Add people or groups') }),
+			el('label', { class: 'vc-label', 'for': id, text: labelText || S('Add people or groups') }),
 			input, results, chips
 		]);
 		var picker = {
 			node: node,
 			input: input,
-			_ids: [],
+			_ids: (initial || []).map(function (it) { return it.id; }),
 			_labels: {},
 			init: function () {
+				(initial || []).forEach(function (it) { picker._labels[it.id] = it.label; });
 				return VC.initPicker({
-					input: input, results: results, chips: chips,
+					input: input, results: results, chips: chips, selected: initial || [],
 					search: function (term) {
 						return searchFn(term).then(function (rows) {
 							(rows || []).forEach(function (r) { picker._labels[r.id] = r.label; });
@@ -1358,6 +1407,57 @@
 		};
 		return picker;
 	}
+	function chipsIds(picker) {
+		return (picker._ids || []).slice();
+	}
+
+	/* ---------- access door (admin only, design-system law) ---------- */
+	function openAccessDialog() {
+		api('/access').then(function (res) {
+			var access = (res && res.access) || {};
+			var body = el('div', { class: 'vc-form' });
+			var modeFieldset = el('fieldset', { class: 'vc-field' });
+			modeFieldset.appendChild(el('legend', { class: 'vc-label', text: S('Who may open VaultCheck') }));
+			var openRadio = el('input', { type: 'radio', id: 'vc-access-open', name: 'vc-access-mode', value: 'open' });
+			var listedRadio = el('input', { type: 'radio', id: 'vc-access-listed', name: 'vc-access-mode', value: 'listed' });
+			(access.mode === 'listed' ? listedRadio : openRadio).checked = true;
+			modeFieldset.appendChild(el('label', { class: 'vc-radio', 'for': 'vc-access-open' }, [
+				openRadio, el('span', { text: S('Open — everyone can use the app') })
+			]));
+			modeFieldset.appendChild(el('label', { class: 'vc-radio', 'for': 'vc-access-listed' }, [
+				listedRadio, el('span', { text: S('Restricted — only listed people and groups') })
+			]));
+			body.appendChild(modeFieldset);
+			var userPicker = pickerField('vc-access-users', directorySearch('users'), null,
+				S('Allowed users'),
+				(access.users || []).map(function (u) { return { id: u.uid, label: u.displayname + ' (' + u.uid + ')' }; }));
+			var groupPicker = pickerField('vc-access-groups', directorySearch('groups'), null,
+				S('Allowed groups'),
+				(access.groups || []).map(function (g) { return { id: g.gid, label: g.displayname }; }));
+			var adminPicker = pickerField('vc-access-admins', directorySearch('users'), null,
+				S('App admins'),
+				(access.admins || []).map(function (u) { return { id: u.uid, label: u.displayname + ' (' + u.uid + ')' }; }));
+			[userPicker, groupPicker, adminPicker].forEach(function (p) {
+				p.init();
+				body.appendChild(p.node);
+			});
+			body.appendChild(el('p', { class: 'vc-auth__hint', text: S('Nextcloud administrators always have access. App admins can also change these settings.') }));
+			VC.openDialog({
+				title: S('App access'), body: body,
+				submitLabel: S('Save'), cancelLabel: S('Cancel'), noDirtyGuard: true,
+				onSubmit: async function () {
+					await api('/access', { method: 'PUT', json: {
+						mode: listedRadio.checked ? 'listed' : 'open',
+						users: chipsIds(userPicker),
+						groups: chipsIds(groupPicker),
+						admins: chipsIds(adminPicker),
+					} });
+					announce(S('Access settings saved.'));
+				}
+			});
+		}).catch(function (e) { reportError(e); });
+	}
+
 	async function createCollectionFlow(name) {
 		var ck = await CR.randomBytes(32);
 		var nameCt = await collNameEncrypt(name, ck);
@@ -1442,8 +1542,8 @@
 	async function openManageDialog(collectionId) {
 		var coll = state.collections.get(collectionId);
 		if (!coll) return;
-		var body = el('div', {});
-		var membersBox = el('div', {});
+		var body = el('div', { class: 'vc-form' });
+		var membersBox = el('div', {}); // form-rhythm:ok member rows self-space via .vc-env-row
 		var renameF = textField('vc-coll-rename', S('Collection name'), coll.name || '');
 		body.appendChild(el('div', { class: 'vc-field' }, [
 			el('label', { class: 'vc-label', 'for': 'vc-coll-rename', text: S('Collection name') }),
@@ -1689,7 +1789,7 @@
 	function openShareDialog(rec) {
 		if (!state.vmk || rec.collectionId) return;
 		var p = plainOf(rec) || {};
-		var body = el('div', {});
+		var body = el('div', { class: 'vc-form' });
 		var collSel = el('select', { class: 'vc-select', id: 'vc-share-coll' });
 		collSel.appendChild(el('option', { value: '', text: S('New collection') }));
 		state.collections.forEach(function (c) {
@@ -1902,11 +2002,12 @@
 		var vaultEl = $('vc-vault');
 		var unlocked = !!state.vmk && vaultEl && !vaultEl.hidden;
 		var defs = [];
-		if (unlocked && state.items.size > 0) {
+		if (unlocked) {
+			// The primary CTA must always exist — an empty vault is exactly
+			// where "New item" matters most (no dead ends).
 			defs.push({ id: 'vc-page-new', label: S('New item'), primary: true, onClick: function () { openNewItem(); } });
 		}
 		if (unlocked) {
-			defs.push({ id: 'vc-page-collections', label: S('Shared collections'), onClick: function () { openCollectionsDialog(); } });
 			defs.push({ id: 'vc-page-lock', label: S('Lock vault'), onClick: function () { lockVault('manual'); } });
 		}
 		VC.pageActions(defs);
@@ -1928,11 +2029,10 @@
 			state.editorApi = null;
 		}
 		clearClipboardTimer();
-		if (navigator.clipboard && navigator.clipboard.writeText) {
-			navigator.clipboard.writeText('').catch(function () { /* ignored */ });
-		}
+		wipeClipboardBestEffort();
 		if (state.lockTimer) clearTimeout(state.lockTimer);
 		if (state.lockTimerWarn) clearTimeout(state.lockTimerWarn);
+		if (state.dmsTimer) { clearInterval(state.dmsTimer); state.dmsTimer = null; }
 		wipeKeys();
 		clearUnlockedDom();
 		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false };
@@ -1972,6 +2072,7 @@
 	function wipeOnUnload() {
 		clearClipboardTimer();
 		stopTotp();
+		if (state.dmsTimer) { clearInterval(state.dmsTimer); state.dmsTimer = null; }
 		if (!CR) { state.vmk = null; state.secretKey = null; return; }
 		if (state.vmk) CR.wipe(state.vmk);
 		if (state.secretKey) CR.wipe(state.secretKey);
@@ -2219,6 +2320,671 @@
 		refreshFilterOptions();
 	}
 
+	/* ---------- one-time claim links (VC-12, freezes F13–F15) ---------- */
+	function newClaimId() {
+		var bytes = new Uint8Array(32);
+		crypto.getRandomValues(bytes);
+		return Array.from(bytes).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+	}
+	function claimPassHash(pass) {
+		return CR.powHashHex('vaultcheck-claim-pass-v1', pass);
+	}
+	function claimUrl(claimId, fragment) {
+		return window.location.origin + VC.appBase() + '/claim/' + claimId + '#' + fragment;
+	}
+	function claimStatusLabel(status) {
+		if (status === 'pending') return S('Waiting');
+		if (status === 'landed') return S('Landed');
+		if (status === 'expired') return S('Expired');
+		return S('Used');
+	}
+	function ttlSelect(id) {
+		var sel = el('select', { class: 'vc-select', id: id });
+		[['3600', S('1 hour')], ['21600', S('6 hours')], ['86400', S('24 hours')]]
+			.forEach(function (opt) { sel.appendChild(el('option', { value: opt[0], text: opt[1] })); });
+		return sel;
+	}
+	function passGateField(id) {
+		var input = el('input', {
+			class: 'vc-input', id: id, type: 'password', autocomplete: 'off',
+			placeholder: S('Leave empty for no passphrase')
+		});
+		return el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': id, text: S('Passphrase for the link (optional)') }),
+			input
+		]);
+	}
+	function showClaimLink(url) {
+		var input = el('input', {
+			class: 'vc-input', type: 'text', readonly: 'readonly',
+			'aria-label': S('One-time link')
+		});
+		input.value = url;
+		var copy = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Copy link')
+		});
+		copy.addEventListener('click', function () {
+			copyText(url, 'Link copied.').catch(function (e) { reportError(e); });
+		});
+		VC.openDialog({
+			title: S('Link ready'), noDirtyGuard: true,
+			body: el('div', {}, [
+				el('p', { class: 'vc-dialog__text', text: S('Anyone with this link can open it once. After that it stops working.') }),
+				el('div', { class: 'vc-secret__row' }, [input, el('span', { class: 'vc-secret__actions' }, [copy])]),
+				el('p', { class: 'vc-callout vc-callout--warning', text: S('Send the whole link — including the part after #. Without it, the secret cannot be opened.') })
+			]),
+			submitLabel: S('Done'), cancelLabel: S('Close')
+		});
+	}
+	async function createClaim(params, fragment) {
+		var claimId = newClaimId();
+		params.claim_id = claimId;
+		params.idempotency_key = claimId;
+		await api('/claims', { method: 'POST', json: params });
+		showClaimLink(claimUrl(claimId, fragment));
+	}
+	function openClaimLinkDialog(rec) {
+		if (!state.vmk) return;
+		var ttl = ttlSelect('vc-claim-ttl');
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-dialog__text', text: S('Create a one-time link to this item. Whoever opens it sees the secret once.') }),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-claim-ttl', text: S('Link lifetime') }), ttl
+			]),
+			passGateField('vc-claim-pass')
+		]);
+		VC.openDialog({
+			title: S('Share via link'), body: body,
+			submitLabel: S('Create link'), cancelLabel: S('Cancel'),
+			onSubmit: async function () {
+				var zoneKey = zoneKeyOf(rec);
+				if (!zoneKey) fail('session_expired');
+				var cek = await CR.unwrapItemCek(rec.wrappedCek, zoneKey, rec.itemId, rec.version);
+				if (!cek) fail('decrypt_failed');
+				var secret = await CR.toB64Url(await CR.randomBytes(32));
+				var sealedCek = await CR.sealClaimCek(cek, secret);
+				CR.wipe(cek);
+				var params = {
+					mode: 'send', payload_kind: 'item', item_id: rec.itemId,
+					sealed_cek: sealedCek, ttl: Number(ttl.value)
+				};
+				var pass = $('vc-claim-pass').value;
+				if (pass) params.claim_pass_hash = await claimPassHash(pass);
+				await createClaim(params, secret);
+			}
+		});
+	}
+	function openFreeLinkDialog() {
+		var kind = el('select', { class: 'vc-select', id: 'vc-free-kind' });
+		kind.appendChild(el('option', { value: 'text', text: S('Text') }));
+		kind.appendChild(el('option', { value: 'file', text: S('File (up to 2 MB)') }));
+		var textArea = el('textarea', {
+			class: 'vc-textarea', id: 'vc-free-text', rows: '4', autocomplete: 'off',
+			required: 'required'
+		});
+		var textFieldWrap = el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-free-text', text: S('Text to share') }), textArea
+		]);
+		var fileInput = el('input', { class: 'vc-input', id: 'vc-free-file', type: 'file' });
+		var fileFieldWrap = el('div', { class: 'vc-field', hidden: 'hidden' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-free-file', text: S('File (up to 2 MB)') }), fileInput
+		]);
+		kind.addEventListener('change', function () {
+			var isFile = kind.value === 'file';
+			textFieldWrap.hidden = isFile;
+			fileFieldWrap.hidden = !isFile;
+			textArea.required = !isFile;
+			fileInput.required = isFile;
+		});
+		var ttl = ttlSelect('vc-free-ttl');
+		var body = el('div', { class: 'vc-form' }, [
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-free-kind', text: S('What are you sharing?') }), kind
+			]),
+			textFieldWrap, fileFieldWrap,
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-free-ttl', text: S('Link lifetime') }), ttl
+			]),
+			passGateField('vc-free-pass')
+		]);
+		VC.openDialog({
+			title: S('Share via link'), body: body,
+			submitLabel: S('Create link'), cancelLabel: S('Cancel'),
+			onSubmit: async function () {
+				var isFile = kind.value === 'file';
+				var bytes;
+				if (isFile) {
+					var f = fileInput.files && fileInput.files[0];
+					if (!f) fail('validation_failed');
+					if (f.size > 2 * 1024 * 1024) fail('item_too_large');
+					var buf = new Uint8Array(await f.arrayBuffer());
+					bytes = CR.utf8(JSON.stringify({ file_name: f.name, data_b64: await CR.toB64(buf) }));
+				} else {
+					if (!textArea.value) fail('validation_failed');
+					bytes = CR.utf8(textArea.value);
+				}
+				var secret = await CR.toB64Url(await CR.randomBytes(32));
+				var payload = await CR.createClaimPayload(bytes, secret);
+				var params = {
+					mode: 'send', payload_kind: isFile ? 'file' : 'text',
+					ciphertext: payload.ciphertext, sealed_cek: payload.sealed_cek,
+					ttl: Number(ttl.value)
+				};
+				var pass = $('vc-free-pass').value;
+				if (pass) params.claim_pass_hash = await claimPassHash(pass);
+				await createClaim(params, secret);
+			}
+		});
+	}
+	function openRequestLinkDialog() {
+		if (!state.pubkeyB64) return;
+		var ttl = ttlSelect('vc-req-ttl');
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-dialog__text', text: S('Create a link someone can use to send you a secret. They encrypt on their device; the server never sees it.') }),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-req-ttl', text: S('Link lifetime') }), ttl
+			]),
+			passGateField('vc-req-pass')
+		]);
+		VC.openDialog({
+			title: S('Request a secret'), body: body,
+			submitLabel: S('Create link'), cancelLabel: S('Cancel'),
+			onSubmit: async function () {
+				var secret = await CR.toB64Url(await CR.randomBytes(32));
+				var params = {
+					mode: 'request', sealed_to: state.pubkeyB64, ttl: Number(ttl.value)
+				};
+				var pass = $('vc-req-pass').value;
+				if (pass) params.claim_pass_hash = await claimPassHash(pass);
+				var fragment = await CR.requestFragment(secret, state.pubkeyB64);
+				await createClaim(params, fragment);
+			}
+		});
+	}
+	function claimRowLabel(c) {
+		if (c.mode === 'request') return S('Request link');
+		if (c.payload_kind === 'item') {
+			var rec = c.item_id ? state.items.get(c.item_id) : null;
+			var p = plainOf(rec);
+			return p && p.title ? p.title : S('Vault item');
+		}
+		if (c.payload_kind === 'file') return S('File');
+		return S('Text');
+	}
+	function openLinksDialog() {
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-dialog__text', id: 'vc-links-status', role: 'status', text: S('Loading…') }),
+			el('div', { class: 'vc-field', id: 'vc-links-inbox', hidden: 'hidden' }),
+			el('div', { class: 'vc-field', id: 'vc-links-list' }),
+			el('div', { class: 'vc-claim__actions' }, [
+				(function () {
+					var b = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Share text or file') });
+					b.addEventListener('click', openFreeLinkDialog);
+					return b;
+				})(),
+				(function () {
+					var b = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Request a secret') });
+					b.addEventListener('click', openRequestLinkDialog);
+					return b;
+				})(),
+				(function () {
+					var b = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Agent access') });
+					b.addEventListener('click', openAgentsDialog);
+					return b;
+				})()
+			])
+		]);
+		VC.openDialog({
+			title: S('One-time links'), body: body, wide: true,
+			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true,
+			onOpen: function (api2) {
+				renderLinksPanel(api2).catch(function (e) {
+					var st = $('vc-links-status');
+					if (st) st.textContent = errText('generic_fallback');
+					normalizeError(e);
+				});
+			}
+		});
+	}
+	async function renderLinksPanel(api2) {
+		var listBox = $('vc-links-list');
+		var inboxBox = $('vc-links-inbox');
+		var status = $('vc-links-status');
+		if (!listBox) return;
+		var data = await api('/claims');
+		var inboxData = await api('/claims/inbox');
+		while (listBox.firstChild) listBox.removeChild(listBox.firstChild);
+		while (inboxBox.firstChild) inboxBox.removeChild(inboxBox.firstChild);
+		var inbox = (inboxData && inboxData.inbox) || [];
+		if (inbox.length) {
+			inboxBox.hidden = false;
+			inboxBox.appendChild(el('h3', { class: 'vc-label', text: S('Received secrets') }));
+			inbox.forEach(function (entry) {
+				var landBtn = el('button', {
+					type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: S('Add to vault')
+				});
+				landBtn.addEventListener('click', function () {
+					landBtn.disabled = true;
+					landInboxEntry(entry).then(function () {
+						return renderLinksPanel(api2);
+					}).catch(function (e) {
+						landBtn.disabled = false;
+						reportError(e);
+					});
+				});
+				inboxBox.appendChild(el('div', { class: 'vc-secret__row' }, [
+					el('span', { class: 'vc-detail-field__value', text: S('Someone sent you a secret') }),
+					el('span', { class: 'vc-secret__actions' }, [landBtn])
+				]));
+			});
+		} else {
+			inboxBox.hidden = true;
+		}
+		var claims = (data && data.claims) || [];
+		if (!claims.length) {
+			listBox.appendChild(el('p', { class: 'vc-dialog__text', text: S('No links yet.') }));
+		} else {
+			claims.forEach(function (c) {
+				var kids = [
+					el('span', { class: 'vc-item-row__main' }, [
+						el('span', { class: 'vc-item-row__title', text: claimRowLabel(c) }),
+						el('span', { class: 'vc-item-row__sub', text: claimStatusLabel(c.status) + ' · ' + S('Expires') + ' ' + fmtDateTime(c.expires_at) })
+					])
+				];
+				if (c.status === 'pending') {
+					var revBtn = el('button', {
+						type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Revoke')
+					});
+					revBtn.addEventListener('click', function () {
+						revBtn.disabled = true;
+						api('/claims/' + encodeURIComponent(String(c.id)), { method: 'DELETE' })
+							.then(function () {
+								announce(S('Link revoked.'));
+								return renderLinksPanel(api2);
+							})
+							.catch(function (e) { revBtn.disabled = false; reportError(e); });
+					});
+					kids.push(el('span', { class: 'vc-secret__actions' }, [revBtn]));
+				}
+				listBox.appendChild(el('div', { class: 'vc-item-row vc-item-row--static' }, kids));
+			});
+		}
+		if (status) status.textContent = '';
+	}
+	async function landInboxEntry(entry) {
+		if (!state.secretKey || !state.pubkeyB64) fail('session_expired');
+		var pubBytes = await CR.fromB64(state.pubkeyB64);
+		var plain = await CR.unsealFromPubkey(
+			entry.submitted_payload, pubBytes, state.secretKey);
+		if (!plain) fail('decrypt_failed');
+		var item;
+		var plainText = await CR.decodeUtf8(plain);
+		try { item = JSON.parse(plainText); }
+		catch (e) { item = { type: 'note', title: S('Received secret'), body: plainText }; }
+		var ok = await VC.confirmDialog(S('Add to vault?'),
+			Sf('“%s” arrived through a request link. It will stay marked as received via link until you trust it.', [item.title || S('Secret')]),
+			{ confirmLabel: S('Add to vault'), danger: false });
+		if (!ok) return;
+		item.source = 'request';
+		var itemId = await newItemId();
+		var enc = await CR.encryptItem(JSON.stringify(item), state.vmk, itemId, 1);
+		await api('/items', {
+			method: 'POST',
+			json: {
+				item_id: itemId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek,
+				source: 'request', untrusted: true
+			}
+		});
+		await api('/claims/' + encodeURIComponent(String(entry.id)) + '/landed', {
+			method: 'POST', json: { item_id: itemId }
+		});
+		await loadItems();
+		announce(S('Secret added to your vault.'));
+	}
+	async function trustItem(rec) {
+		var ok = await VC.confirmDialog(S('Trust this item?'),
+			S('Only trust it if you expected it and it looks right. It will stop being marked as received via link.'),
+			{ confirmLabel: S('Trust'), danger: false });
+		if (!ok) return;
+		try {
+			await api('/items/' + encodeURIComponent(rec.itemId) + '/trust', { method: 'POST', json: {} });
+			rec.untrusted = false;
+			if (rec.plain) rec.plain.source = 'request';
+			renderList();
+			renderDetail(rec);
+			announce(S('Item trusted.'));
+		} catch (e) { reportError(e); }
+	}
+
+	/* ---------- agent access grants (VC-11) ---------- */
+	var AGENT_TTLS = [['3600', '1 hour'], ['28800', '8 hours'], ['86400', '24 hours'], ['604800', '7 days']];
+	var AGENT_FIELD_CHOICES = [
+		['expose', 'Show value'],
+		['inject-only', 'Inject only (never returned as a value)'],
+		['deny', 'Do not share']
+	];
+	function agentStatusLabel(status) {
+		if (status === 'pending') return S('Waiting to pair');
+		if (status === 'active') return S('Active');
+		if (status === 'revoked') return S('Revoked');
+		return S('Expired');
+	}
+	function parseInjectTargetLines(text) {
+		var out = [];
+		(text || '').split('\n').forEach(function (line) {
+			line = line.trim();
+			if (!line) return;
+			var m = line.match(/^(\S+)\s+(\S+)$/);
+			if (!m) fail('validation_failed');
+			out.push({ host: m[1], header_param: m[2] });
+		});
+		return out;
+	}
+	/**
+	 * Grant dialog: paste the pairing code the agent printed, confirm the
+	 * fingerprint (TOFU), pick scope fields + TTL. The client builds the
+	 * bearer token + sealed package + filtered views — the server only
+	 * ever stores hashes and sealed ciphertext.
+	 */
+	function openAgentGrantDialog(rec) {
+		if (!state.vmk) return;
+		var plain = plainOf(rec);
+		if (!plain) fail('decrypt_failed');
+		var codeInput = el('textarea', {
+			class: 'vc-textarea', id: 'vc-ag-code', rows: '3', autocomplete: 'off',
+			required: 'required', placeholder: 'vcag-pair-1:…'
+		});
+		var fpRow = el('p', { class: 'vc-dialog__text', id: 'vc-ag-fp', hidden: 'hidden' });
+		codeInput.addEventListener('input', function () {
+			fpRow.hidden = true;
+			fpRow.dataset.pubkey = '';
+			CR.parsePairingCode(codeInput.value.trim()).then(function (parsed) {
+				if (!parsed) return;
+				return CR.pubkeyBase32Short(parsed.pubkeyB64).then(function (fp) {
+					fpRow.hidden = false;
+					fpRow.dataset.pubkey = parsed.pubkeyB64;
+					fpRow.dataset.bootstrap = parsed.bootstrapB64;
+					fpRow.textContent = S('Agent fingerprint') + ': ' + fp;
+				});
+			});
+		});
+		var labelInput = el('input', {
+			class: 'vc-input', id: 'vc-ag-label', type: 'text', required: 'required',
+			maxlength: '190', placeholder: S('e.g. Browser assistant on my laptop')
+		});
+		var ttl = el('select', { class: 'vc-select', id: 'vc-ag-ttl' });
+		AGENT_TTLS.forEach(function (opt) {
+			ttl.appendChild(el('option', { value: opt[0], text: S(opt[1]) }));
+		});
+		var fieldNames = Object.keys(plain).filter(function (k) {
+			return ['type', 'source', 'favorite', 'folder', 'tags'].indexOf(k) === -1
+				&& plain[k] !== null && typeof plain[k] !== 'object';
+		});
+		var fieldRows = el('div', { class: 'vc-field' }, [
+			el('span', { class: 'vc-label', text: S('What the agent may see') })
+		]);
+		fieldNames.forEach(function (name) {
+			var sel = el('select', { class: 'vc-select', 'data-agent-field': name });
+			var def = name === 'password' ? 'inject-only' : (name === 'notes' ? 'deny' : 'expose');
+			AGENT_FIELD_CHOICES.forEach(function (opt) {
+				sel.appendChild(el('option', { value: opt[0], text: S(opt[1]), selected: opt[0] === def ? 'selected' : null }));
+			});
+			fieldRows.appendChild(el('div', { class: 'vc-secret__row' }, [
+				el('span', { class: 'vc-detail-field__label', text: name }), sel
+			]));
+		});
+		var injectInput = el('textarea', {
+			class: 'vc-textarea', id: 'vc-ag-inject', rows: '3', autocomplete: 'off',
+			placeholder: S('host header-name — one per line, e.g. internal.example.com x-vaultcheck')
+		});
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-dialog__text', text: S('Let a helper program (agent) read parts of this item for a limited time. Run "vaultcheck-agent pair" on the device and paste the code it prints.') }),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-ag-code', text: S('Pairing code') }), codeInput, fpRow
+			]),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-ag-label', text: S('Name for this access') }), labelInput
+			]),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-ag-ttl', text: S('Access lifetime') }), ttl
+			]),
+			fieldRows,
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-ag-inject', text: S('Allowed injection targets (optional)') }), injectInput,
+				el('p', { class: 'vc-dialog__text', text: S('The agent may fill these fields only on the listed hosts.') })
+			])
+		]);
+		VC.openDialog({
+			title: S('Grant agent access'), body: body, wide: true,
+			submitLabel: S('Grant access'), cancelLabel: S('Cancel'),
+			onSubmit: async function () {
+				var parsed = await CR.parsePairingCode(codeInput.value.trim());
+				if (!parsed || fpRow.dataset.pubkey !== parsed.pubkeyB64) fail('validation_failed');
+				if (!labelInput.value.trim()) fail('validation_failed');
+				var injectTargets = parseInjectTargetLines(injectInput.value);
+				var fieldMap = {};
+				fieldRows.querySelectorAll('select[data-agent-field]').forEach(function (sel) {
+					fieldMap[sel.getAttribute('data-agent-field')] = sel.value;
+				});
+				var token = 'vcag_' + (await CR.toB64Url(await CR.randomBytes(32)));
+				var agentId = 'ag' + newClaimId().slice(0, 30);
+				var fields = {}; fields[rec.itemId] = fieldMap;
+				var sealedPackage = await CR.buildAgentPackage({
+					token: token, fields: fields,
+					inject_targets: injectTargets, scope_version: 1
+				}, parsed.pubkeyB64);
+				var zoneKey = zoneKeyOf(rec);
+				if (!zoneKey) fail('session_expired');
+				var pt = await CR.decryptItem(rec.ciphertext, rec.wrappedCek, zoneKey, rec.itemId, rec.version);
+				if (!pt) fail('decrypt_failed');
+				var view = await CR.buildAgentItemView({
+					grantId: agentId, itemId: rec.itemId, itemVersion: rec.version,
+					scopeVersion: 1, itemPlainObj: JSON.parse(pt),
+					fieldMap: fieldMap, agentPubkeyB64: parsed.pubkeyB64
+				});
+				var res = await api('/agents', {
+					method: 'POST',
+					json: {
+						agent_id: agentId, label: labelInput.value.trim(),
+						pubkey: parsed.pubkeyB64,
+						token_hash: await CR.agentTokenHash(token),
+						bootstrap_hash: await CR.agentTokenHash(parsed.bootstrapB64),
+						scope: 'item', item_ids: [rec.itemId],
+						fields: fields, inject_targets: injectTargets,
+						sealed_package: sealedPackage, views: [view],
+						ttl: Number(ttl.value), idempotency_key: agentId,
+						created_channel: 'pairing'
+					}
+				});
+				if (res && res.unresolved_hosts && res.unresolved_hosts.length) {
+					announce(S('Grant created — but these hosts did not resolve: ') + res.unresolved_hosts.join(', '));
+				} else {
+					announce(S('Agent access granted. The agent picks it up on its next pair poll.'));
+				}
+			}
+		});
+	}
+	function openAgentsDialog() {
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-dialog__text', id: 'vc-agents-status', role: 'status', text: S('Loading…') }),
+			el('div', { class: 'vc-field', id: 'vc-agents-list' }),
+			el('p', { class: 'vc-dialog__text', text: S('Revoking stops new fetches within a minute, but an agent may keep secrets it already fetched.') })
+		]);
+		VC.openDialog({
+			title: S('Agent access'), body: body,
+			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true,
+			onOpen: function (api2) {
+				renderAgentsPanel(api2).catch(function (e) {
+					var st = $('vc-agents-status');
+					if (st) st.textContent = errText('generic_fallback');
+					normalizeError(e);
+				});
+			}
+		});
+	}
+	async function renderAgentsPanel(api2) {
+		var listBox = $('vc-agents-list');
+		var status = $('vc-agents-status');
+		if (!listBox) return;
+		var data = await api('/agents');
+		while (listBox.firstChild) listBox.removeChild(listBox.firstChild);
+		var agents = (data && data.agents) || [];
+		if (!agents.length) {
+			listBox.appendChild(el('p', { class: 'vc-dialog__text', text: S('No agent access granted yet.') }));
+		} else {
+			agents.forEach(function (a) {
+				var kids = [
+					el('span', { class: 'vc-item-row__main' }, [
+						el('span', { class: 'vc-item-row__title', text: a.label }),
+						el('span', {
+							class: 'vc-item-row__sub',
+							text: agentStatusLabel(a.status) + ' · ' + S('Expires') + ' ' + fmtDateTime(a.expires_at)
+						})
+					])
+				];
+				if (a.status === 'pending' || a.status === 'active') {
+					var revBtn = el('button', {
+						type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Revoke')
+					});
+					revBtn.addEventListener('click', function () {
+						revBtn.disabled = true;
+						api('/agents/' + encodeURIComponent(String(a.agent_id)), { method: 'DELETE' })
+							.then(function () {
+								announce(S('Agent access revoked.'));
+								return renderAgentsPanel(api2);
+							})
+							.catch(function (e) { revBtn.disabled = false; reportError(e); });
+					});
+					kids.push(el('span', { class: 'vc-secret__actions' }, [revBtn]));
+				}
+				listBox.appendChild(el('div', { class: 'vc-item-row vc-item-row--static' }, kids));
+			});
+		}
+		if (status) status.textContent = '';
+	}
+
+	/* ---------- encrypted export + backups (VC-17, freeze F16) ---------- */
+	async function buildVcx() {
+		var data = await api('/export');
+		var kv = {};
+		((data && data.collections) || []).forEach(function (c) {
+			kv[String(c.collection_id)] = Number(c.key_version);
+		});
+		var manifest = {
+			collection_key_versions: kv,
+			exported_at: data.exported_at,
+			format_version: Number(data.format_version) || 1,
+			vault_version: Number(data.vault_version) || 0
+		};
+		var mac = await CR.signExportManifest(manifest, state.vmk);
+		var archive = {
+			format: data.format, format_version: manifest.format_version,
+			exported_at: manifest.exported_at, vault_version: manifest.vault_version,
+			vault: data.vault, items: data.items, collections: data.collections,
+			manifest: manifest, mac: mac
+		};
+		// Self-check right after signing: a bad MAC here means a broken
+		// client, not a forged server — either way, loud fail (SEC-A06).
+		var okMac = await CR.verifyExportManifest(manifest, mac, state.vmk);
+		if (!okMac) fail('export_verify_failed');
+		return JSON.stringify(archive);
+	}
+	async function downloadExport() {
+		var vcx = await buildVcx();
+		var stamp = new Date().toISOString().replace(/[:T]/g, '-').slice(0, 16);
+		VC.saveBlob(new Blob([vcx], { type: 'application/json' }), 'vaultcheck-export-' + stamp + '.vcx');
+		announce(S('Export verified and downloaded.'));
+	}
+	async function runBackup() {
+		var vcx = await buildVcx();
+		var res = await api('/export/backup', { method: 'POST', json: { vcx: vcx } });
+		announce(S('Backup saved to your Files.'));
+		return res;
+	}
+	async function maybeAutoBackup() {
+		try {
+			var data = await api('/settings');
+			var s = (data && data.settings) || {};
+			if (!s.backup_enabled || !state.vmk) return;
+			var interval = Number(s.backup_interval_h) || 24;
+			var last = s.last_backup_at ? Date.parse(s.last_backup_at) : 0;
+			if (Date.now() - last < interval * 3600 * 1000) return;
+			await runBackup();
+			await api('/settings', { method: 'PUT', json: { last_backup_at: new Date().toISOString() } });
+		} catch (e) {
+			// Backup failure must never block unlocking the vault.
+			normalizeError(e);
+		}
+	}
+	function openExportDialog() {
+		var enabled = el('input', { type: 'checkbox', id: 'vc-backup-enabled', name: 'backup_enabled' });
+		var interval = el('input', {
+			class: 'vc-input', id: 'vc-backup-interval', name: 'backup_interval_h',
+			type: 'number', min: '1', max: '720', value: '24'
+		});
+		var path = el('input', {
+			class: 'vc-input', id: 'vc-backup-path', name: 'backup_path',
+			type: 'text', value: 'Vault backups', maxlength: '512'
+		});
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-dialog__text', text: S('Download a signed backup file (.vcx). Everything inside stays encrypted — it only opens with your passphrase.') }),
+			(function () {
+				var b = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Download .vcx') });
+				b.addEventListener('click', function () {
+					b.disabled = true;
+					downloadExport().catch(function (e) { reportError(e); })
+						.finally(function () { b.disabled = false; });
+				});
+				return b;
+			})(),
+			el('h3', { class: 'vc-label', text: S('Automatic backups') }),
+			el('p', { class: 'vc-dialog__text', text: S('When enabled, a signed copy is saved to your Files while your vault is unlocked.') }),
+			el('div', { class: 'vc-field vc-switch-field' }, [
+				el('label', {}, [enabled, document.createTextNode(' ' + S('Save backups to my Files'))])
+			]),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-backup-interval', text: S('Back up every (hours)') }), interval
+			]),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-backup-path', text: S('Backup folder') }), path
+			]),
+			(function () {
+				var b = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Back up now') });
+				b.addEventListener('click', function () {
+					b.disabled = true;
+					runBackup().then(function () {
+						return api('/settings', { method: 'PUT', json: { last_backup_at: new Date().toISOString() } });
+					}).catch(function (e) { reportError(e); })
+						.finally(function () { b.disabled = false; });
+				});
+				return b;
+			})()
+		]);
+		VC.openDialog({
+			title: S('Export and backups'), body: body,
+			submitLabel: S('Save settings'), cancelLabel: S('Cancel'),
+			onSubmit: async function () {
+				await api('/settings', {
+					method: 'PUT',
+					json: {
+						backup_enabled: enabled.checked,
+						backup_interval_h: Number(interval.value) || 24,
+						backup_path: path.value
+					}
+				});
+				announce(S('Settings saved.'));
+			},
+			onOpen: function () {
+				api('/settings').then(function (data) {
+					var s = (data && data.settings) || {};
+					enabled.checked = s.backup_enabled === true;
+					if (s.backup_interval_h) interval.value = String(s.backup_interval_h);
+					if (s.backup_path) path.value = s.backup_path;
+				}).catch(function () { /* defaults stay */ });
+			}
+		});
+	}
+
 	/* ---------- static bindings ---------- */
 	function bindStatic() {
 		$('vc-unlock-form').addEventListener('submit', submitUnlock);
@@ -2262,9 +3028,385 @@
 			});
 		});
 		$('vc-empty-add').addEventListener('click', function () { openNewItem(); });
-		$('vc-collections-btn').addEventListener('click', function () { openCollectionsDialog(); });
-		$('vc-change-passphrase-btn').addEventListener('click', function () { openChangePassphrase(); });
-		$('vc-freeze-btn').addEventListener('click', function () { freezeVault(); });
+		/* ---------- VC-19 dead man's switch (trusted handover) ---------- */
+		// Alive proofs are cryptographic only: unseal the op='alive'
+		// challenge, post the nonce. Ambient traffic never touches the
+		// timer — SEC-B11 polls only READ the server-known state.
+		var DMS_POLL_MS = 60000;
+		async function dmsCheckIn() {
+			if (!state.secretKey || !state.pubkeyB64) fail('unlock_challenge_failed');
+			var ch = await api('/vault/alive-challenge');
+			var sealed = (ch && ch.sealed) || null;
+			if (!sealed) fail('unlock_challenge_failed');
+			var pubBytes = await CR.fromB64(state.pubkeyB64);
+			var plain = await CR.unsealFromPubkey(sealed, pubBytes, state.secretKey);
+			var payload = null;
+			try { payload = JSON.parse(await CR.decodeUtf8(plain)); } catch (e) { payload = null; }
+			if (!payload || !payload.nonce || payload.op !== 'alive') {
+				fail('unlock_challenge_failed');
+			}
+			return api('/vault/alive', {
+				method: 'POST',
+				json: { op: 'alive', nonce_b64: payload.nonce }
+			});
+		}
+		function dmsSchedulePoll() {
+			if (state.dmsTimer) return;
+			state.dmsTimer = setInterval(dmsPoll, DMS_POLL_MS);
+			dmsPoll();
+		}
+		async function dmsPoll() {
+			if (!state.vmk) return;
+			try {
+				var fresh = await api('/dms');
+				var prev = state.dms;
+				state.dms = fresh;
+				// Hostile-server suppression is detectable because the
+				// server returns last_alive_at — a suppressed switch would
+				// show a stale timer the client itself refreshed.
+				if (fresh && fresh.state === 'pending_release'
+					&& (!prev || prev.state !== 'pending_release')) {
+					announce(S('Your vault check-in was missed — the handover veto window is now open.'));
+				}
+			} catch (e) { /* poll failures are silent; the dialog re-loads */ }
+		}
+		function dmsStateLabel(dms) {
+			if (!dms || !dms.configured) return S('Not configured');
+			switch (dms.state) {
+				case 'armed': return S('Armed — watching for check-ins');
+				case 'pending_release': return S('Check-in missed — veto window open');
+				case 'released': return S('Released — trustees can claim');
+				default: return dms.state;
+			}
+		}
+		function dmsSoleManagedCollections() {
+			// Candidates: collections the owner manages and holds the CK
+			// for. Sole-manager is enforced server-side; the client shows
+			// the candidate set only.
+			var out = [];
+			state.collections.forEach(function (coll) {
+				if (coll.role === 'manager' && coll.ck) out.push(coll);
+			});
+			return out;
+		}
+		function openDmsDialog() {
+			if (!state.vmk) { announce(errText('session_expired')); return; }
+			var body = el('div', {});
+			VC.openDialog({
+				title: S('Trusted handover'),
+				body: body,
+				submitLabel: S('Done'),
+				cancelLabel: S('Close'),
+				noDirtyGuard: true,
+				wide: true
+			});
+			renderDms(body);
+		}
+		async function renderDms(body) {
+			while (body.firstChild) body.removeChild(body.firstChild);
+			body.appendChild(el('p', { class: 'vc-auth__hint', text: S('Loading…') }));
+			var dms = null;
+			try {
+				dms = await api('/dms');
+				state.dms = dms;
+			} catch (e) {
+				while (body.firstChild) body.removeChild(body.firstChild);
+				body.appendChild(el('p', { class: 'vc-field-error', role: 'alert', text: e.message }));
+				return;
+			}
+			while (body.firstChild) body.removeChild(body.firstChild);
+
+			// Legal honesty — the switch cannot testify to death.
+			body.appendChild(el('p', { class: 'vc-callout vc-callout--info', text: S('The handover checks for silence, not for death. It releases when you stop checking in — illness, a lost account or a forgotten passphrase trigger it too. Choose an interval you can keep.') }));
+
+			// ── status ──────────────────────────────────────────────────
+			var statusBits = [dmsStateLabel(dms)];
+			if (dms.configured && dms.deadline_at) {
+				statusBits.push(Sf('next deadline %s', [String(dms.deadline_at).slice(0, 10)]));
+			}
+			if (dms.state === 'pending_release' && dms.veto_ends_at) {
+				statusBits.push(Sf('veto until %s', [String(dms.veto_ends_at).slice(0, 10)]));
+			}
+			body.appendChild(el('p', { class: 'vc-auth__hint', text: statusBits.join(' — ') }));
+
+			var actions = el('div', { class: 'vc-dialog__actions' });
+			if (dms.configured) {
+				var checkinBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Check in now') });
+				checkinBtn.addEventListener('click', async function () {
+					checkinBtn.disabled = true;
+					try { await dmsCheckIn(); announce(S('Checked in.')); renderDms(body); }
+					catch (e) { announce(e.message); checkinBtn.disabled = false; }
+				});
+				actions.appendChild(checkinBtn);
+			}
+			if (dms.state === 'pending_release') {
+				var vetoBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Veto the handover — I am here') });
+				vetoBtn.addEventListener('click', async function () {
+					vetoBtn.disabled = true;
+					try {
+						await proveUnlockChallenge();
+						await api('/dms/veto', { method: 'POST' });
+						announce(S('Handover vetoed — the switch is armed again.'));
+						renderDms(body);
+					} catch (e) { announce(e.message); vetoBtn.disabled = false; }
+				});
+				actions.appendChild(vetoBtn);
+			}
+			body.appendChild(actions);
+
+			// ── config form ─────────────────────────────────────────────
+			var cfg = el('div', {});
+			if (!dms.configured) {
+				var enableBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Enable trusted handover') });
+				enableBtn.addEventListener('click', async function () {
+					enableBtn.disabled = true;
+					try {
+						await proveUnlockChallenge();
+						await api('/dms', { method: 'PUT', json: {} });
+						announce(S('Handover armed. Name your trustees below.'));
+						renderDms(body);
+					} catch (e) { announce(e.message); enableBtn.disabled = false; }
+				});
+				cfg.appendChild(el('p', { class: 'vc-auth__hint', text: S('No handover configured. When enabled, missing your check-in starts a veto window; silence past it releases sealed packages to your trustees.') }));
+				cfg.appendChild(enableBtn);
+			} else {
+				cfg.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Schedule') }));
+				var checkinInput = el('input', { class: 'vc-input', id: 'vc-dms-checkin', type: 'number', min: '7', max: '365', value: String(dms.checkin_days || 30) });
+				var warnInput = el('input', { class: 'vc-input', id: 'vc-dms-warn', type: 'text', value: (dms.warn_days || []).join(','), placeholder: '14,7,1' });
+				var vetoInput = el('input', { class: 'vc-input', id: 'vc-dms-veto', type: 'number', min: '0', max: '365', value: String(dms.veto_window_days || 3) });
+				cfg.appendChild(el('div', { class: 'vc-field' }, [
+					el('label', { class: 'vc-label', 'for': 'vc-dms-checkin', text: S('Days between check-ins (7–365)') }), checkinInput
+				]));
+				cfg.appendChild(el('div', { class: 'vc-field' }, [
+					el('label', { class: 'vc-label', 'for': 'vc-dms-warn', text: S('Warn me these many days before (comma list)') }), warnInput
+				]));
+				cfg.appendChild(el('div', { class: 'vc-field' }, [
+					el('label', { class: 'vc-label', 'for': 'vc-dms-veto', text: S('Veto window in days after a missed check-in') }), vetoInput
+				]));
+				var saveBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Save schedule') });
+				saveBtn.addEventListener('click', async function () {
+					saveBtn.disabled = true;
+					try {
+						await proveUnlockChallenge();
+						await api('/dms', { method: 'PUT', json: {
+							checkin_days: parseInt(checkinInput.value, 10),
+							warn_days: warnInput.value,
+							veto_window_days: parseInt(vetoInput.value, 10)
+						} });
+						announce(S('Schedule saved.'));
+						renderDms(body);
+					} catch (e) { announce(e.message); saveBtn.disabled = false; }
+				});
+				cfg.appendChild(saveBtn);
+			}
+			body.appendChild(cfg);
+
+			// ── trustees ────────────────────────────────────────────────
+			if (dms.configured) {
+				body.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Trustees') }));
+				var tList = el('ul', { class: 'vc-list' });
+				var active = (dms.trustees || []).filter(function (t) { return t.state !== 'revoked'; });
+				if (!active.length) {
+					body.appendChild(el('p', { class: 'vc-auth__hint', text: S('No trustees yet. A trustee receives a sealed copy of your vault keys only if the switch releases.') }));
+				}
+				active.forEach(function (t) {
+					var bits = [t.peer_name + ' — ' + t.state];
+					if (t.rekey_required) bits.push(S('re-seal needed (a key rotated)'));
+					var li = el('li', { class: 'vc-list__item' });
+					var row = el('div', { class: 'vc-list__row' }, [el('span', { text: bits.join(' — ') })]);
+					var resealBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Re-seal') });
+					resealBtn.addEventListener('click', function () { dmsSealCeremony(body, t.trustee_uid, t.peer_name); });
+					var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Remove') });
+					removeBtn.addEventListener('click', async function () {
+						removeBtn.disabled = true;
+						try {
+							await proveUnlockChallenge();
+							await api('/dms/trustees/' + encodeURIComponent(t.handover_id), { method: 'DELETE' });
+							announce(S('Trustee removed.'));
+							renderDms(body);
+						} catch (e) { announce(e.message); removeBtn.disabled = false; }
+					});
+					row.appendChild(resealBtn);
+					row.appendChild(removeBtn);
+					li.appendChild(row);
+					tList.appendChild(li);
+				});
+				body.appendChild(tList);
+				var addBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Add trustee') });
+				addBtn.addEventListener('click', function () { dmsSealCeremony(body, null, null); });
+				body.appendChild(addBtn);
+			}
+
+			// ── incoming (trustee view) ──────────────────────────────────
+			var incoming = (dms.incoming || []).filter(function (h) { return h.state !== 'revoked'; });
+			if (incoming.length) {
+				body.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Handovers addressed to you') }));
+				var iList = el('ul', { class: 'vc-list' });
+				incoming.forEach(function (h) {
+					var li = el('li', { class: 'vc-list__item' });
+					var row = el('div', { class: 'vc-list__row' }, [el('span', { text: h.peer_name + ' — ' + h.state })]);
+					if (h.state === 'released' || h.state === 'claimed') {
+						var claimBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: h.state === 'claimed' ? S('Re-download package') : S('Claim handover') });
+						claimBtn.addEventListener('click', function () { dmsClaimFlow(body, h); });
+						row.appendChild(claimBtn);
+					}
+					li.appendChild(row);
+					iList.appendChild(li);
+				});
+				body.appendChild(iList);
+			}
+		}
+
+		/* Seal ceremony: pick trustee → enter recovery key → choose scoped
+		 * collections → client seals {vmk, recovery_key, cks} to the
+		 * trustee's pubkey. The server stores ciphertext only. */
+		function dmsSealCeremony(parentBody, presetUid, presetName) {
+			var trusteePicker = presetUid
+				? null
+				: pickerField('vc-dms-trustee', directorySearch('users'));
+			var recoveryInput = el('input', {
+				class: 'vc-input', id: 'vc-dms-recovery', type: 'password',
+				autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false'
+			});
+			var scopeBox = el('div', {});
+			var candidates = dmsSoleManagedCollections();
+			var chosen = {};
+			candidates.forEach(function (coll) {
+				var cb = el('input', { type: 'checkbox', id: 'vc-dms-scope-' + coll.id });
+				cb.addEventListener('change', function () { chosen[coll.id] = cb.checked; });
+				scopeBox.appendChild(el('label', { class: 'vc-field', 'for': 'vc-dms-scope-' + coll.id }, [
+					cb, document.createTextNode(' ' + (coll.name || '#' + coll.id))
+				]));
+			});
+			var err = el('p', { class: 'vc-field-error', role: 'alert', hidden: 'hidden' });
+			var parts = [];
+			if (presetUid) {
+				parts.push(el('p', { class: 'vc-auth__hint', text: Sf('Re-seal the package for %s — new keys are sealed to their current public key.', [presetName || presetUid]) }));
+			} else {
+				parts.push(trusteePicker.node);
+			}
+			parts.push(el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-dms-recovery', text: S('Your recovery key (sealed into the package)') }), recoveryInput
+			]));
+			if (candidates.length) {
+				parts.push(el('p', { class: 'vc-label', text: S('Also hand over collections you manage alone:') }));
+				parts.push(scopeBox);
+			}
+			parts.push(err);
+			var inner = el('div', {}, parts);
+			VC.openDialog({
+				title: S('Seal trustee package'),
+				body: inner,
+				submitLabel: S('Seal and store'),
+				cancelLabel: S('Cancel'),
+				noDirtyGuard: true,
+				onOpen: function () { if (trusteePicker) trusteePicker.init(); },
+				onSubmit: async function () {
+					err.hidden = true;
+					var trustee = presetUid || (trusteePicker && trusteePicker._ids[0]) || '';
+					if (!trustee) {
+						err.textContent = S('Pick a trustee first.');
+						err.hidden = false;
+						return false;
+					}
+					var rk = await CR.normalizeRecoveryKey(recoveryInput.value);
+					if (!rk) {
+						err.textContent = errText('invalid_recovery_key');
+						err.hidden = false;
+						return false;
+					}
+					try {
+						var pubkey = await fetchPubkey(trustee);
+						var cks = {};
+						candidates.forEach(function (coll) { if (chosen[coll.id]) cks[String(coll.id)] = coll.ck; });
+						var sealed = await CR.buildHandoverPackage(
+							{ vmk: state.vmk, recoveryKey: rk, cks: cks }, pubkey);
+						await proveUnlockChallenge();
+						await api('/dms/trustees', { method: 'POST', json: {
+							trustee_uid: trustee,
+							sealed_package: sealed,
+							collections: Object.keys(cks).map(Number)
+						} });
+						announce(S('Trustee package sealed and stored.'));
+						renderDms(parentBody);
+					} catch (e) {
+						err.textContent = e.message;
+						err.hidden = false;
+						return false;
+					}
+				}
+			});
+		}
+
+		/* Trustee claim: unseal the package, then import the owner's item
+		 * ciphertexts into the trustee's own vault (re-encrypted to the
+		 * trustee VMK — personal-zone only, scoped collections skipped
+		 * when their CK is absent). */
+		function dmsClaimFlow(parentBody, handover) {
+			var inner = el('div', {});
+			inner.appendChild(el('p', { class: 'vc-auth__hint', text: Sf('%s released a handover to you. Claiming imports the released items into your own vault, re-encrypted to your key.', [handover.peer_name || handover.owner_uid]) }));
+			VC.openDialog({
+				title: S('Claim handover'),
+				body: inner,
+				submitLabel: S('Claim and import'),
+				cancelLabel: S('Cancel'),
+				noDirtyGuard: true,
+				onSubmit: async function () {
+					var res = await api('/dms/handovers/' + encodeURIComponent(handover.handover_id) + '/claim', { method: 'POST' });
+					var myPub = await myPubkeyBytes();
+					var pkg = await CR.openHandoverPackage(res.sealed_package, myPub, state.secretKey);
+					if (!pkg) fail('decrypt_failed');
+					var fetched = await api('/dms/handovers/' + encodeURIComponent(handover.handover_id) + '/items');
+					var imported = 0, skipped = 0;
+					for (var item of (fetched.items || [])) {
+						var zoneKey = item.collection_id ? pkg.cks[String(item.collection_id)] : pkg.vmk;
+						if (!zoneKey) { skipped++; continue; } // stale CK — owner must re-seal
+						try {
+							var plain = await CR.decryptItem(item.ciphertext, item.wrapped_cek, zoneKey, item.item_id, item.version);
+							var newId = await newItemId();
+							var enc = await CR.encryptItem(plain, state.vmk, newId, 1);
+							await api('/items', { method: 'POST', json: {
+								item_id: newId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek
+							} });
+							imported++;
+						} catch (e) { skipped++; }
+					}
+					announce(Sf('Imported %s item(s) — %s skipped.', [String(imported), String(skipped)]));
+					await loadItems();
+					renderDms(parentBody);
+				}
+			});
+		}
+
+		/* Sidebar tool entries (family chrome) map to the vault dialogs via
+		 * their href sentinel; the in-pane duplicate buttons were removed so
+		 * each action has exactly one owner. */
+		var vaultNavActions = {
+			'#collections': openCollectionsDialog,
+			'#links': openLinksDialog,
+			'#export': openExportDialog,
+			'#passphrase': openChangePassphrase,
+			'#freeze': freezeVault,
+			'#handover': openDmsDialog,
+		};
+		// Admin surfaces that configure the app itself, not vault contents —
+		// they must not require an unlocked VMK.
+		var vaultNavNoUnlock = {
+			'#access': openAccessDialog,
+		};
+		document.querySelectorAll('#app-navigation a.vc-nav__link').forEach(function (link) {
+			var href = link.getAttribute('href');
+			var action = vaultNavActions[href] || vaultNavNoUnlock[href];
+			if (!action) return;
+			link.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				if (!vaultNavNoUnlock[href] && !state.vmk) {
+					announce(S('Vault locked. Unlock to continue.'));
+					return;
+				}
+				action();
+			});
+		});
 		document.addEventListener('keydown', function (ev) {
 			onActivity();
 			if (ev.key === 'Escape' && state.selectedId

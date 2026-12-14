@@ -29,6 +29,10 @@ use OCP\AppFramework\Db\Entity;
  * @method void setWrappedCek(string $v)
  * @method int getTombstone()
  * @method void setTombstone(int $v)
+ * @method string getSource()
+ * @method void setSource(string $v)
+ * @method int getUntrusted()
+ * @method void setUntrusted(int $v)
  * @method \DateTime|null getDeletedAt()
  * @method void setDeletedAt(?\DateTime $v)
  * @method \DateTime getCreatedAt()
@@ -45,6 +49,8 @@ class ItemEntity extends Entity
 	protected $ciphertext;
 	protected $wrappedCek;
 	protected $tombstone;
+	protected $source = 'vault';
+	protected $untrusted = 0;
 	protected $deletedAt;
 	protected $createdAt;
 	protected $updatedAt;
@@ -55,6 +61,7 @@ class ItemEntity extends Entity
 		$this->addType('collectionId', 'integer');
 		$this->addType('version', 'integer');
 		$this->addType('tombstone', 'integer');
+		$this->addType('untrusted', 'integer');
 		$this->addType('deletedAt', 'datetime');
 		$this->addType('createdAt', 'datetime');
 		$this->addType('updatedAt', 'datetime');

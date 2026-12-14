@@ -740,6 +740,357 @@
 		return out;
 	}
 
+	// ── Claim links (VC-12, freeze F13–F15) ────────────────────────────────
+	//
+	// The unwrapping secret lives in the URL fragment and never reaches
+	// the server. claimUnwrapKey = SHA256("vaultcheck-claim-unwrap-v1|" ‖
+	// secretBytes); the item/freeform CEK is AEAD-sealed under it with
+	// AAD 'vaultcheck-claim-ceck-v1' (exactly 48 B decoded, like every
+	// wrapped key). Request mode additionally binds the requester pubkey
+	// fingerprint into the fragment (SEC-21): the submit page derives
+	// the fingerprint from the served pubkey and refuses on mismatch.
+
+	const CLAIM_CEKK_AAD = 'vaultcheck-claim-ceck-v1';
+	const CLAIM_PAYLOAD_AAD = 'vaultcheck-claim-payload-v1';
+	const CLAIM_UNWRAP_PREFIX = 'vaultcheck-claim-unwrap-v1|';
+
+	function toB64UrlSync(s, bytes) {
+		return b64Sync(s, bytes).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+	}
+
+	function fromB64UrlSync(s, str) {
+		let std = String(str).replace(/-/g, '+').replace(/_/g, '/');
+		while (std.length % 4 !== 0) std += '=';
+		return fromB64Sync(s, std);
+	}
+
+	async function claimUnwrapKey(fragmentSecretB64u) {
+		const s = await sodium();
+		const secret = fromB64UrlSync(s, fragmentSecretB64u);
+		const prefix = utf8(CLAIM_UNWRAP_PREFIX);
+		const msg = new Uint8Array(prefix.length + secret.length);
+		msg.set(prefix);
+		msg.set(secret, prefix.length);
+		return s.crypto_hash_sha256(msg);
+	}
+
+	/** Unwrap an item CEK under its zone key (VC-12 issuance path). */
+	async function unwrapItemCek(wrappedCek, zoneKey32, itemId, version) {
+		let aad;
+		try {
+			aad = itemAad(itemId, version);
+		} catch (e) {
+			return null;
+		}
+		const cek = await openAead(wrappedCek, zoneKey32, concatBytes(aad, utf8('|cek-v1')));
+		return cek && cek.length === 32 ? cek : null;
+	}
+
+	async function sealClaimCek(cekBytes, fragmentSecretB64u) {
+		const key = await claimUnwrapKey(fragmentSecretB64u);
+		try {
+			return await sealAead(cekBytes, key, utf8(CLAIM_CEKK_AAD));
+		} finally {
+			wipe(key);
+		}
+	}
+
+	async function unsealClaimCek(envelopeJson, fragmentSecretB64u) {
+		const key = await claimUnwrapKey(fragmentSecretB64u);
+		try {
+			const cek = await openAead(envelopeJson, key, utf8(CLAIM_CEKK_AAD));
+			return cek && cek.length === 32 ? cek : null;
+		} finally {
+			wipe(key);
+		}
+	}
+
+	/**
+	 * Freeform claim payload: fresh random key K seals the plaintext,
+	 * K itself is sealed under the fragment-derived key. Returns the
+	 * two envelopes the server stores ({ciphertext, sealed_cek}).
+	 */
+	async function createClaimPayload(plainBytes, fragmentSecretB64u) {
+		const k = await randomBytes(32);
+		try {
+			const ciphertext = await sealAead(plainBytes, k, utf8(CLAIM_PAYLOAD_AAD));
+			const sealed = await sealClaimCek(k, fragmentSecretB64u);
+			return { ciphertext, sealed_cek: sealed };
+		} finally {
+			wipe(k);
+		}
+	}
+
+	async function openClaimPayload(ciphertext, sealedCek, fragmentSecretB64u) {
+		const k = await unsealClaimCek(sealedCek, fragmentSecretB64u);
+		if (!k) return null;
+		try {
+			return await openAead(ciphertext, k, utf8(CLAIM_PAYLOAD_AAD));
+		} finally {
+			wipe(k);
+		}
+	}
+
+	/** Request-mode fragment: "<secretB64u>.<sha256hex(pubkey)>". */
+	async function requestFragment(secretB64u, publicKeyB64) {
+		return secretB64u + '.' + (await fingerprint(publicKeyB64));
+	}
+
+	function parseRequestFragment(fragment) {
+		if (typeof fragment !== 'string') return null;
+		const dot = fragment.indexOf('.');
+		if (dot < 1) return null;
+		const secret = fragment.slice(0, dot);
+		const fp = fragment.slice(dot + 1);
+		if (!/^[A-Za-z0-9_-]{16,}$/.test(secret) || !/^[0-9a-f]{64}$/.test(fp)) return null;
+		return { secret, fingerprint: fp };
+	}
+
+	/**
+	 * Lightweight proof-of-work for request-mode submits (SEC-B09):
+	 * SHA256(challenge + '|' + nonce) must start with `difficultyBits`
+	 * zero bits. Difficulty grows with failed attempts server-side.
+	 */
+	async function powHashHex(challenge, nonce) {
+		const s = await sodium();
+		return s.to_hex(s.crypto_hash_sha256(utf8(String(challenge) + '|' + String(nonce))));
+	}
+
+	function powLeadingZeroBits(hashBytes) {
+		let bits = 0;
+		for (let i = 0; i < hashBytes.length; i++) {
+			const b = hashBytes[i];
+			if (b === 0) { bits += 8; continue; }
+			let v = b;
+			while ((v & 0x80) === 0) { bits++; v <<= 1; }
+			break;
+		}
+		return bits;
+	}
+
+	async function powVerify(challenge, nonce, difficultyBits) {
+		const s = await sodium();
+		const h = s.crypto_hash_sha256(utf8(String(challenge) + '|' + String(nonce)));
+		return powLeadingZeroBits(h) >= difficultyBits;
+	}
+
+	async function powSolve(challenge, difficultyBits) {
+		const s = await sodium();
+		for (let nonce = 0; nonce < 100000000; nonce++) {
+			const h = s.crypto_hash_sha256(utf8(String(challenge) + '|' + String(nonce)));
+			if (powLeadingZeroBits(h) >= difficultyBits) return nonce;
+		}
+		throw new Error('pow_solve_exhausted');
+	}
+
+	// ── Encrypted export (VC-17, freeze F16) ───────────────────────────────
+	//
+	// .vcx manifest authenticity = HMAC-SHA256 under a VMK-derived key
+	// over the canonical manifest JSON (exported_at + vault version +
+	// each collection key_version, SEC-A06). The server cannot forge
+	// it: producing a valid MAC requires the VMK, which never leaves
+	// the client.
+
+	const EXPORT_MAC_PREFIX = 'vaultcheck-export-mac-v1|';
+
+	function exportManifestCanonical(manifest) {
+		const kv = (manifest && manifest.collection_key_versions) || {};
+		const pairs = Object.keys(kv)
+			.map((k) => [Number(k), Number(kv[k])])
+			.filter(([id, v]) => Number.isSafeInteger(id) && Number.isSafeInteger(v))
+			.sort((a, b) => a[0] - b[0])
+			.map(([id, v]) => JSON.stringify(String(id)) + ':' + String(v))
+			.join(',');
+		return '{"collection_key_versions":{' + pairs + '},'
+			+ '"exported_at":' + JSON.stringify(String((manifest || {}).exported_at || '')) + ','
+			+ '"format_version":' + String(Number((manifest || {}).format_version) || 1) + ','
+			+ '"vault_version":' + String(Number((manifest || {}).vault_version) || 0) + '}';
+	}
+
+	async function exportMacKey(vmkBytes) {
+		const s = await sodium();
+		const prefix = utf8(EXPORT_MAC_PREFIX);
+		const msg = new Uint8Array(prefix.length + vmkBytes.length);
+		msg.set(prefix);
+		msg.set(vmkBytes, prefix.length);
+		return s.crypto_hash_sha256(msg);
+	}
+
+	async function signExportManifest(manifest, vmkBytes) {
+		const s = await sodium();
+		const key = await exportMacKey(vmkBytes);
+		try {
+			const msg = utf8(exportManifestCanonical(manifest));
+			let mac;
+			if (typeof s.crypto_hash_hmacsha256 === 'function') {
+				mac = s.crypto_hash_hmacsha256(msg, key);
+			} else {
+				mac = hmacWith((m) => s.crypto_hash_sha256(m), 64, key, msg);
+			}
+			return s.to_hex(mac);
+		} finally {
+			wipe(key);
+		}
+	}
+
+	async function verifyExportManifest(manifest, macHex, vmkBytes) {
+		if (typeof macHex !== 'string' || !/^[0-9a-f]{64}$/.test(macHex)) return false;
+		const expected = await signExportManifest(manifest, vmkBytes);
+		if (expected.length !== macHex.length) return false;
+		let diff = 0;
+		for (let i = 0; i < expected.length; i++) diff |= expected.charCodeAt(i) ^ macHex.charCodeAt(i);
+		return diff === 0;
+	}
+
+	// ── Agent grants (VC-11) ───────────────────────────────────────────────
+
+	const PAIRING_PREFIX = 'vcag-pair-1:';
+
+	/** SHA-256 hex of the raw bearer — the only token form the server stores. */
+	async function agentTokenHash(rawToken) {
+		const s = await sodium();
+		return s.to_hex(s.crypto_hash_sha256(utf8(rawToken)));
+	}
+
+	/**
+	 * Pairing code the agent prints: 'vcag-pair-1:<pubkeyB64>:<bootstrapB64>'.
+	 * The owner UI parses + shows base32(pubkey)[:12] for TOFU confirm.
+	 */
+	async function makePairingCode(pubkeyB64, bootstrapSecretBytes) {
+		return PAIRING_PREFIX + pubkeyB64 + ':' + await toB64(bootstrapSecretBytes);
+	}
+
+	/** → {pubkeyB64, bootstrapB64} or null on any malformed input. */
+	async function parsePairingCode(code) {
+		if (typeof code !== 'string' || !code.startsWith(PAIRING_PREFIX)) return null;
+		const rest = code.slice(PAIRING_PREFIX.length);
+		const parts = rest.split(':');
+		if (parts.length !== 2) return null;
+		try {
+			const s = await sodium();
+			const pk = fromB64Sync(s, parts[0]);
+			const bs = fromB64Sync(s, parts[1]);
+			if (pk.length !== 32 || bs.length < 16 || bs.length > 64) return null;
+			return { pubkeyB64: parts[0], bootstrapB64: parts[1] };
+		} catch (e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Owner side: the grant package sealed to the agent pubkey. Contents:
+	 * {v, token, fields, inject_targets, scope_version, collection_key?} —
+	 * the enforced scope copy (the server's scope_json is advisory only).
+	 */
+	async function buildAgentPackage(pkg, agentPubkeyB64) {
+		return sealToPubkey(utf8(JSON.stringify(Object.assign({ v: 1 }, pkg))), agentPubkeyB64);
+	}
+
+	/** Agent side: open + parse the grant package; null on failure. */
+	async function openAgentPackage(envelopeJson, pubkeyBytes, secretKeyBytes) {
+		const pt = await unsealFromPubkey(envelopeJson, pubkeyBytes, secretKeyBytes);
+		if (!pt) return null;
+		try {
+			const pkg = JSON.parse(await decodeUtf8(pt));
+			if (pkg.v !== 1 || typeof pkg.token !== 'string') return null;
+			return pkg;
+		} catch (e) {
+			return null;
+		}
+	}
+
+	/**
+	 * Item-scoped view (SEC-11 cryptographic field scope): the item's
+	 * decrypted fields are filtered by the scope map — 'deny' fields are
+	 * physically absent from the re-encrypted view; 'inject-only' fields
+	 * are present but tagged so the broker never returns them as values.
+	 * The view embeds {grant_id, scope_version, item_version} so a stale
+	 * or hostile-rescoped package is detectable.
+	 *
+	 * fieldMap: {field: 'expose'|'inject-only'|'deny'}; absent key = deny.
+	 * → {item_id, sealed_cek, view_ciphertext, item_version}
+	 */
+	async function buildAgentItemView(opts) {
+		const { grantId, itemId, itemVersion, scopeVersion, itemPlainObj, fieldMap, agentPubkeyB64 } = opts;
+		const fields = {};
+		for (const [name, action] of Object.entries(fieldMap || {})) {
+			if (action === 'deny') continue;
+			if (itemPlainObj && Object.prototype.hasOwnProperty.call(itemPlainObj, name)) {
+				fields[name] = { v: itemPlainObj[name], mode: action };
+			}
+		}
+		const viewPt = JSON.stringify({
+			t: 'vc-agent-view', grant_id: grantId,
+			scope_version: scopeVersion, item_version: itemVersion,
+			fields,
+		});
+		const grantCek = await randomBytes(32);
+		const aad = utf8('vc-agent-view|' + grantId + '|' + itemId + '|' + itemVersion);
+		const view_ciphertext = await sealAead(utf8(viewPt), grantCek, aad);
+		const sealed_cek = await sealToPubkey(grantCek, agentPubkeyB64);
+		return { item_id: itemId, sealed_cek, view_ciphertext, item_version: itemVersion };
+	}
+
+	/**
+	 * VC-19 dead man's switch: the handover package the owner seals to a
+	 * trustee's pubkey. Contents: {v, vmk, recovery_key, cks:{collId:ckB64}}
+	 * — everything the heir needs to decrypt the owner's personal zone
+	 * (VMK + recovery key) plus scoped collection keys. The enforced
+	 * content lives INSIDE the seal; the server's scope_json is advisory.
+	 */
+	async function buildHandoverPackage(opts, trusteePubkeyB64) {
+		const { vmk, recoveryKey, cks } = opts || {};
+		if (!(vmk instanceof Uint8Array) || vmk.length !== 32) {
+			throw new Error('handover: vmk must be 32 bytes');
+		}
+		if (typeof recoveryKey !== 'string' || recoveryKey === '') {
+			throw new Error('handover: recovery_key required');
+		}
+		const ckMap = {};
+		for (const [cid, ck] of Object.entries(cks || {})) {
+			if (!(ck instanceof Uint8Array) || ck.length !== 32) {
+				throw new Error('handover: every collection key must be 32 bytes');
+			}
+			ckMap[String(cid)] = await toB64(ck);
+		}
+		const pkg = { v: 1, vmk: await toB64(vmk), recovery_key: recoveryKey, cks: ckMap };
+		return sealToPubkey(utf8(JSON.stringify(pkg)), trusteePubkeyB64);
+	}
+
+	/** Trustee side: open + parse a handover package; null on failure. */
+	async function openHandoverPackage(envelopeJson, pubkeyBytes, secretKeyBytes) {
+		const pt = await unsealFromPubkey(envelopeJson, pubkeyBytes, secretKeyBytes);
+		if (!pt) return null;
+		try {
+			const pkg = JSON.parse(await decodeUtf8(pt));
+			if (pkg.v !== 1 || typeof pkg.vmk !== 'string' || typeof pkg.recovery_key !== 'string') return null;
+			const vmk = await fromB64(pkg.vmk);
+			if (!vmk || vmk.length !== 32) return null;
+			const cks = {};
+			for (const [cid, ckB64] of Object.entries(pkg.cks || {})) {
+				const ck = await fromB64(ckB64);
+				if (ck && ck.length === 32) cks[cid] = ck;
+			}
+			return { v: 1, vmk, recovery_key: pkg.recovery_key, cks };
+		} catch (e) {
+			return null;
+		}
+	}
+
+	/** Agent side: open a scoped item view; null on failure/stale scope. */
+	async function openAgentItemView(view, grantCekBytes, aadGrantId, aadItemId, aadItemVersion) {
+		const aad = utf8('vc-agent-view|' + aadGrantId + '|' + aadItemId + '|' + aadItemVersion);
+		const pt = await openAead(view.view_ciphertext, grantCekBytes, aad);
+		if (!pt) return null;
+		try {
+			const obj = JSON.parse(await decodeUtf8(pt));
+			if (obj.t !== 'vc-agent-view') return null;
+			return obj;
+		} catch (e) {
+			return null;
+		}
+	}
+
 	// ── exports ────────────────────────────────────────────────────────────
 
 	const api = {
@@ -752,7 +1103,18 @@
 		fingerprint, pubkeyBase32Short,
 		RECOVERY_ALPHABET, generateRecoveryKey, normalizeRecoveryKey,
 		initVault, unlockVault, unlockVaultRecovery,
-		itemAad, encryptItem, decryptItem,
+		itemAad, encryptItem, decryptItem, unwrapItemCek,
+		claimUnwrapKey, sealClaimCek, unsealClaimCek,
+		agentTokenHash, makePairingCode, parsePairingCode,
+		buildAgentPackage, openAgentPackage,
+		buildAgentItemView, openAgentItemView,
+		buildHandoverPackage, openHandoverPackage,
+		createClaimPayload, openClaimPayload,
+		requestFragment, parseRequestFragment,
+		powSolve, powVerify, powLeadingZeroBits, powHashHex,
+		exportManifestCanonical, signExportManifest, verifyExportManifest,
+		toB64Url: async (bytes) => { const s = await sodium(); return toB64UrlSync(s, bytes); },
+		fromB64Url: async (str) => { const s = await sodium(); return fromB64UrlSync(s, str); },
 		totp, totpDefault,
 		PASSWORD_CHARSET, generatePassword, generatePin, pickWord,
 	};

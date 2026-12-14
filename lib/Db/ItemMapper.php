@@ -166,6 +166,32 @@ class ItemMapper extends QBMapper
 		return $this->findEntities($qb);
 	}
 
+	/**
+	 * Rows authored by $uid (VC-17 export): own personal rows plus own
+	 * rows inside the given active collections. Other members' rows
+	 * are explicitly not exportable.
+	 *
+	 * @param list<int> $collectionIds
+	 * @return list<ItemEntity>
+	 */
+	public function findAuthoredByUid(string $uid, array $collectionIds): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->orX(
+				$qb->expr()->isNull('collection_id'),
+				...($collectionIds === [] ? [] : [
+					$qb->expr()->in('collection_id', $qb->createParameter('vcExpCollIds')),
+				]),
+			))
+			->orderBy('updated_at', 'ASC')->addOrderBy('id', 'ASC');
+		if ($collectionIds !== []) {
+			$qb->setParameter('vcExpCollIds', $collectionIds, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY);
+		}
+		return $this->findEntities($qb);
+	}
+
 	/** @return list<ItemEntity> every row of a collection (rotation, VC-09) */
 	public function findByCollection(int $collectionId): array
 	{
@@ -249,12 +275,56 @@ class ItemMapper extends QBMapper
 			->set('wrapped_cek', $qb->createNamedParameter($item->getWrappedCek()))
 			->set('version', $qb->createNamedParameter((int)$item->getVersion(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('tombstone', $qb->createNamedParameter((int)$item->getTombstone(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->set('source', $qb->createNamedParameter((string)($item->getSource() ?? 'vault')))
+			->set('untrusted', $qb->createNamedParameter((int)($item->getUntrusted() ?? 0), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('deleted_at', $qb->createNamedParameter($item->getDeletedAt()?->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($item->getUpdatedAt()?->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$item->getId(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('version', $qb->createNamedParameter($expectedVersion, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 		return (int)$qb->executeStatement() === 1;
+	}
+
+	/**
+	 * Clear the request-link "untrusted" flag (SEC-13 owner approval).
+	 * Guarded UPDATE on the row's own id — only an untrusted row flips.
+	 */
+	public function clearUntrusted(int $rowId): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('untrusted', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('untrusted', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		return (int)$qb->executeStatement() === 1;
+	}
+
+	/**
+	 * SEC-13 land-time enforcement: an item created from a request-claim
+	 * inbox entry is flagged request-sourced + untrusted server-side, so
+	 * the marker does not depend on the landing client self-reporting.
+	 */
+	public function markRequestSourced(int $rowId, string $uid): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('source', $qb->createNamedParameter('request'))
+			->set('untrusted', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		return (int)$qb->executeStatement() === 1;
+	}
+
+	/** @return list<ItemEntity> every non-tombstone row authored by uid (any zone) — VC-17 export */
+	public function findAllAuthoredByUid(string $uid): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->orderBy('id', 'ASC');
+		return $this->findEntities($qb);
 	}
 
 	/**

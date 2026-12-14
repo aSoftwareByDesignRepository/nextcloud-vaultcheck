@@ -1,0 +1,186 @@
+<?php
+
+declare(strict_types=1);
+
+/**
+ * SPDX-FileCopyrightText: 2026 Alexander Mäule <info@software-by-design.de>
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ */
+
+namespace OCA\VaultCheck\Service;
+
+use OCP\IConfig;
+use OCP\IUserManager;
+use OCP\L10N\IFactory as L10NFactory;
+use OCP\Mail\IMailer;
+use OCP\Notification\IManager as INotificationManager;
+use OCP\Notification\INotification;
+use Psr\Log\LoggerInterface;
+
+/**
+ * VC-19 notification leg — NC notifications + email for every release-
+ * relevant event. Metadata-only by contract (NFR notifications): the
+ * subject kinds below carry day counts and peer names, NEVER item
+ * names, ciphertext, keys, or package contents. Strings are localized
+ * in the RECIPIENT's language (L5-06 plural rules honored).
+ *
+ * All sends are best-effort: a notification/mail outage must never
+ * break the state machine — failures are logged, never rethrown.
+ */
+class DmsNotificationService
+{
+	private const APP = 'vaultcheck';
+
+	public function __construct(
+		private readonly INotificationManager $notifications,
+		private readonly IMailer $mailer,
+		private readonly L10NFactory $l10nFactory,
+		private readonly IConfig $config,
+		private readonly IUserManager $userManager,
+		private readonly LoggerInterface $logger,
+	) {
+	}
+
+	/** Deadline approaching — $daysLeft until pending_release opens. */
+	public function warnOwner(string $owner, int $daysLeft): void
+	{
+		$this->send($owner, 'dms_warn', ['days' => $daysLeft], 'warn');
+	}
+
+	/** Deadline passed; veto window runs for $vetoDays days. */
+	public function pendingOpened(string $owner, int $vetoDays): void
+	{
+		$this->send($owner, 'dms_pending', ['days' => $vetoDays], 'pending');
+	}
+
+	/** Veto window elapsed — trustee packages are now claimable. */
+	public function releasedToOwner(string $owner): void
+	{
+		$this->send($owner, 'dms_released', [], 'released');
+	}
+
+	/** Trustee leg: a package addressed to them is claimable. */
+	public function availableToTrustee(string $trustee, string $owner): void
+	{
+		$this->send($trustee, 'dms_available', ['owner' => $this->name($owner)], 'available');
+	}
+
+	/** Anti-takeover: trustee learns they were newly named. */
+	public function trusteeAdded(string $trustee, string $owner): void
+	{
+		$this->send($trustee, 'dms_trustee_added', ['owner' => $this->name($owner)], 'trustee_added');
+	}
+
+	/** Anti-takeover: trustee learns the package was revoked/account lost. */
+	public function trusteeRemoved(string $trustee, string $owner): void
+	{
+		$this->send($trustee, 'dms_trustee_removed', ['owner' => $this->name($owner)], 'trustee_removed');
+	}
+
+	/** Anti-takeover: trustees learn the owner shortened the interval. */
+	public function trusteeConfigChanged(string $trustee, string $owner): void
+	{
+		$this->send($trustee, 'dms_config_changed', ['owner' => $this->name($owner)], 'config_changed');
+	}
+
+	/** CK rotated under a scoped collection — owner must re-seal. */
+	public function rekeyRequired(string $owner): void
+	{
+		$this->send($owner, 'dms_rekey', [], 'rekey');
+	}
+
+	/** Owner learns a trustee claimed the released package. */
+	public function claimed(string $owner, string $trustee): void
+	{
+		$this->send($owner, 'dms_claimed', ['trustee' => $this->name($trustee)], 'claimed');
+	}
+
+	// ── plumbing ────────────────────────────────────────────────────────
+
+	private function name(string $uid): string
+	{
+		return $this->userManager->get($uid)?->getDisplayName() ?? $uid;
+	}
+
+	private function send(string $uid, string $subject, array $params, string $mailKind): void
+	{
+		$this->sendNotification($uid, $subject, $params);
+		$this->sendMail($uid, $subject, $params, $mailKind);
+	}
+
+	private function sendNotification(string $uid, string $subject, array $params): void
+	{
+		try {
+			$n = $this->notifications->createNotification();
+			$n->setApp(self::APP)
+				->setUser($uid)
+				->setDateTime(new \DateTime('now', new \DateTimeZone('UTC')))
+				->setObject('dms', 'switch')
+				->setSubject($subject, $params);
+			$this->notifications->notify($n);
+		} catch (\Throwable $e) {
+			$this->logger->warning('vaultcheck DMS notification failed for ' . $uid . ': ' . $e->getMessage());
+		}
+	}
+
+	private function sendMail(string $uid, string $subject, array $params, string $kind): void
+	{
+		$user = $this->userManager->get($uid);
+		$address = $user?->getEMailAddress();
+		if ($address === null || $address === '') {
+			return;
+		}
+		try {
+			$lang = $this->config->getUserValue($uid, 'core', 'lang', '');
+			$l = $this->l10nFactory->get(self::APP, $lang === '' ? null : $lang);
+			$days = is_int($params['days'] ?? null) ? $params['days'] : 0;
+			[$subjectLine, $body] = match ($kind) {
+				'warn' => [
+					$l->t('VaultCheck: check-in due soon'),
+					$l->n('Your VaultCheck check-in is due within %n day. Unlock your vault to stay in control.', 'Your VaultCheck check-in is due within %n days. Unlock your vault to stay in control.', $days),
+				],
+				'pending' => [
+					$l->t('VaultCheck: handover pending — veto now'),
+					$l->n('You missed your check-in. Your handover will be released to your trustee in %n day unless you open VaultCheck and veto it.', 'You missed your check-in. Your handover will be released to your trustees in %n days unless you open VaultCheck and veto it.', $days),
+				],
+				'released' => [
+					$l->t('VaultCheck: handover released'),
+					$l->t('Your check-in deadline and veto window have passed. Your trustee packages can now be claimed. If you are reading this, open VaultCheck to review and revoke trustees.'),
+				],
+				'available' => [
+					$l->t('VaultCheck: a handover is available to you'),
+					$l->t('%s has released a trusted handover package to you. Open VaultCheck to claim it.', [$params['owner'] ?? '']),
+				],
+				'trustee_added' => [
+					$l->t('VaultCheck: you were named a trustee'),
+					$l->t('%s named you as a trustee for their vault handover. No action is needed unless a handover is released.', [$params['owner'] ?? '']),
+				],
+				'trustee_removed' => [
+					$l->t('VaultCheck: trustee handover withdrawn'),
+					$l->t('%s is no longer handing their vault over to you.', [$params['owner'] ?? '']),
+				],
+				'config_changed' => [
+					$l->t('VaultCheck: handover settings changed'),
+					$l->t('%s shortened their check-in interval — the handover to you may trigger sooner.', [$params['owner'] ?? '']),
+				],
+				'rekey' => [
+					$l->t('VaultCheck: re-seal a trustee package'),
+					$l->t('You rotated a collection key that a trustee package covers. Re-seal the package in VaultCheck so the trustee receives the current key.'),
+				],
+				'claimed' => [
+					$l->t('VaultCheck: a trustee claimed the handover'),
+					$l->t('%s claimed your handover package.', [$params['trustee'] ?? '']),
+				],
+				default => throw new \LogicException('unknown dms mail kind'),
+			};
+			$message = $this->mailer->createMessage();
+			$message->setTo([$address => $user->getDisplayName()]);
+			$message->setSubject($subjectLine);
+			$message->setBody($body, 'text/plain');
+			$this->mailer->send($message);
+		} catch (\Throwable $e) {
+			// Mail is best-effort (instance may not have SMTP configured).
+			$this->logger->info('vaultcheck DMS mail to ' . $uid . ' skipped: ' . $e->getMessage());
+		}
+	}
+}

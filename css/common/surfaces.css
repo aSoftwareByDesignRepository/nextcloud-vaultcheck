@@ -815,6 +815,7 @@ dialog.vc-dialog {
 	border: 1px solid var(--vc-border-strong);
 	border-radius: var(--vc-radius-lg);
 	padding: var(--vc-space-5);
+	box-sizing: border-box;
 	width: min(34rem, calc(100vw - 2 * var(--vc-space-4)));
 	max-height: 85dvh;
 	overflow-y: auto;

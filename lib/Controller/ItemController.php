@@ -81,6 +81,15 @@ class ItemController extends Controller
 		));
 	}
 
+	/** VC-12/SEC-13: owner approves a request-sourced item (clears untrusted). */
+	#[NoAdminRequired]
+	public function trust(string $id): JSONResponse
+	{
+		return $this->respond(fn (): array => ItemService::serialize(
+			$this->items->trust($this->uid(), $id, $this->ip(), $this->sessionId()),
+		));
+	}
+
 	/** VC-15: prior ciphertext versions, newest first (ciphertext-only). */
 	#[NoAdminRequired]
 	public function revisions(string $id): JSONResponse

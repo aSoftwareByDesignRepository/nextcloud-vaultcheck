@@ -20,7 +20,7 @@ use OCP\Migration\IRepairStep;
  */
 class EnsureVaultCheckSchema implements IRepairStep
 {
-	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock', 'vc_collection', 'vc_coll_member', 'vc_coll_group', 'vc_item_rev'];
+	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock', 'vc_collection', 'vc_coll_member', 'vc_coll_group', 'vc_item_rev', 'vc_claim', 'vc_agent', 'vc_agent_item', 'vc_dms', 'vc_handover'];
 
 	private const EXPECTED_COLUMNS = [
 		'vc_vault' => ['salt2', 'wrapped_sk', 'kdf_outlen', 'lockdown_at'],
@@ -31,6 +31,11 @@ class EnsureVaultCheckSchema implements IRepairStep
 		'vc_coll_member' => ['collection_id', 'uid', 'role', 'wrapped_ck', 'status', 'source', 'expires_at', 'acked_at'],
 		'vc_coll_group' => ['collection_id', 'gid', 'role'],
 		'vc_item_rev' => ['collection_id', 'item_id', 'version', 'aad', 'ciphertext', 'wrapped_cek', 'saved_at'],
+		'vc_claim' => ['claim_hash', 'mode', 'payload_kind', 'sealed_to', 'claim_pass_hash', 'expires_at'],
+		'vc_agent' => ['agent_id', 'uid', 'token_hash', 'pubkey', 'scope_json', 'sealed_package', 'scope_version', 'expires_at', 'revoked_at'],
+		'vc_agent_item' => ['agent_row_id', 'item_id', 'sealed_cek', 'view_ciphertext'],
+		'vc_dms' => ['owner_uid', 'checkin_days', 'warn_days', 'veto_window_days', 'last_alive_at', 'state', 'pending_since'],
+		'vc_handover' => ['handover_id', 'owner_uid', 'trustee_uid', 'scope_json', 'sealed_blob', 'state', 'rekey_required'],
 	];
 
 	public function __construct(

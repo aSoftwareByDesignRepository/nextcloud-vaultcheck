@@ -42,7 +42,7 @@ VaultCheck speichert Zugangsdaten (Logins, TOTP-Geheimnisse, sichere Notizen) au
 
 - Nextcloud 32–35 · PHP 8.2–8.5 mit Sodium-Erweiterung
 	]]></description>
-	<version>1.1.0</version>
+	<version>1.4.0</version>
 	<licence>agpl</licence>
 	<author mail="info@software-by-design.de" homepage="https://nextcloud.software-by-design.de/">Alexander Mäule</author>
 	<namespace>VaultCheck</namespace>
@@ -55,6 +55,7 @@ VaultCheck speichert Zugangsdaten (Logins, TOTP-Geheimnisse, sichere Notizen) au
 	</dependencies>
 	<background-jobs>
 		<job>OCA\VaultCheck\BackgroundJob\RetentionPurgeJob</job>
+		<job>OCA\VaultCheck\BackgroundJob\DmsTransitionJob</job>
 	</background-jobs>
 	<keywords>
 		<keyword>vault</keyword>
@@ -63,8 +64,15 @@ VaultCheck speichert Zugangsdaten (Logins, TOTP-Geheimnisse, sichere Notizen) au
 		<keyword>zero-knowledge</keyword>
 		<keyword>totp</keyword>
 	</keywords>
-	<!-- No <navigation> here in slice 1: the menu entry is registered by the
-	     web UI slice, not statically. -->
+	<navigations>
+		<navigation>
+			<name>VaultCheck</name>
+			<route>vaultcheck.page.index</route>
+			<icon>app.svg</icon>
+			<order>12</order>
+			<type>link</type>
+		</navigation>
+	</navigations>
 	<repair-steps>
 		<install>
 			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
@@ -78,4 +86,7 @@ VaultCheck speichert Zugangsdaten (Logins, TOTP-Geheimnisse, sichere Notizen) au
 			<step>OCA\VaultCheck\Repair\UninstallDropTables</step>
 		</uninstall>
 	</repair-steps>
+	<commands>
+		<command>OCA\VaultCheck\Command\RepairWrapsCommand</command>
+	</commands>
 </info>

@@ -3,18 +3,28 @@
 declare(strict_types=1);
 
 /**
- * SPDX-FileCopyrightText: 2026 Alexander Mäule <info@software-by-design.de>
+ * SPDX-FileCopyrightText: 2026 Nextcloud DB-Standards (auto-generated)
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * Drops every table the vaultcheck app creates, its migration rows, and
- * app config — on explicit app removal only. Nextcloud runs this step on
- * disable too ({@see \OC\App\AppManager::disableApp}); that path preserves
- * all data. Removal is detected from the call stack (Installer::removeApp /
- * App Remove command / AppSettingsController::uninstallApp), mirroring the
- * whistlecheck pattern.
+ * Drops every table the vaultcheck app has ever created, migration rows, and app config.
+ *
+ * Nextcloud runs this step on disable ({@see \OC\App\AppManager::disableApp}) and again on
+ * remove ({@see \OC\Installer::removeApp}, {@see \OCA\Settings\Controller\AppSettingsController::uninstallApp}).
+ * Disable (including auto-disable during a server upgrade) always preserves data; only an
+ * explicit app removal drops tables.
+ *
+ * Regenerate table list via:
+ *     php scripts/check-nextcloud-db-standards.php sync-uninstall --app=vaultcheck
+ *
+ * Uses `DROP TABLE IF EXISTS` (not SchemaWrapper) so IDBConnection injection works on
+ * all Nextcloud versions. MySQL temporarily disables FK checks so legacy FK chains
+ * cannot block uninstall.
  */
 namespace OCA\VaultCheck\Repair;
 
+use OCP\Files\Folder;
+use OCP\Files\IRootFolder;
+use OCP\Files\NotFoundException;
 use OCP\IConfig;
 use OCP\IDBConnection;
 use OCP\Migration\IOutput;
@@ -24,21 +34,43 @@ final class UninstallDropTables implements IRepairStep
 {
 	public const APP_ID = 'vaultcheck';
 
-	/** Every table this app has ever created across all migrations. */
+	/**
+	 * Legacy counter from the two-pass implementation. Cleared on disable and by schema
+	 * repair steps so upgrades never inherit a stale value.
+	 */
+	public const REPAIR_PASS_KEY = 'uninstall_repair_pass';
+
+	/**
+	 * Sorted list of every table this app has ever created across all migrations.
+	 * Kept in sync by the DB-standards linter.
+	 */
 	public const TABLES = [
-		'vc_item_rev',
-		'vc_coll_member',
-		'vc_coll_group',
-		'vc_collection',
+		'vc_agent',
+		'vc_agent_item',
 		'vc_audit',
+		'vc_claim',
+		'vc_coll_group',
+		'vc_coll_member',
+		'vc_collection',
+		'vc_dms',
+		'vc_handover',
 		'vc_item',
+		'vc_item_rev',
 		'vc_unlock',
 		'vc_vault',
 	];
 
+	// The set of tables that must exist after current migrations —
+	// TABLES minus intentionally dropped legacy tables — lives on the
+	// dedicated {@see SchemaTableCatalog} class: upgrade-path code must never
+	// reference a member added to a pre-existing class mid-release (the old
+	// version may already be loaded → `Undefined constant` stalls `occ
+	// upgrade`; see UpgradePathConstantsSafety).
+
 	public function __construct(
 		private readonly IDBConnection $connection,
 		private readonly IConfig $config,
+		private readonly IRootFolder $rootFolder,
 	) {
 	}
 
@@ -49,10 +81,13 @@ final class UninstallDropTables implements IRepairStep
 
 	public function run(IOutput $output): void
 	{
-		if (self::isRemovalContext()) {
+		if (UninstallRepairFlow::isRemovalContext()) {
 			$this->dropAllTablesAndMetadata($output);
 			return;
 		}
+
+		// Disable path (manual or auto during server upgrade): idempotent — never drop.
+		$this->config->deleteAppValue(self::APP_ID, self::REPAIR_PASS_KEY);
 		$output->info(
 			'vaultcheck: preserving data on disable. '
 			. 'Tables, migration history, and settings are kept until the app is fully removed.'
@@ -86,8 +121,10 @@ final class UninstallDropTables implements IRepairStep
 
 		$this->config->deleteAppValues(self::APP_ID);
 
+		$this->purgeUpgradeBackupSnapshots($output);
+
 		$output->info(sprintf(
-			'vaultcheck: dropped %d of %d table(s); removed %d migration row(s) and app config.',
+			'vaultcheck: dropped %d of %d table(s); removed %d migration row(s), app config, and upgrade-backup snapshots.',
 			$dropped,
 			count(self::TABLES),
 			$migrationsRemoved,
@@ -99,6 +136,7 @@ final class UninstallDropTables implements IRepairStep
 		if (!$this->connection->tableExists($logicalTable)) {
 			return false;
 		}
+
 		$prefix = (string)$this->config->getSystemValue('dbtableprefix', 'oc_');
 		$physical = $prefix . $logicalTable;
 		$provider = $this->connection->getDatabaseProvider();
@@ -112,26 +150,32 @@ final class UninstallDropTables implements IRepairStep
 		} elseif ($provider === IDBConnection::PLATFORM_SQLITE) {
 			$this->connection->executeStatement(sprintf('DROP TABLE IF EXISTS "%s"', $physical));
 		}
+
 		return true;
 	}
 
-	/** @param list<array{class?:string,function?:string}>|null $backtrace */
-	private static function isRemovalContext(?array $backtrace = null): bool
+	/**
+	 * Pre-update JSON snapshots contain full table exports — remove on explicit app removal.
+	 */
+	private function purgeUpgradeBackupSnapshots(IOutput $output): void
 	{
-		$frames = $backtrace ?? debug_backtrace(DEBUG_BACKTRACE_IGNORE_ARGS, 24);
-		foreach ($frames as $frame) {
-			$class = $frame['class'] ?? '';
-			$function = $frame['function'] ?? '';
-			if ($class === 'OC\\Installer' && $function === 'removeApp') {
-				return true;
-			}
-			if ($class === 'OC\\Core\\Command\\App\\Remove' && $function === 'execute') {
-				return true;
-			}
-			if ($class === 'OCA\\Settings\\Controller\\AppSettingsController' && $function === 'uninstallApp') {
-				return true;
-			}
+		$instanceId = (string)$this->config->getSystemValue('instanceid', '');
+		if ($instanceId === '') {
+			return;
 		}
-		return false;
+
+		$path = 'appdata_' . $instanceId . '/' . self::APP_ID . '/upgrade-backups';
+		try {
+			$node = $this->rootFolder->get($path);
+		} catch (NotFoundException) {
+			return;
+		}
+
+		if (!$node instanceof Folder) {
+			return;
+		}
+
+		$node->delete();
+		$output->info('vaultcheck: removed upgrade-backup snapshots from app data.');
 	}
 }

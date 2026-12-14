@@ -59,7 +59,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice creates a collection and adds bob as viewer', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: 'Shared collections' }).first().click()
+		await page.getByRole('link', { name: 'Shared collections' }).first().click()
 		await expect(page.getByRole('dialog', { name: 'Shared collections' })).toBeVisible()
 		await page.getByLabel('New collection name').fill('Team vault')
 		await page.getByRole('button', { name: 'Create collection' }).click()
@@ -180,7 +180,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice removes bob; next alice unlock rotates the key', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: 'Shared collections' }).first().click()
+		await page.getByRole('link', { name: 'Shared collections' }).first().click()
 		await page.getByRole('button', { name: 'Manage members' }).first().click()
 		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
 		const row = page.locator('.vc-env-row', { hasText: bob.uid })
@@ -213,7 +213,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await setupAs(page, bob)
 		await unlockWithPassphrase(page, PASS)
 		await expect(page.getByRole('button', { name: /Shared login/ })).toHaveCount(0)
-		await page.getByRole('button', { name: 'Shared collections' }).first().click()
+		await page.getByRole('link', { name: 'Shared collections' }).first().click()
 		await expect(page.getByRole('dialog', { name: 'Shared collections' }))
 			.toContainText('You do not belong to any shared collection yet.')
 	})
@@ -221,7 +221,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('nonmember carol never sees the collection', async ({ page }) => {
 		await setupAs(page, carol)
 		await initVault(page, PASS)
-		await page.getByRole('button', { name: 'Shared collections' }).first().click()
+		await page.getByRole('link', { name: 'Shared collections' }).first().click()
 		await expect(page.getByRole('dialog', { name: 'Shared collections' }))
 			.toContainText('You do not belong to any shared collection yet.')
 		const items = await apiGet(page, '/items')

@@ -88,6 +88,25 @@ class CollectionMapper extends QBMapper
 		return (int)$qb->executeStatement();
 	}
 
+	/** @return list<CollectionEntity> every non-tombstoned collection (ops scan, ARCH-14) */
+	public function findAllActive(): array
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		return $this->findEntities($qb);
+	}
+
+	/** Direct rotation_pending flag write (occ repair-wraps, ARCH-14): re-arm so the next manager unlock re-rotates. */
+	public function setRotationPendingFlag(int $id, int $flag): void
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('rotation_pending', $qb->createNamedParameter($flag, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		$qb->executeStatement();
+	}
+
 	/** @return list<CollectionEntity> tombstoned before cutoff (purge candidates) */
 	public function findTombstonedBefore(\DateTime $before): array
 	{

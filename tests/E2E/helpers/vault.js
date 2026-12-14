@@ -90,21 +90,55 @@ async function login(page, creds) {
 	await assertNotServerUpdater(page)
 }
 
+/** Ceremony labels per shipped locale — VC-03 de@320 leg. */
+const LABELS = {
+	en: {
+		createHeading: 'Create your vault',
+		passphrase: 'Passphrase',
+		repeatPassphrase: 'Repeat passphrase',
+		createButton: 'Create vault',
+		recoveryHeading: 'Save your recovery key',
+		recoveryGroup: 'Recovery key',
+		groupLabel: /Group \d+/,
+		recoveryDone: 'I have saved my recovery key',
+		vaultHeading: 'My Vault',
+		vaultPassphrase: 'Vault passphrase',
+		unlock: 'Unlock',
+		lock: 'Lock vault',
+	},
+	de: {
+		createHeading: 'Erstellen Sie Ihren Tresor',
+		passphrase: 'Passphrase',
+		repeatPassphrase: 'Passphrase wiederholen',
+		createButton: 'Tresor erstellen',
+		recoveryHeading: 'Speichern Sie Ihren Wiederherstellungs-Schlüssel',
+		recoveryGroup: 'Wiederherstellungs-Schlüssel',
+		groupLabel: /Gruppe \d+/,
+		recoveryDone: 'Ich habe meinen Wiederherstellungs-Schlüssel gespeichert',
+		vaultHeading: 'Mein Tresor',
+		vaultPassphrase: 'Tresor-Passphrase',
+		unlock: 'Entsperren',
+		lock: 'Tresor sperren',
+	},
+}
+
 /**
  * Full init ceremony (OC-1): passphrase + strength meter, then re-type
  * the requested recovery group. Returns the recovery display string.
  * @param {import('@playwright/test').Page} page
  * @param {string} passphrase
+ * @param {keyof typeof LABELS} [lang]
  * @returns {Promise<string>}
  */
-async function initVault(page, passphrase) {
+async function initVault(page, passphrase, lang = 'en') {
 	const { expect } = require('@playwright/test')
-	await expect(page.getByRole('heading', { name: 'Create your vault' })).toBeVisible()
-	await page.getByLabel('Passphrase', { exact: true }).fill(passphrase)
-	await page.getByLabel('Repeat passphrase').fill(passphrase)
-	await page.getByRole('button', { name: 'Create vault' }).click()
-	await expect(page.getByRole('heading', { name: 'Save your recovery key' })).toBeVisible()
-	const groupsText = await page.getByRole('group', { name: 'Recovery key' }).innerText()
+	const L = LABELS[lang]
+	await expect(page.getByRole('heading', { name: L.createHeading })).toBeVisible()
+	await page.getByLabel(L.passphrase, { exact: true }).fill(passphrase)
+	await page.getByLabel(L.repeatPassphrase).fill(passphrase)
+	await page.getByRole('button', { name: L.createButton }).click()
+	await expect(page.getByRole('heading', { name: L.recoveryHeading })).toBeVisible()
+	const groupsText = await page.getByRole('group', { name: L.recoveryGroup }).innerText()
 	const groups = groupsText.trim().split(/\s+/).filter(Boolean)
 	if (groups.length !== 8) throw new Error(`expected 8 recovery groups, got ${groups.length}: ${groupsText}`)
 	const labelText = await page.evaluate(() => {
@@ -114,37 +148,41 @@ async function initVault(page, passphrase) {
 	const match = labelText.match(/(\d+)/)
 	if (!match) throw new Error(`cannot parse recovery group label: ${labelText}`)
 	const group = groups[Number(match[1]) - 1]
-	await page.getByLabel(/Group \d+/).fill(group)
-	await page.getByRole('button', { name: 'I have saved my recovery key' }).click()
+	await page.getByLabel(L.groupLabel).fill(group)
+	await page.getByRole('button', { name: L.recoveryDone }).click()
 	// Scope to #vc-vault: the sidebar nav also has a "My Vault" heading
 	// (always visible), which would satisfy an unscoped locator before
 	// the unlock/init actually completes.
-	await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+	await expect(page.locator('#vc-vault').getByRole('heading', { name: L.vaultHeading })).toBeVisible()
 	return groups.join('-')
 }
 
 /**
  * @param {import('@playwright/test').Page} page
  * @param {string} passphrase
+ * @param {keyof typeof LABELS} [lang]
  */
-async function unlockWithPassphrase(page, passphrase) {
+async function unlockWithPassphrase(page, passphrase, lang = 'en') {
 	const { expect } = require('@playwright/test')
-	await page.getByLabel('Vault passphrase').fill(passphrase)
-	await page.getByRole('button', { name: 'Unlock', exact: true }).click()
+	const L = LABELS[lang]
+	await page.getByLabel(L.vaultPassphrase).fill(passphrase)
+	await page.getByRole('button', { name: L.unlock, exact: true }).click()
 	// Scope to #vc-vault (see initVault): unscoped "My Vault" matches the
 	// sidebar nav heading and returns while the KDF unlock is still running.
-	await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+	await expect(page.locator('#vc-vault').getByRole('heading', { name: L.vaultHeading })).toBeVisible()
 }
 
 /** Lock via the page-actions button (visible only while unlocked). */
-async function lockVault(page) {
+async function lockVault(page, lang = 'en') {
 	const { expect } = require('@playwright/test')
-	await page.getByRole('button', { name: 'Lock vault' }).click()
-	await expect(page.getByLabel('Vault passphrase')).toBeVisible()
+	const L = LABELS[lang]
+	await page.getByRole('button', { name: L.lock }).click()
+	await expect(page.getByLabel(L.vaultPassphrase)).toBeVisible()
 }
 
 module.exports = {
 	occ,
+	LABELS,
 	provisionUser,
 	deprovisionUser,
 	setUserTheme,

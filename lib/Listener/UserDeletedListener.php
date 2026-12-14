@@ -35,7 +35,10 @@ class UserDeletedListener implements IEventListener
 		private readonly UnlockMapper $unlocks,
 		private readonly ItemRevMapper $revisions,
 		private readonly CollectionService $collections,
+		private readonly \OCA\VaultCheck\Db\ClaimMapper $claims,
+		private readonly \OCA\VaultCheck\Service\AgentService $agents,
 		private readonly LoggerInterface $logger,
+		private readonly ?\OCA\VaultCheck\Service\DmsService $dms = null,
 	) {
 	}
 
@@ -55,6 +58,13 @@ class UserDeletedListener implements IEventListener
 			// collections tombstoned (VC-02 erasure / VC-09 evaluation).
 			$this->collections->eraseUserMemberships($uid);
 			$this->unlocks->deleteByUid($uid);
+			$this->claims->deleteByUid($uid);
+			$this->agents->eraseUser($uid);
+			// VC-19: owner's switch + packages die with the account;
+			// a deleted trustee's packages are undeliverable (owners
+			// are notified inside eraseTrustee).
+			$this->dms?->eraseOwner($uid);
+			$this->dms?->eraseTrustee($uid);
 			$this->items->deleteByUid($uid);
 			$this->audit->deleteByUid($uid);
 			$this->vaults->deleteByUid($uid);
