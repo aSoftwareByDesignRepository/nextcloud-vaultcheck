@@ -55,8 +55,12 @@
 }
 
 /* Large primary CTA recipe (same shape as plancheck's .plc-btn--large):
-   56px touch target on the unlock/init submit buttons. */
-.vc-btn--large {
+   56px touch target on the unlock/init submit buttons. Scoped to the same
+   roots as the shell-chrome core-repaint guard and loaded after it, so it
+   wins the specificity tie the guard's min-height/padding would otherwise
+   take (single-class .vc-btn--large lost to NC core button:not()). */
+#app-content.vc-app .vc-btn--large,
+.vc-dialog .vc-btn--large {
 	padding: var(--vc-space-3) var(--vc-space-5);
 	font-size: var(--vc-fs-md);
 	min-height: calc(var(--vc-touch) + var(--vc-space-2));
@@ -117,11 +121,38 @@
 }
 
 .vc-recovery__group {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: var(--vc-space-1);
 	padding: var(--vc-space-2) var(--vc-space-1);
 	border: 1px dashed var(--vc-border-strong);
 	border-radius: var(--vc-radius-sm);
 	background: var(--vc-bg-card);
 	letter-spacing: 0.08em;
+}
+
+/* Every box carries its number so "Group 4" names a visible box. */
+.vc-recovery__group-num {
+	font-family: inherit;
+	font-size: var(--vc-fs-sm);
+	line-height: var(--vc-line-tight);
+	letter-spacing: 0;
+	color: var(--vc-muted-on-tint);
+	font-variant-numeric: var(--vc-tab-num);
+}
+
+/* The one group the confirm field asks for: solid primary border + tint,
+   so the target is unmistakable without counting (number stays visible). */
+.vc-recovery__group.is-requested {
+	border-style: solid;
+	border-color: var(--vc-primary);
+	background: var(--vc-tint-info);
+}
+
+.vc-recovery__group.is-requested .vc-recovery__group-num {
+	font-weight: 700;
+	color: var(--vc-text);
 }
 
 /* ---------- workspace: two-pane >=768, single column below (VIS-03) ---------- */
@@ -179,6 +210,9 @@
 }
 
 .vc-item-row {
+	/* width:100% + padding/border overflowed content-box parents by 34px —
+	   clipped the Revoke button in the One-time links dialog. */
+	box-sizing: border-box;
 	width: 100%;
 	min-height: var(--vc-touch);
 	display: flex;
@@ -383,6 +417,73 @@
 	margin-top: var(--vc-space-2);
 }
 
+/* ---------- manage-collection dialog ---------- */
+
+.vc-manage__section {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2);
+}
+
+.vc-manage__head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vc-space-2);
+}
+
+.vc-manage__title {
+	margin: 0;
+	font-size: var(--vc-fs-md);
+	font-weight: 700;
+	line-height: var(--vc-line-tight);
+}
+
+.vc-manage__name-row {
+	display: flex;
+	align-items: flex-end;
+	gap: var(--vc-space-2);
+}
+
+.vc-manage__name-row .vc-field {
+	flex: 1 1 auto;
+}
+
+.vc-manage__name-row > .vc-btn {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
+.vc-manage__addrow > .vc-btn {
+	flex: 0 0 auto;
+	align-self: flex-end;
+}
+
+.vc-manage__row {
+	flex-wrap: wrap;
+	align-items: center;
+}
+
+.vc-manage__row .vc-item-row__main {
+	flex: 1 1 12rem;
+	min-width: 0;
+}
+
+.vc-manage__row .vc-select {
+	flex: 1 1 8rem;
+	width: auto;
+	min-width: 0;
+}
+
+.vc-manage__danger {
+	display: flex;
+	flex-direction: column;
+	align-items: flex-start;
+	gap: var(--vc-space-2);
+	border-top: 1px solid var(--vc-border);
+	padding-top: var(--vc-space-4);
+}
+
 /* ---------- loading placement ---------- */
 
 .vc-workspace__loading {
@@ -411,6 +512,11 @@
 
 	.vc-item-row.is-selected {
 		outline: 2px solid Highlight;
+	}
+
+	.vc-recovery__group.is-requested {
+		outline: 2px solid Highlight;
+		outline-offset: 1px;
 	}
 }
 
@@ -709,3 +815,78 @@
 .vc-health-hibp-out {
 	margin-top: var(--vc-space-2);
 }
+
+/* ---------- dialog polish (2026-12-14 dialog audit) ---------- */
+
+/* Progressive-disclosure advanced fields on create dialogs (§3.9 Bachus):
+   the summary is a full 44px touch row, not a bare text line. */
+.vc-details > summary {
+	display: flex;
+	align-items: center;
+	min-height: var(--vc-touch, 44px);
+	padding-block: var(--vc-space-2);
+	cursor: pointer;
+	font-weight: 600;
+	color: var(--vc-text);
+}
+.vc-details[open] > summary {
+	margin-block-end: var(--vc-space-3);
+}
+
+/* Section headings inside dialog bodies (DMS schedule/trustees): NC core
+   h3 sizing (1.8em, 24px top margin) dwarfed the dialog title. */
+.vc-dialog__subtitle {
+	margin: 0;
+	font-size: var(--vc-fs-md);
+	font-weight: 600;
+	line-height: var(--vc-line-tight);
+	color: var(--vc-text);
+}
+
+/* DMS trustee/incoming lists: label text left, row actions right-aligned
+   with one gap owner (was: unstyled ul/row, actions fused to the text). */
+.vc-list {
+	margin: 0;
+	padding: 0;
+	list-style: none;
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-2);
+}
+.vc-list__item {
+	min-width: 0;
+}
+.vc-list__row {
+	display: flex;
+	align-items: center;
+	gap: var(--vc-space-2) var(--vc-space-3);
+	flex-wrap: wrap;
+}
+.vc-list__row > span:first-child {
+	flex: 1 1 auto;
+	min-width: 12rem;
+}
+
+/* Filter panel button row: relied on NC core button margins for spacing;
+   the shell-chrome guard now zeroes them, so the container owns the gap. */
+.vc-filter-panel__actions {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--vc-space-2);
+}
+
+/* Item detail empty selection echo (main.php placeholder + JS fallback). */
+.vc-detail__placeholder {
+	margin: 0;
+	color: var(--vc-muted-on-tint);
+}
+
+/* Non-interactive item-row echoes (links inbox / agent list): same row
+   chrome as a clickable row, but nothing here is a press target. */
+.vc-item-row--static {
+	cursor: default;
+}
+.vc-item-row--static:hover {
+	background: transparent;
+}
+

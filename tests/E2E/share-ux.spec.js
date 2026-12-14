@@ -52,7 +52,7 @@ test.describe.serial('share usability (VC-10)', () => {
 
 		// 2: pick the colleague (typeahead input + result click = the
 		// single "pick user/group" step in the spec's flow enumeration).
-		await dialog.locator('#vc-share-users').fill(bob.uid)
+		await dialog.locator('#vc-share-people').fill(bob.uid)
 		await dialog.locator('.vc-picker__result').first().click()
 		interactions++
 		// live gainer line names the picked person (label = "name (uid)").
@@ -86,8 +86,7 @@ test.describe.serial('share usability (VC-10)', () => {
 		const manage = page.getByRole('dialog', { name: 'Manage collection' })
 		await expect(manage).toBeVisible()
 		const bobRow = manage.locator('.vc-env-row', { hasText: bob.uid })
-		await expect(bobRow).toContainText('pending')
 		await expect(bobRow).toContainText('Waiting for key handover')
-		await expect(bobRow).not.toContainText('active')
+		await expect(bobRow).not.toContainText('Active')
 	})
 })

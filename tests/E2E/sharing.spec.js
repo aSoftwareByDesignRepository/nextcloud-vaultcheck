@@ -64,10 +64,18 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await page.getByLabel('New collection name').fill('Team vault')
 		await page.getByRole('button', { name: 'Create collection' }).click()
 		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
+		const manage = page.getByRole('dialog', { name: 'Manage collection' })
+		// one people picker (people + groups), never two identical boxes
+		await expect(manage.getByLabel('Add people or groups', { exact: true })).toHaveCount(1)
+		// Add stays disabled until a pick exists — no silent no-op button
+		await expect(manage.getByRole('button', { name: 'Add people' })).toBeDisabled()
 		// picker: type bob's uid, choose the result, add with default viewer role
-		await page.locator('#vc-coll-add-user').fill(bob.uid)
+		await page.locator('#vc-coll-add-people').fill(bob.uid)
 		await page.locator('.vc-picker__result').first().click()
-		await page.getByRole('button', { name: 'Add member' }).click()
+		await expect(manage.getByRole('button', { name: 'Add people' })).toBeEnabled()
+		await manage.getByRole('button', { name: 'Add people' }).click()
+		// chips clear after a successful add (no stale re-add)
+		await expect(manage.getByRole('button', { name: 'Add people' })).toBeDisabled()
 		await expect(page.getByRole('dialog', { name: 'Manage collection' }))
 			.toContainText(bob.uid)
 		// capture server state: bob pending/active + has wrap after fulfil
@@ -114,7 +122,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await page.getByRole('button', { name: 'Share', exact: true }).click()
 		await expect(page.getByRole('dialog', { name: 'Share item' })).toBeVisible()
 		await page.getByLabel('Share into').selectOption({ label: 'Team vault' })
-		await page.locator('#vc-share-users').fill(bob.uid)
+		await page.locator('#vc-share-people').fill(bob.uid)
 		await page.locator('.vc-picker__result').first().click()
 		await expect(page.getByRole('dialog', { name: 'Share item' })).toContainText(bob.uid)
 		await page.getByRole('dialog', { name: 'Share item' }).getByRole('button', { name: 'Share', exact: true }).click()
@@ -187,13 +195,16 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await row.getByRole('button', { name: 'Remove' }).click()
 		await expect(page.getByRole('dialog', { name: 'Remove member?' })).toBeVisible()
 		await page.getByRole('button', { name: 'Remove', exact: true }).last().click()
-		await expect(page.getByRole('button', { name: 'Add member' })).toBeVisible()
-		// close the manage/collections dialogs before using page actions
+		await expect(page.getByRole('dialog', { name: 'Manage collection' }).getByRole('button', { name: 'Add people' })).toBeVisible()
+		// close the manage/collections dialogs before using page actions —
+		// poll the real open-dialog count after each Escape (no fixed sleeps)
 		for (let i = 0; i < 4; i++) {
-			const open = await page.evaluate(() => document.querySelectorAll('dialog[open]').length)
-			if (!open) break
+			const before = await page.evaluate(() => document.querySelectorAll('dialog[open]').length)
+			if (!before) break
 			await page.keyboard.press('Escape')
-			await page.waitForTimeout(300)
+			await expect
+				.poll(() => page.evaluate(() => document.querySelectorAll('dialog[open]').length), { timeout: 5_000 })
+				.toBeLessThan(before)
 		}
 		// lock + unlock: loadCollections must run the mandatory rotation
 		await lockVault(page)

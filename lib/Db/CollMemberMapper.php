@@ -35,6 +35,32 @@ class CollMemberMapper extends QBMapper
 		}
 	}
 
+	/**
+	 * CAS update on the member row version (Atlas Lens 1): writes the
+	 * mutable columns only when the row still carries $expectedVersion —
+	 * a concurrent mutation (ack vs remove, role change, rotation clearing
+	 * a pending wrap) makes exactly one writer win; the loser gets false
+	 * and must surface 409 instead of resurrecting its stale entity via a
+	 * blind all-columns update().
+	 */
+	public function updateCas(CollMemberEntity $e, int $expectedVersion): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('role', $qb->createNamedParameter($e->getRole()))
+			->set('wrapped_ck', $qb->createNamedParameter($e->getWrappedCk()))
+			->set('status', $qb->createNamedParameter($e->getStatus()))
+			->set('source', $qb->createNamedParameter($e->getSource()))
+			->set('added_by', $qb->createNamedParameter($e->getAddedBy()))
+			->set('expires_at', $qb->createNamedParameter($e->getExpiresAt()?->format('Y-m-d H:i:s')))
+			->set('version', $qb->createNamedParameter((int)$e->getVersion(), IQueryBuilder::PARAM_INT))
+			->set('acked_at', $qb->createNamedParameter($e->getAckedAt()?->format('Y-m-d H:i:s')))
+			->set('updated_at', $qb->createNamedParameter($e->getUpdatedAt()?->format('Y-m-d H:i:s')))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$e->getId(), IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('version', $qb->createNamedParameter($expectedVersion, IQueryBuilder::PARAM_INT)));
+		return (int)$qb->executeStatement() === 1;
+	}
+
 	/** @return list<CollMemberEntity> pending+active memberships of a user */
 	public function findForUser(string $uid): array
 	{

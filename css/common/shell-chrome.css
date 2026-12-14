@@ -673,6 +673,18 @@
 	   flex `gap` row that inflates the line box and stretches margin-less
 	   <a.vc-btn> siblings taller (anchor buttons render 6px oversize). */
 	margin: 0 !important;
+	/* Same core rule also repaints min-height (--default-clickable-area →
+	   34px), padding (7px 14px / calc) and font-weight (bold) — all beat the
+	   single-class base (0-1-0), so every <button> rendered 36px tall while
+	   <a> siblings kept the 44px token floor (dialog_button_height_repaint).
+	   This ID/dialog-scoped block outranks core on specificity alone, so no
+	   !important here: app variants (.vc-btn--large) stay overridable. */
+	min-height: var(--vc-touch, 44px);
+	min-width: var(--vc-touch, 44px);
+	padding: var(--vc-space-2) var(--vc-space-4);
+	font-weight: 600;
+	border-radius: var(--vc-radius-sm);
+	box-sizing: border-box;
 }
 #app-content.vc-app .vc-btn--primary,
 #app-content-wrapper .vc-btn--primary,

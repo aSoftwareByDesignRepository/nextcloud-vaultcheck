@@ -451,7 +451,9 @@
 			});
 			actions.appendChild(vetoBtn);
 		}
-		body.appendChild(actions);
+		/* Empty actions row (unconfigured, no veto) is a bordered, padded
+		   strip with nothing in it — only mount when it holds a button. */
+		if (actions.firstChild) body.appendChild(actions);
 
 		// ── config form ─────────────────────────────────────────────
 		var cfg = el('div', {});
@@ -567,13 +569,15 @@
 			class: 'vc-input', id: 'vc-dms-recovery', type: 'password',
 			autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false'
 		});
-		var scopeBox = el('div', {});
+		var scopeBox = el('div', { class: 'vc-form' });
 		var candidates = dmsSoleManagedCollections();
 		var chosen = {};
 		candidates.forEach(function (coll) {
 			var cb = el('input', { type: 'checkbox', id: 'vc-dms-scope-' + coll.id });
 			cb.addEventListener('change', function () { chosen[coll.id] = cb.checked; });
-			scopeBox.appendChild(el('label', { class: 'vc-field', 'for': 'vc-dms-scope-' + coll.id }, [
+			/* Checkbox row recipe (inline-flex, centered, 44px) — vc-field
+			   stacked the box above its label text. */
+			scopeBox.appendChild(el('label', { class: 'vc-checkbox', 'for': 'vc-dms-scope-' + coll.id }, [
 				cb, document.createTextNode(' ' + (coll.name || '#' + coll.id))
 			]));
 		});
@@ -1493,6 +1497,17 @@
 			(p.variables || []).forEach(function (v) {
 				fields.appendChild(secretField(String(v.key || ''), v.value || ''));
 			});
+			if ((p.variables || []).length) {
+				/* Whole-file copy-out: the paste-import counterpart, so a
+				   customer setup goes back into a project in one action. */
+				var copyEnvBtn = el('button', {
+					type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Copy as .env')
+				});
+				copyEnvBtn.addEventListener('click', function () {
+					copyText(envText(p.variables || []), 'Copied as .env.').catch(function (e) { reportError(e); });
+				});
+				fields.appendChild(el('div', { class: 'vc-gen-row' }, [copyEnvBtn]));
+			}
 		}
 		body.appendChild(fields);
 	}
@@ -1560,6 +1575,77 @@
 		container.appendChild(row);
 		return row;
 	}
+	/* ---------- .env paste import / copy-out ----------
+	   Parses dotenv text into key/value rows entirely in the browser;
+	   only the encrypted item payload ever leaves the device, so a
+	   database breach reveals ciphertext only. Comments, blank lines
+	   and malformed lines are skipped (and counted in the import
+	   report); duplicate keys keep the last value (dotenv semantics);
+	   quoted values may span lines. Env rows are single-line inputs
+	   (a real newline would be stripped by the browser), so \n and
+	   \r escapes — and continuation-line joins — stay literal two-
+	   character sequences in the row value; \t, \" and \\ expand, and
+	   copy-out re-escapes faithfully, making the round trip stable. */
+	function parseEnvText(text) {
+		var vars = [];
+		var byKey = {};
+		var skipped = 0;
+		var lines = String(text || '').split(/\r\n|\r|\n/);
+		for (var i = 0; i < lines.length; i++) {
+			var line = lines[i].replace(/^\s+/, '');
+			if (!line || line.charAt(0) === '#') { skipped++; continue; }
+			if (line.indexOf('export ') === 0) line = line.slice(7).replace(/^\s+/, '');
+			var eq = line.indexOf('=');
+			if (eq < 0) { skipped++; continue; }
+			var key = line.slice(0, eq).trim();
+			if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(key)) { skipped++; continue; }
+			var raw = line.slice(eq + 1).replace(/^\s+/, '');
+			var value = null;
+			var q = raw.charAt(0);
+			if (q === '"' || q === "'") {
+				var buf = raw.slice(1);
+				var end = -1;
+				while (end < 0) {
+					for (var j = 0; j < buf.length; j++) {
+						if (buf.charAt(j) === q && (q === "'" || j === 0 || buf.charAt(j - 1) !== '\\')) { end = j; break; }
+					}
+					if (end < 0 && i + 1 < lines.length) { i++; buf += '\\n' + lines[i]; }
+					else break;
+				}
+				if (end < 0) { skipped++; continue; }
+				value = buf.slice(0, end);
+				if (q === '"') {
+					value = value.replace(/\\(.)/g, function (m, c) {
+						if (c === 'n' || c === 'r') return '\\' + c;
+						if (c === 't') return '\t';
+						return c;
+					});
+				}
+			} else {
+				var hash = raw.search(/\s#/);
+				if (hash >= 0) raw = raw.slice(0, hash);
+				value = raw.replace(/\s+$/, '');
+			}
+			if (Object.prototype.hasOwnProperty.call(byKey, key)) {
+				vars[byKey[key]].value = value;
+			} else {
+				byKey[key] = vars.length;
+				vars.push({ key: key, value: value });
+			}
+		}
+		return { vars: vars, skipped: skipped };
+	}
+	function envLine(key, value) {
+		var v = String(value === undefined || value === null ? '' : value);
+		if (v !== '' && !/[\s#"'\\]/.test(v)) return key + '=' + v;
+		var esc = v.replace(/\\/g, '\\\\').replace(/"/g, '\\"')
+			.replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t');
+		return key + '="' + esc + '"';
+	}
+	function envText(vars) {
+		return (vars || []).map(function (v) { return envLine(v.key, v.value); }).join('\n');
+	}
+
 	function openEditor(type, existingRec) {
 		if (!state.vmk) { announce(errText('session_expired')); return; }
 		var p = existingRec ? (plainOf(existingRec) || {}) : {};
@@ -1569,6 +1655,26 @@
 		body.appendChild(titleF.node);
 		var fields = {};
 		function keep(name, f) { fields[name] = f; body.appendChild(f.node); return f; }
+		/* §3.9 Bachus progressive disclosure: on CREATE the advanced fields
+		   live in a closed "More options" disclosure; edit keeps every
+		   field primary (changing them is the job of that dialog). */
+		var isCreate = !existingRec;
+		var advBox = null;
+		function advInner() {
+			if (!advBox) {
+				advBox = el('details', { class: 'vc-details' });
+				advBox.appendChild(el('summary', { text: S('More options') }));
+				advBox.appendChild(el('div', { class: 'vc-form' }));
+				body.appendChild(advBox);
+			}
+			return advBox.querySelector('.vc-form');
+		}
+		function keepAdv(name, f) {
+			fields[name] = f;
+			if (!isCreate) { body.appendChild(f.node); return f; }
+			advInner().appendChild(f.node);
+			return f;
+		}
 		if (type === 'login') {
 			keep('username', textField('vc-ed-username', S('Username'), p.username || '', { autocomplete: 'username' }));
 			var pw = keep('password', textField('vc-ed-password', S('Password'), p.password || '', { type: 'password', autocomplete: 'new-password' }));
@@ -1577,10 +1683,10 @@
 				CR.generatePassword(20).then(function (v) { pw.input.value = v; }).catch(function (e) { reportError(e); });
 			});
 			body.appendChild(el('div', { class: 'vc-gen-row' }, [genPw]));
-			keep('website', textField('vc-ed-website', S('Website'), p.website || '', { type: 'url' }));
-			keep('totp', textField('vc-ed-totp', S('TOTP secret (Base32, optional)'),
+			keepAdv('website', textField('vc-ed-website', S('Website'), p.website || '', { type: 'url' }));
+			keepAdv('totp', textField('vc-ed-totp', S('TOTP secret (Base32, optional)'),
 				(p.totp && p.totp.secret) || '', { autocapitalize: 'characters', spellcheck: 'false' }));
-			keep('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
+			keepAdv('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
 		} else if (type === 'note') {
 			keep('body', areaField('vc-ed-body', S('Body'), p.body || ''));
 		} else if (type === 'card') {
@@ -1593,18 +1699,18 @@
 				CR.generatePin(3).then(function (v) { cvv.input.value = v; }).catch(function (e) { reportError(e); });
 			});
 			body.appendChild(el('div', { class: 'vc-gen-row' }, [genPin]));
-			keep('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
+			keepAdv('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
 		} else if (type === 'identity') {
 			keep('full_name', textField('vc-ed-fullname', S('Full name'), p.full_name || ''));
 			keep('email', textField('vc-ed-email', S('Email'), p.email || '', { type: 'email' }));
-			keep('phone', textField('vc-ed-phone', S('Phone'), p.phone || '', { type: 'tel' }));
-			keep('date_of_birth', textField('vc-ed-dob', S('Date of birth'), p.date_of_birth || ''));
-			keep('address', areaField('vc-ed-address', S('Address'), p.address || ''));
-			keep('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
+			keepAdv('phone', textField('vc-ed-phone', S('Phone'), p.phone || '', { type: 'tel' }));
+			keepAdv('date_of_birth', textField('vc-ed-dob', S('Date of birth'), p.date_of_birth || ''));
+			keepAdv('address', areaField('vc-ed-address', S('Address'), p.address || ''));
+			keepAdv('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
 		} else if (type === 'sshkey') {
 			keep('public_key', areaField('vc-ed-public', S('Public key'), p.public_key || '', { rows: '3', spellcheck: 'false' }));
 			keep('private_key', areaField('vc-ed-private', S('Private key'), p.private_key || '', { rows: '6', spellcheck: 'false' }));
-			keep('fingerprint', textField('vc-ed-fingerprint', S('Fingerprint'), p.fingerprint || '', { spellcheck: 'false' }));
+			keepAdv('fingerprint', textField('vc-ed-fingerprint', S('Fingerprint'), p.fingerprint || '', { spellcheck: 'false' }));
 		} else if (type === 'env') {
 			var envBox = el('div', { id: 'vc-ed-env-rows' });
 			(p.variables || []).forEach(function (v) { addEnvRow(envBox, v.key || '', v.value || ''); });
@@ -1613,6 +1719,37 @@
 			addVar.addEventListener('click', function () { addEnvRow(envBox, '', ''); });
 			body.appendChild(envBox);
 			body.appendChild(el('div', { class: 'vc-gen-row' }, [addVar]));
+			/* Paste a whole .env file (e.g. a customer setup): parsed
+			   locally into rows; applying again updates matching keys. */
+			var importF = areaField('vc-ed-env-import', S('Paste .env text'), '', { rows: '5', spellcheck: 'false' });
+			body.appendChild(importF.node);
+			var importReport = el('p', { class: 'vc-auth__hint', role: 'status', hidden: 'hidden' });
+			var importBtn = el('button', {
+				type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Import variables')
+			});
+			importBtn.addEventListener('click', function () {
+				var parsed = parseEnvText(importF.input.value);
+				var added = 0;
+				var updated = 0;
+				parsed.vars.forEach(function (v) {
+					var existing = null;
+					envBox.querySelectorAll('.vc-env-row').forEach(function (row) {
+						if (!existing && row.querySelector('[data-env-key]').value.trim() === v.key) existing = row;
+					});
+					if (existing) {
+						existing.querySelector('[data-env-value]').value = v.value;
+						updated++;
+					} else {
+						addEnvRow(envBox, v.key, v.value);
+						added++;
+					}
+				});
+				importReport.textContent = Sf('Imported %1$s variables (%2$s updated, %3$s lines skipped).',
+					[String(added + updated), String(updated), String(parsed.skipped)]);
+				importReport.hidden = false;
+			});
+			body.appendChild(el('div', { class: 'vc-gen-row' }, [importBtn]));
+			body.appendChild(importReport);
 		}
 		var zoneSelect = null;
 		if (!existingRec) {
@@ -1627,19 +1764,25 @@
 						value: String(c.id), text: c.name || S('Shared collection')
 					}));
 				});
-				body.appendChild(el('div', { class: 'vc-field' }, [
+				var zoneField = el('div', { class: 'vc-field' }, [
 					el('label', { class: 'vc-label', 'for': 'vc-ed-zone', text: S('Save to') }),
 					zoneSelect
-				]));
+				]);
+				/* "Save to" is a primary create choice — keep it above the
+				   More options disclosure even though advanced fields ran first. */
+				if (advBox) body.insertBefore(zoneField, advBox);
+				else body.appendChild(zoneField);
 			}
 		}
-		var folderF = keep('folder', textField('vc-ed-folder', S('Folder'), p.folder || ''));
-		var tagsF = keep('tags', textField('vc-ed-tags', S('Tags (comma separated)'), (p.tags || []).join(', ')));
+		var folderF = keepAdv('folder', textField('vc-ed-folder', S('Folder'), p.folder || ''));
+		var tagsF = keepAdv('tags', textField('vc-ed-tags', S('Tags (comma separated)'), (p.tags || []).join(', ')));
 		var favInput = el('input', { type: 'checkbox', id: 'vc-ed-favorite', name: 'vc-ed-favorite' });
 		favInput.checked = !!p.favorite;
-		body.appendChild(el('div', { class: 'vc-field vc-switch-field' }, [
+		var favNode = el('div', { class: 'vc-field vc-switch-field' }, [
 			el('label', { 'for': 'vc-ed-favorite' }, [favInput, document.createTextNode(' ' + S('Mark as favorite'))])
-		]));
+		]);
+		if (isCreate) advInner().appendChild(favNode);
+		else body.appendChild(favNode);
 		var dialogApi = VC.openDialog({
 			title: existingRec ? S('Edit item') : S('New item'),
 			body: body,
@@ -1791,7 +1934,14 @@
 			var res = await api('/collections/' + coll.id + '/members');
 			coll.members = (res && res.members) || [];
 			coll.groups = (res && res.groups) || [];
-		} catch (e) { coll.members = coll.members || []; coll.groups = coll.groups || []; }
+			coll.membersLoadFailed = false;
+		} catch (e) {
+			coll.members = coll.members || []; coll.groups = coll.groups || [];
+			/* Non-breaking failure flag: swallow-and-continue callers ignore
+			   it; the manage dialog renders an honest retry state instead
+			   of a false "no members" empty state. */
+			coll.membersLoadFailed = true;
+		}
 		return coll;
 	}
 	async function fulfillWrapFor(coll, targetUid) {
@@ -1940,9 +2090,19 @@
 			input: input,
 			_ids: (initial || []).map(function (it) { return it.id; }),
 			_labels: {},
+			_handle: null,
+			/* Clear/re-seed the chips through the shared picker handle so
+			   _ids/_labels stay in sync via onChange (chips DOM is owned
+			   by initPicker — never poke it directly). */
+			clearSelection: function () {
+				if (picker._handle) picker._handle.clear();
+			},
+			setSelectedItems: function (items) {
+				if (picker._handle) picker._handle.setSelected(items || []);
+			},
 			init: function () {
 				(initial || []).forEach(function (it) { picker._labels[it.id] = it.label; });
-				return VC.initPicker({
+				picker._handle = VC.initPicker({
 					input: input, results: results, chips: chips, selected: initial || [],
 					search: function (term) {
 						return searchFn(term).then(function (rows) {
@@ -1955,12 +2115,60 @@
 						if (onChange) onChange(ids);
 					}
 				});
+				return picker._handle;
 			}
 		};
+		/* Enter in the picker input must never submit the surrounding
+		   dialog form (that closed dialogs mid-pick and lost the
+		   selection). People-picker contract §5: Enter picks the first
+		   result when the list is open. */
+		input.addEventListener('keydown', function (ev) {
+			if (ev.key !== 'Enter') return;
+			ev.preventDefault();
+			var first = results.querySelector('.vc-picker__result');
+			if (first) {
+				first.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }));
+			}
+		});
 		return picker;
 	}
 	function chipsIds(picker) {
 		return (picker._ids || []).slice();
+	}
+	/* One "add people" search over users + groups (VC-10): the user thinks
+	   "add Anna / add the admins group", not "which of two identical
+	   boxes". Ids are namespaced (u:/g:) because a uid can collide with a
+	   gid and the shared picker dedupes by id alone; group labels carry
+	   their kind so results are distinguishable at a glance. */
+	function directorySearchBoth() {
+		var searchUsers = directorySearch('users');
+		var searchGroups = directorySearch('groups');
+		return function (term) {
+			return Promise.allSettled([searchUsers(term), searchGroups(term)]).then(function (res) {
+				if (res[0].status === 'rejected' && res[1].status === 'rejected') {
+					throw res[0].reason;
+				}
+				var out = [];
+				((res[0].status === 'fulfilled' && res[0].value) || []).forEach(function (r) {
+					out.push({ id: 'u:' + r.id, label: r.label, kind: 'user' });
+				});
+				((res[1].status === 'fulfilled' && res[1].value) || []).forEach(function (r) {
+					out.push({ id: 'g:' + r.id, label: r.label + ' (' + S('Group') + ')', kind: 'group' });
+				});
+				return out;
+			});
+		};
+	}
+	function splitPeopleIds(ids) {
+		var users = [];
+		var groups = [];
+		(ids || []).forEach(function (id) {
+			if (!id) return;
+			if (id.indexOf('g:') === 0) groups.push(id.slice(2));
+			else if (id.indexOf('u:') === 0) users.push(id.slice(2));
+			else users.push(id);
+		});
+		return { users: users, groups: groups };
 	}
 
 	/* ---------- access door (admin only, design-system law) ---------- */
@@ -2095,89 +2303,150 @@
 		var coll = state.collections.get(collectionId);
 		if (!coll) return;
 		var body = el('div', { class: 'vc-form' });
-		var membersBox = el('div', {}); // form-rhythm:ok member rows self-space via .vc-env-row
+		var dlgApi = null;
+
+		/* ── Collection name: one inline job. Save is enabled only when the
+		   name actually changed to a non-empty value; Enter saves (it used
+		   to submit the dialog form and close unsaved); Done (submit) also
+		   saves a pending rename instead of silently discarding it. ── */
 		var renameF = textField('vc-coll-rename', S('Collection name'), coll.name || '');
-		body.appendChild(el('div', { class: 'vc-field' }, [
-			el('label', { class: 'vc-label', 'for': 'vc-coll-rename', text: S('Collection name') }),
-			renameF.input
-		]));
 		var saveName = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Save name') });
-		saveName.addEventListener('click', function () {
+		saveName.disabled = true;
+		function renameDirty() {
+			return renameF.input.value.trim() !== (coll.name || '');
+		}
+		function syncSaveName() {
+			saveName.disabled = !renameDirty() || !renameF.input.value.trim() || !coll.ck;
+		}
+		renameF.input.addEventListener('input', function () {
+			if (VC.clearFieldError) VC.clearFieldError(renameF.input);
+			syncSaveName();
+		});
+		renameF.input.addEventListener('keydown', function (ev) {
+			if (ev.key !== 'Enter') return;
+			ev.preventDefault();
+			if (!saveName.disabled) saveRename();
+		});
+		function saveRename() {
 			var name = renameF.input.value.trim();
-			if (!name || !coll.ck) return;
-			collNameEncrypt(name, coll.ck).then(function (nameCt) {
+			if (!name) {
+				if (VC.markFieldError) VC.markFieldError(renameF.input, S('Collection name is required.'));
+				renameF.input.focus();
+				return Promise.resolve(false);
+			}
+			if (!coll.ck) { announce(errText('session_expired')); return Promise.resolve(false); }
+			saveName.disabled = true;
+			saveName.setAttribute('aria-busy', 'true');
+			return collNameEncrypt(name, coll.ck).then(function (nameCt) {
 				return api('/collections/' + coll.id, { method: 'PUT', json: { name_ct: nameCt } });
 			}).then(function () {
 				coll.name = name;
 				renderList();
 				announce(S('Collection renamed.'));
-			}).catch(function (e) { reportError(e); });
-		});
-		var activityBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Activity') });
+				saveName.removeAttribute('aria-busy');
+				syncSaveName();
+				return true;
+			}).catch(function (e) {
+				reportError(e);
+				saveName.removeAttribute('aria-busy');
+				syncSaveName();
+				return false;
+			});
+		}
+		saveName.addEventListener('click', function () { saveRename(); });
+		body.appendChild(el('div', { class: 'vc-manage__name-row' }, [renameF.node, saveName]));
+
+		/* ── Members: static section shell (heading + Activity), rows render
+		   into the box below it with loading / failed / empty states —
+		   never a blank void while the fetch runs. ── */
+		var membersBox = el('div', {}); // form-rhythm:ok member rows self-space via .vc-env-row
+		membersBox.appendChild(el('p', { class: 'vc-auth__hint', role: 'status', text: S('Loading…') }));
+		var activityBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--ghost vc-btn--small', text: S('Activity') });
 		activityBtn.addEventListener('click', function () { openAuditDialog(coll); });
-		body.appendChild(el('div', { class: 'vc-gen-row' }, [saveName, activityBtn]));
-		body.appendChild(membersBox);
-		var userPicker = pickerField('vc-coll-add-user', directorySearch('users'));
+		body.appendChild(el('section', { class: 'vc-manage__section', 'aria-labelledby': 'vc-coll-members-title' }, [
+			el('div', { class: 'vc-manage__head' }, [
+				el('h3', { id: 'vc-coll-members-title', class: 'vc-manage__title', text: S('Members') }),
+				activityBtn
+			]),
+			membersBox
+		]));
+
+		/* ── Add people: ONE picker for people and groups, one role, one
+		   expiry, one Add button (enabled only once something is picked —
+		   never a silent no-op). Chips clear on success; failed picks stay
+		   selected so nothing is lost to a transient error. ── */
 		var roleSel = el('select', { class: 'vc-select', id: 'vc-coll-add-role' });
 		['viewer', 'editor', 'manager'].forEach(function (r) {
 			roleSel.appendChild(el('option', { value: r, text: roleLabelTop(r) }));
 		});
-		var addUserBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Add member') });
-		var pickedUsers = [];
-		userPicker.init();
-		// re-wire onChange through a fresh picker is not possible; track via chips DOM ids
-		addUserBtn.addEventListener('click', function () {
-			var ids = [];
-			chipsIds(userPicker).forEach(function (id) { ids.push(id); });
-			if (!ids.length) return;
-			addUserBtn.disabled = true;
-			var expiresAt = expiryFromPreset(expirySel.value);
-			Promise.all(ids.map(function (uid) {
-				return addMemberAndFulfill(coll, uid, roleSel.value, expiresAt);
-			})).then(function () {
-				renderMembers();
-				announce(S('Member added.'));
-			}).catch(function (e) { reportError(e); renderMembers(); })
-			.then(function () { addUserBtn.disabled = false; });
-		});
-		body.appendChild(userPicker.node);
-		body.appendChild(el('div', { class: 'vc-field' }, [
-			el('label', { class: 'vc-label', 'for': 'vc-coll-add-role', text: S('Role') }), roleSel
-		]));
 		var expirySel = el('select', { class: 'vc-select', id: 'vc-coll-add-expiry' });
 		[['never', S('Never')], ['2w', S('2 weeks')], ['1m', S('1 month')]].forEach(function (pair) {
 			expirySel.appendChild(el('option', { value: pair[0], text: pair[1] }));
 		});
-		body.appendChild(el('div', { class: 'vc-field' }, [
-			el('label', { class: 'vc-label', 'for': 'vc-coll-add-expiry', text: S('Access expires') }), expirySel
-		]));
-		body.appendChild(el('div', { class: 'vc-gen-row' }, [addUserBtn]));
-		var groupPicker = pickerField('vc-coll-add-group', directorySearch('groups'));
-		groupPicker.init();
-		var groupRoleSel = el('select', { class: 'vc-select', id: 'vc-coll-add-group-role' });
-		['viewer', 'editor', 'manager'].forEach(function (r) {
-			groupRoleSel.appendChild(el('option', { value: r, text: roleLabelTop(r) }));
+		var addHint = el('p', { class: 'vc-field__hint', text: S('Expiry applies to people. Groups stay linked until you unlink them.') });
+		addHint.hidden = true;
+		var addBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: S('Add people') });
+		addBtn.disabled = true;
+		var peoplePicker = pickerField('vc-coll-add-people', directorySearchBoth(), function (ids) {
+			addBtn.disabled = !(ids || []).length;
+			addHint.hidden = !(splitPeopleIds(ids).groups.length && expirySel.value !== 'never');
 		});
-		var linkBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Link group') });
-		linkBtn.addEventListener('click', function () {
-			var gids = chipsIds(groupPicker);
-			if (!gids.length) return;
-			linkBtn.disabled = true;
-			Promise.all(gids.map(function (gid) {
-				return api('/collections/' + coll.id + '/groups', {
-					method: 'POST', json: { gid: gid, role: groupRoleSel.value }
-				}).then(function () { return fulfillGroupMembers(coll, gid); });
-			})).then(function () {
+		expirySel.addEventListener('change', function () {
+			addHint.hidden = !(splitPeopleIds(chipsIds(peoplePicker)).groups.length && expirySel.value !== 'never');
+		});
+		addBtn.addEventListener('click', function () {
+			var parts = splitPeopleIds(chipsIds(peoplePicker));
+			if (!parts.users.length && !parts.groups.length) return;
+			var expiresAt = expiryFromPreset(expirySel.value);
+			addBtn.disabled = true;
+			var jobs = [];
+			parts.users.forEach(function (uid) {
+				jobs.push({ kind: 'user', id: uid, p: addMemberAndFulfill(coll, uid, roleSel.value, expiresAt) });
+			});
+			parts.groups.forEach(function (gid) {
+				jobs.push({
+					kind: 'group', id: gid,
+					p: api('/collections/' + coll.id + '/groups', {
+						method: 'POST', json: { gid: gid, role: roleSel.value }
+					}).then(function () { return fulfillGroupMembers(coll, gid); })
+				});
+			});
+			Promise.allSettled(jobs.map(function (j) { return j.p; })).then(function (results) {
+				var addedUser = false;
+				var addedGroup = false;
+				var firstError = null;
+				var remaining = [];
+				results.forEach(function (r, i) {
+					if (r.status === 'fulfilled') {
+						if (jobs[i].kind === 'user') addedUser = true; else addedGroup = true;
+					} else {
+						if (!firstError) firstError = r.reason;
+						remaining.push({ id: (jobs[i].kind === 'group' ? 'g:' : 'u:') + jobs[i].id, label: peoplePicker._labels[(jobs[i].kind === 'group' ? 'g:' : 'u:') + jobs[i].id] || jobs[i].id });
+					}
+				});
+				if (firstError) reportError(firstError);
+				if (addedUser) announce(S('Member added.'));
+				if (addedGroup) announce(S('Group linked.'));
+				peoplePicker.setSelectedItems(remaining);
 				renderMembers();
-				announce(S('Group linked.'));
-			}).catch(function (e) { reportError(e); renderMembers(); })
-			.then(function () { linkBtn.disabled = false; });
+			}).then(function () {
+				addBtn.disabled = !(chipsIds(peoplePicker) || []).length;
+			});
 		});
-		body.appendChild(groupPicker.node);
-		body.appendChild(el('div', { class: 'vc-field' }, [
-			el('label', { class: 'vc-label', 'for': 'vc-coll-add-group-role', text: S('Role') }), groupRoleSel
+		body.appendChild(el('div', { class: 'vc-manage__section' }, [
+			peoplePicker.node,
+			el('div', { class: 'vc-field-row vc-manage__addrow' }, [
+				el('div', { class: 'vc-field' }, [
+					el('label', { class: 'vc-label', 'for': 'vc-coll-add-role', text: S('Role') }), roleSel
+				]),
+				el('div', { class: 'vc-field' }, [
+					el('label', { class: 'vc-label', 'for': 'vc-coll-add-expiry', text: S('Access expires') }), expirySel
+				]),
+				addBtn
+			]),
+			addHint
 		]));
-		body.appendChild(el('div', { class: 'vc-gen-row' }, [linkBtn]));
+		/* ── Danger zone: separated from the everyday jobs above. ── */
 		var deleteBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Delete collection') });
 		deleteBtn.addEventListener('click', function () {
 			VC.confirmDialog(S('Delete this collection?'),
@@ -2193,41 +2462,66 @@
 				renderList();
 				renderDetailPlaceholder();
 				announce(S('Collection deleted.'));
+				/* close this dialog — leaving it open on a deleted
+				   collection strands every control in it */
+				if (dlgApi) dlgApi.close();
 			}).catch(function (e) { reportError(e); });
 		});
-		body.appendChild(el('div', { class: 'vc-gen-row' }, [deleteBtn]));
-		function chipsIds(picker) {
-			return (picker._ids || []).slice();
+		body.appendChild(el('div', { class: 'vc-manage__danger' }, [
+			el('p', { class: 'vc-field__hint', text: S('All items in this collection will be removed for everyone. This cannot be undone.') }),
+			deleteBtn
+		]));
+
+		function roleSelectFor(currentRole, ariaName, apply) {
+			var roleSelect = el('select', { class: 'vc-select', 'aria-label': Sf('Role for %s', [ariaName]) });
+			['viewer', 'editor', 'manager'].forEach(function (r) {
+				roleSelect.appendChild(el('option', { value: r, text: roleLabelTop(r) }));
+			});
+			roleSelect.value = currentRole;
+			roleSelect.addEventListener('change', function () {
+				roleSelect.disabled = true;
+				apply(roleSelect.value).then(function () {
+					announce(S('Role updated.'));
+					renderMembers();
+				}).catch(function (e) { reportError(e); renderMembers(); });
+			});
+			return roleSelect;
 		}
 		async function renderMembers() {
 			await refreshCollectionMembers(coll);
 			while (membersBox.firstChild) membersBox.removeChild(membersBox.firstChild);
-			membersBox.appendChild(el('h3', { text: S('Members') }));
-			(coll.members || []).forEach(function (m) {
-				var row = el('div', { class: 'vc-env-row' });
-				var main = el('span', { class: 'vc-item-row__main' }, [
+			if (coll.membersLoadFailed) {
+				var retry = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Try again') });
+				retry.addEventListener('click', function () { renderMembers(); });
+				membersBox.appendChild(el('p', { class: 'vc-auth__hint', text: S('Could not load members.') }));
+				membersBox.appendChild(retry);
+				return;
+			}
+			var members = coll.members || [];
+			var groups = coll.groups || [];
+			if (!members.length && !groups.length) {
+				membersBox.appendChild(el('p', { class: 'vc-auth__hint', text: S('No members yet.') }));
+				return;
+			}
+			members.forEach(function (m) {
+				var bits = [roleLabelTop(m.effective_role || m.role)];
+				if (m.status === 'pending') {
+					bits.push(!m.has_wrap ? S('Waiting for key handover') : S('Invitation pending'));
+				} else {
+					bits.push(S('Active'));
+				}
+				if (m.source === 'group') bits.push(S('Group'));
+				if (m.expires_at) bits.push(S('Expires') + ': ' + fmtDateTime(m.expires_at));
+				var row = el('div', { class: 'vc-env-row vc-manage__row' });
+				row.appendChild(el('span', { class: 'vc-item-row__main' }, [
 					el('span', { class: 'vc-item-row__title', text: m.display_name + ' (' + m.uid + ')' }),
-					el('span', { class: 'vc-item-row__sub', text: [
-						roleLabelTop(m.effective_role), m.status, m.source,
-						m.status === 'pending' && !m.has_wrap ? S('Waiting for key handover') : '',
-						m.expires_at ? S('Expires') + ': ' + fmtDateTime(m.expires_at) : ''
-					].filter(Boolean).join(' · ') })
-				]);
-				row.appendChild(main);
-				var roleSelect = el('select', { class: 'vc-select', 'aria-label': S('Role') });
-				['viewer', 'editor', 'manager'].forEach(function (r) {
-					var opt = el('option', { value: r, text: roleLabelTop(r) });
-					if (r === m.role) opt.setAttribute('selected', 'selected');
-					roleSelect.appendChild(opt);
-				});
-				roleSelect.value = m.role;
-				roleSelect.addEventListener('change', function () {
-					api('/collections/' + coll.id + '/members/' + encodeURIComponent(m.uid), {
-						method: 'PUT', json: { role: roleSelect.value }
-					}).then(function () { announce(S('Role updated.')); renderMembers(); })
-						.catch(function (e) { reportError(e); renderMembers(); });
-				});
-				row.appendChild(roleSelect);
+					el('span', { class: 'vc-item-row__sub', text: bits.join(' · ') })
+				]));
+				row.appendChild(roleSelectFor(m.role, m.display_name, function (role) {
+					return api('/collections/' + coll.id + '/members/' + encodeURIComponent(m.uid), {
+						method: 'PUT', json: { role: role }
+					});
+				}));
 				var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Remove') });
 				removeBtn.addEventListener('click', function () {
 					VC.confirmDialog(S('Remove member?'), Sf('Remove %s from this collection?', [m.display_name]) + ' ' + S('They keep whatever they could already read. The collection key will be rotated so they cannot read new changes.'),
@@ -2243,13 +2537,17 @@
 				row.appendChild(removeBtn);
 				membersBox.appendChild(row);
 			});
-			(coll.groups || []).forEach(function (g) {
-				var row = el('div', { class: 'vc-env-row' }, [
-					el('span', { class: 'vc-item-row__main' }, [
-						el('span', { class: 'vc-item-row__title', text: g.gid }),
-						el('span', { class: 'vc-item-row__sub', text: S('Group') + ' · ' + g.role })
-					])
-				]);
+			groups.forEach(function (g) {
+				var row = el('div', { class: 'vc-env-row vc-manage__row' });
+				row.appendChild(el('span', { class: 'vc-item-row__main' }, [
+					el('span', { class: 'vc-item-row__title', text: g.gid }),
+					el('span', { class: 'vc-item-row__sub', text: S('Group') + ' · ' + roleLabelTop(g.role) })
+				]));
+				row.appendChild(roleSelectFor(g.role, g.gid, function (role) {
+					return api('/collections/' + coll.id + '/groups', {
+						method: 'POST', json: { gid: g.gid, role: role }
+					});
+				}));
 				var unlink = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Unlink group') });
 				unlink.addEventListener('click', function () {
 					api('/collections/' + coll.id + '/groups/' + encodeURIComponent(g.gid), { method: 'DELETE' })
@@ -2260,13 +2558,19 @@
 				membersBox.appendChild(row);
 			});
 		}
+		peoplePicker.init();
 		renderMembers();
-		VC.openDialog({
+		dlgApi = VC.openDialog({
 			title: S('Manage collection'), body: body,
 			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true, wide: true,
-			onSubmit: async function () {}
+			onSubmit: async function () {
+				if (!renameDirty()) return;
+				var ok = await saveRename();
+				if (!ok) return false;
+			}
 		});
 	}
+
 	function expiryFromPreset(preset) {
 		var now = Date.now();
 		if (preset === '2w') return new Date(now + 14 * 24 * 3600 * 1000).toISOString();
@@ -2358,12 +2662,8 @@
 		function pickedGainerNames() {
 			var names = [];
 			var seen = {};
-			(userPicker._ids || []).forEach(function (id) {
-				var label = userPicker._labels[id] || id;
-				if (!seen[label]) { seen[label] = true; names.push(label); }
-			});
-			(groupPicker._ids || []).forEach(function (id) {
-				var label = (groupPicker._labels[id] || id) + ' (' + S('Group') + ')';
+			(peoplePicker._ids || []).forEach(function (id) {
+				var label = peoplePicker._labels[id] || id;
 				if (!seen[label]) { seen[label] = true; names.push(label); }
 			});
 			return names;
@@ -2373,10 +2673,10 @@
 			gainersLive.textContent = names.length
 				? Sf('%s will be able to read this item.', [names.join(', ')]) : '';
 		}
-		var userPicker = pickerField('vc-share-users', directorySearch('users'), refreshGainersLive);
-		body.appendChild(userPicker.node);
-		var groupPicker = pickerField('vc-share-groups', directorySearch('groups'), refreshGainersLive);
-		body.appendChild(groupPicker.node);
+		/* One picker for people and groups (group labels carry "(Group)") —
+		   the share job is "pick who", not "choose a box first". */
+		var peoplePicker = pickerField('vc-share-people', directorySearchBoth(), refreshGainersLive);
+		body.appendChild(peoplePicker.node);
 		var moveRadio = el('input', { type: 'radio', name: 'vc-share-action', value: 'move', id: 'vc-share-move' });
 		moveRadio.checked = true;
 		var copyRadio = el('input', { type: 'radio', name: 'vc-share-action', value: 'copy', id: 'vc-share-copy' });
@@ -2385,8 +2685,7 @@
 			el('label', { 'for': 'vc-share-copy' }, [copyRadio, document.createTextNode(' ' + S('Copy item (keep my copy)'))])
 		]));
 		body.appendChild(gainersLive);
-		userPicker.init();
-		groupPicker.init();
+		peoplePicker.init();
 		VC.openDialog({
 			title: S('Share item'), body: body,
 			submitLabel: S('Share'), cancelLabel: S('Cancel'), wide: true,
@@ -2429,14 +2728,15 @@
 				await refreshCollectionMembers(coll);
 				var existing = {};
 				(coll.members || []).forEach(function (m) { existing[m.uid] = m; });
-				for (var uid of (userPicker._ids || [])) {
+				var shareParts = splitPeopleIds(peoplePicker._ids || []);
+				for (var uid of shareParts.users) {
 					if (!existing[uid]) {
 						await addMemberAndFulfill(coll, uid, 'viewer');
 					} else if (existing[uid].status === 'pending' && !existing[uid].has_wrap) {
 						try { await fulfillWrapFor(coll, uid); } catch (e) { /* pending until pubkey */ }
 					}
 				}
-				for (var gid of (groupPicker._ids || [])) {
+				for (var gid of shareParts.groups) {
 					await api('/collections/' + coll.id + '/groups', {
 						method: 'POST', json: { gid: gid, role: 'viewer' }
 					});
@@ -2750,10 +3050,33 @@
 			state.recoveryGroupIndex = await CR.randomIntBelow(8);
 			var groupsEl = $('vc-recovery-groups');
 			while (groupsEl.firstChild) groupsEl.removeChild(groupsEl.firstChild);
-			state.recoveryGroups.forEach(function (g) {
-				groupsEl.appendChild(el('span', { class: 'vc-recovery__group', text: g }));
+			// Number every box and highlight the asked-for one: "Group 4"
+			// must point at a visible box, never at a counting exercise.
+			// The re-type itself (OC-1) is unchanged — it proves the key
+			// was saved; only the guessing is removed.
+			state.recoveryGroups.forEach(function (g, i) {
+				var num = i + 1;
+				var isRequested = i === state.recoveryGroupIndex;
+				var box = el('span', {
+					class: 'vc-recovery__group' + (isRequested ? ' is-requested' : ''),
+					'data-vc-group': String(num)
+				}, [
+					el('span', { class: 'vc-recovery__group-num', 'aria-hidden': 'true', text: String(num) }),
+					el('span', { class: 'vc-sr-only', text: Sf('Group %s', [num]) + ': ' }),
+					el('span', { class: 'vc-recovery__group-value', text: g })
+				]);
+				if (isRequested) {
+					box.setAttribute('aria-current', 'true');
+					box.appendChild(el('span', { class: 'vc-sr-only', text: ' ' + S('(re-type this group)') }));
+				}
+				groupsEl.appendChild(box);
 			});
-			$('vc-recovery-confirm-label').textContent = Sf('Group %s', [state.recoveryGroupIndex + 1]);
+			var requestedNum = state.recoveryGroupIndex + 1;
+			$('vc-recovery-confirm-label').textContent = Sf('Group %s', [requestedNum]);
+			var hintEl = $('vc-recovery-confirm-hint');
+			if (hintEl) {
+				hintEl.textContent = Sf('Re-type group %s to confirm you saved it. It is the highlighted box above.', [requestedNum]);
+			}
 			$('vc-init-form').hidden = true;
 			$('vc-init-recovery').hidden = false;
 			clearFormError('vc-init-recovery-error');
@@ -2770,11 +3093,15 @@
 		clearFormError('vc-init-recovery-error');
 		var pending = state.pendingInit;
 		if (!pending) return;
-		var entered = $('vc-recovery-confirm-input').value.replace(/[\s-]/g, '').toUpperCase();
+		var confirmInput = $('vc-recovery-confirm-input');
+		confirmInput.removeAttribute('aria-invalid');
+		var entered = confirmInput.value.replace(/[\s-]/g, '').toUpperCase();
 		var expected = String(state.recoveryGroups[state.recoveryGroupIndex] || '').toUpperCase();
 		if (entered !== expected) {
-			showFormError('vc-init-recovery-error', S('That group does not match. Please check your saved recovery key.'));
-			$('vc-recovery-confirm-input').focus();
+			showFormError('vc-init-recovery-error', Sf('That does not match group %s. Check the highlighted box above and try again.', [state.recoveryGroupIndex + 1]));
+			confirmInput.setAttribute('aria-invalid', 'true');
+			confirmInput.focus();
+			confirmInput.select();
 			return;
 		}
 		var btn = $('vc-recovery-confirm-submit');
@@ -3116,7 +3443,7 @@
 			el('div', { class: 'vc-field', id: 'vc-links-list' }),
 			el('div', { class: 'vc-claim__actions' }, [
 				(function () {
-					var b = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Share text or file') });
+					var b = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Share text or file') });
 					b.addEventListener('click', openFreeLinkDialog);
 					return b;
 				})(),
@@ -3428,7 +3755,7 @@
 		while (listBox.firstChild) listBox.removeChild(listBox.firstChild);
 		var agents = (data && data.agents) || [];
 		if (!agents.length) {
-			listBox.appendChild(el('p', { class: 'vc-dialog__text', text: S('No agent access granted yet.') }));
+			listBox.appendChild(el('p', { class: 'vc-dialog__text', text: S('No agent access granted yet. Grant access from an item in your vault.') }));
 		} else {
 			agents.forEach(function (a) {
 				var kids = [

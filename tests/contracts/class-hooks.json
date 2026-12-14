@@ -1,0 +1,8 @@
+{
+  "vc-detail-field": "detail-pane field wrapper; spacing owned by .vc-detail-fields, label/value styled via vc-detail-field__label/__value",
+  "vc-totp": "TOTP status wrapper (role=status); code/countdown styled via vc-totp__code/__countdown",
+  "vc-radio": "radio label row styled by the form-controls label:has(> input[type=radio]) recipe",
+  "vc-workspace-root": "workspace section mount hook (data-vc-root); layout via vc-workspace children",
+  "vc-recovery__group-value": "recovery group value span; typography inherited from styled .vc-recovery__group",
+  "vc-health-jump": "health finding jump button; all styling from .vc-btn--secondary, row layout from .vc-health-row"
+}

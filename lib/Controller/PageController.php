@@ -118,6 +118,40 @@ class PageController extends Controller
 		]);
 	}
 
+	/**
+	 * Support & us admin page (DESIGN-SYSTEM §13.2 family standard) —
+	 * Check Partner / invoiceable care beside the License page. App admins
+	 * only; informational CTAs, never gates AGPL use of the app.
+	 */
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function supportUs(): TemplateResponse
+	{
+		$l = Util::getL10N('vaultcheck');
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->access->isAppAdmin($uid)) {
+			throw new AppAccessDeniedException('access_denied');
+		}
+		return new TemplateResponse('vaultcheck', 'support-us', [
+			'pageId' => 'support-us',
+			'pageTitle' => $l->t('Support & us'),
+			'pageHelp' => $l->t('Bookable help, care retainers and commissioned work — the app itself stays free under the AGPL.'),
+			'pageIcon' => 'handshake',
+			'roleLabel' => $l->t('App admin'),
+			'brandIcon' => 'shield',
+			'brandTitle' => $l->t('VaultCheck'),
+			'brandSubtitle' => $l->t('Zero-knowledge vault'),
+			'navGroups' => $this->navGroups($l, true, 'support-us'),
+			'isAppAdmin' => true,
+			'footerPartial' => __DIR__ . '/../../templates/parts/feedback-nav-footer.php',
+			'urls' => ['home' => $this->urlGenerator->linkToRoute('vaultcheck.page.index')],
+			'clientHints' => $this->clientHints($uid),
+			'urlGenerator' => $this->urlGenerator,
+			'licensePageUrl' => $this->urlGenerator->linkToRoute('vaultcheck.page.license'),
+			'requesttoken' => Util::callRegister(),
+		]);
+	}
+
 	private function navGroups($l, bool $isAppAdmin, string $activeId): array
 	{
 		$home = $this->urlGenerator->linkToRoute('vaultcheck.page.index');
@@ -162,6 +196,7 @@ class PageController extends Controller
 				'items' => [
 					$item('access', $l->t('App access'), $l->t('Who may open VaultCheck'), $home . '#access', 'settings'),
 					$item('license', $l->t('License'), $l->t('Mobile seats and agent tokens'), $this->urlGenerator->linkToRoute('vaultcheck.page.license'), 'license'),
+					$item('support-us', $l->t('Support & us'), $l->t('Partner care and invoiceable help'), $this->urlGenerator->linkToRoute('vaultcheck.page.supportUs'), 'handshake'),
 				],
 			];
 		}

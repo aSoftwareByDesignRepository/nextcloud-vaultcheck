@@ -818,7 +818,11 @@ dialog.vc-dialog {
 	box-sizing: border-box;
 	width: min(34rem, calc(100vw - 2 * var(--vc-space-4)));
 	max-height: 85dvh;
-	overflow-y: auto;
+	/* The dialog is a flex column (dialogs.css): head/body/actions. The
+	   body scrolls, the footer stays pinned — overflow-y:auto here used to
+	   scroll the whole form, burying the footer below the fold on tall
+	   dialogs (dialog_footer_below_fold). */
+	overflow: hidden;
 	background: var(--vc-bg-card);
 	color: var(--vc-text);
 }
@@ -830,7 +834,10 @@ dialog.vc-dialog::backdrop {
 dialog.vc-dialog form {
 	display: flex;
 	flex-direction: column;
-	gap: var(--vc-space-3);
+	/* No gap here: .vc-dialog__form owns the column and .vc-dialog__body
+	   owns the vertical rhythm (DESIGN-SYSTEM §4, one spacing owner). The
+	   (0,1,2) gap used to outrank __form's gap:0 and double every inset. */
+	gap: 0;
 }
 
 .vc-dialog__title {
@@ -889,6 +896,10 @@ dialog.vc-dialog form {
 	flex-direction: column;
 	gap: 0;
 	min-width: 0;
+	/* Flex child of the dialog column: shrinkable so __body (not the whole
+	   form) becomes the scroller and the footer never leaves the viewport. */
+	flex: 1 1 auto;
+	min-height: 0;
 }
 
 .vc-dialog__head {
@@ -898,6 +909,7 @@ dialog.vc-dialog form {
 	gap: var(--vc-space-3);
 	padding-block-end: var(--vc-space-3);
 	border-bottom: 1px solid var(--vc-border);
+	flex: 0 0 auto;
 }
 
 .vc-dialog__close {
@@ -952,6 +964,7 @@ dialog.vc-dialog button.vc-dialog__close,
 	gap: var(--vc-space-4);
 	overflow-y: auto;
 	min-height: 0;
+	flex: 1 1 auto;
 }
 
 .vc-dialog__text {
@@ -966,6 +979,7 @@ dialog.vc-dialog button.vc-dialog__close,
 	gap: var(--vc-space-3);
 	padding-block-start: var(--vc-space-4);
 	border-top: 1px solid var(--vc-border);
+	flex: 0 0 auto;
 }
 
 dialog.vc-dialog--wide {

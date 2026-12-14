@@ -8,7 +8,7 @@ foreach ([
 	'common/tokens', 'common/shell-chrome', 'common/app-layout', 'common/navigation',
 	'common/mobile-nav', 'common/form-controls', 'common/page-patterns',
 	'common/notification-surfaces', 'common/dialogs', 'common/switch-field',
-	'common/badges', 'common/surfaces', 'common/view-components', 'common/field-errors', 'vaultcheck-main',
+	'common/badges', 'common/surfaces', 'common/view-components', 'common/field-errors', 'vaultcheck-main', 'vaultcheck-claim',
 ] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }
@@ -76,6 +76,8 @@ require __DIR__ . '/common/page-start.php';
 		'Weak', 'Fair', 'Strong', 'Strength: %s',
 		'Create vault', 'Save your recovery key', 'Write down this recovery key and keep it somewhere safe. You will need it if you forget your passphrase. It is shown only once.', 'Copy recovery key',
 		'Recovery key copied.', 'Confirm recovery key', 'Re-type one group to confirm you saved it.', 'Group %s',
+		'Re-type group %s to confirm you saved it. It is the highlighted box above.',
+		'That does not match group %s. Check the highlighted box above and try again.', '(re-type this group)',
 		'That group does not match. Please check your saved recovery key.', 'I have saved my recovery key', 'Continue', 'Cancel',
 		'Save', 'Saving…', 'Vault locked. Unlock to continue.', 'Your vault locked automatically due to inactivity.',
 		'Lock vault', 'My Vault', 'Search items', 'Search by title, username, tag or folder',
@@ -96,7 +98,10 @@ require __DIR__ . '/common/page-start.php';
 		'Public key', 'Copy public key', 'Fingerprint', 'Private key',
 		'Reveal private key', 'Hide private key', 'Key', 'Value',
 		'Created', 'Updated', 'Tags (comma separated)', 'Mark as favorite',
-		'Edit item', 'Save item', 'Item title is required.', 'Generate password',
+		'Edit item', 'Save item', 'Item title is required.', 'Generate password', 'More options',
+		'No agent access granted yet. Grant access from an item in your vault.',
+		'Paste .env text', 'Import variables', 'Copy as .env', 'Copied as .env.',
+		'Imported %1$s variables (%2$s updated, %3$s lines skipped).',
 		'Generate PIN', 'Add variable', 'Remove variable', 'TOTP secret (Base32, optional)',
 		'Change passphrase', 'Current passphrase', 'New passphrase', 'Repeat new passphrase',
 		'Your items stay encrypted with the same vault key; only the passphrase changes.', 'Freeze vault', 'Freeze this vault?', 'Freezing blocks agent tokens, claim links and key handovers until you verify your key again. Item reads still work.',
@@ -108,7 +113,7 @@ require __DIR__ . '/common/page-start.php';
 		'Server error. Please try again later.', 'Something went wrong. Please try again.', 'That recovery key is not valid. Please check the characters and try again.', 'This one-time code setting is not supported.',
 		'Copying is not available in this browser context.', 'This item could not be decrypted. It may be damaged.', 'Your session has expired. Please unlock your vault again.', 'JavaScript is required to unlock and use your vault.',
 		'Select an item to view its details.',
-		'Add member', 'Add people or groups', 'All items in this collection will be removed for everyone. This cannot be undone.', 'Collection', 'Collection created.', 'Collection deleted.', 'Collection key rotated.', 'Collection name', 'Collection renamed.', 'Copy item (keep my copy)', 'Create collection', 'Delete collection', 'Delete this collection?', 'Done', 'Editor', 'Group', 'Group linked.', 'Group unlinked.', 'History', 'Invitation pending', 'Item history', 'Item shared.', 'Key rotation needed', 'Link group', 'Manage collection', 'Manage members', 'Manager', 'Member added.', 'Member removed.', 'Members', 'Move item (remove from My Vault)', 'New collection', 'New collection name', 'No earlier versions.', 'Remove member?', 'Restore', 'Role updated.', 'Rotate collection key', 'Save name', 'Save to', 'Share', 'Share into', 'Share item', 'Shared collection', 'Shared collections', 'The current version will be replaced by this earlier version. The current version stays in the history.', 'Type at least 2 characters', 'Unlink group', 'Version restored.', 'Waiting for key handover', 'You do not belong to any shared collection yet.', 'Version %s', 'Restore version %s?', 'Remove %s from this collection?', '1 month', '2 weeks', 'Access expires', 'Activity', 'Add at least one person or group.', 'Collection activity', 'Collection created', 'Collection deleted', 'Collection key rotated', 'Collection renamed', 'Expires', 'Group linked', 'Group unlinked', 'Invitation accepted', 'Key access revoked', 'Key handover completed', 'Member added', 'Member removed', 'Moving removes your personal copy.', 'Never', 'No activity yet.', 'Role updated', 'They keep whatever they could already read. The collection key will be rotated so they cannot read new changes.', '%s will be able to read this item.',
+		'Add member', 'Add people or groups', 'All items in this collection will be removed for everyone. This cannot be undone.', 'Collection', 'Collection created.', 'Collection deleted.', 'Collection key rotated.', 'Collection name', 'Collection renamed.', 'Copy item (keep my copy)', 'Create collection', 'Delete collection', 'Delete this collection?', 'Done', 'Editor', 'Group', 'Group linked.', 'Group unlinked.', 'History', 'Invitation pending', 'Item history', 'Item shared.', 'Key rotation needed', 'Link group', 'Manage collection', 'Manage members', 'Manager', 'Member added.', 'Member removed.', 'Members', 'Move item (remove from My Vault)', 'New collection', 'New collection name', 'No earlier versions.', 'Remove member?', 'Restore', 'Role updated.', 'Rotate collection key', 'Save name', 'Save to', 'Share', 'Share into', 'Share item', 'Shared collection', 'Shared collections', 'The current version will be replaced by this earlier version. The current version stays in the history.', 'Type at least 2 characters', 'Unlink group', 'Version restored.', 'Waiting for key handover', 'You do not belong to any shared collection yet.', 'Version %s', 'Restore version %s?', 'Remove %s from this collection?', '1 month', '2 weeks', 'Access expires', 'Activity', 'Add at least one person or group.', 'Collection activity', 'Collection created', 'Collection deleted', 'Collection key rotated', 'Collection renamed', 'Expires', 'Group linked', 'Group unlinked', 'Invitation accepted', 'Key access revoked', 'Key handover completed', 'Member added', 'Member removed', 'Moving removes your personal copy.', 'Never', 'No activity yet.', 'Role updated', 'They keep whatever they could already read. The collection key will be rotated so they cannot read new changes.', '%s will be able to read this item.', 'Add people', 'Collection name is required.', 'Could not load members.', 'Expiry applies to people. Groups stay linked until you unlink them.', 'No members yet.', 'Role for %s',
 		'Share via link', 'One-time links', 'One-time link', 'Link ready', 'Link copied.', 'Copy link', 'Create link',
 		'Create a one-time link to this item. Whoever opens it sees the secret once.',
 		'Anyone with this link can open it once. After that it stops working.',
@@ -392,7 +397,8 @@ $vcStringsJson = json_encode(
 					<div class="vc-field">
 						<label class="vc-label" id="vc-recovery-confirm-label" for="vc-recovery-confirm-input"></label>
 						<input class="vc-input" id="vc-recovery-confirm-input" name="recovery_group" type="text"
-							autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8" required />
+							autocomplete="off" autocapitalize="characters" spellcheck="false" maxlength="8"
+							aria-describedby="vc-recovery-confirm-hint" required />
 					</div>
 					<div class="vc-auth__actions">
 						<button type="submit" class="vc-btn vc-btn--primary vc-btn--large" id="vc-recovery-confirm-submit">

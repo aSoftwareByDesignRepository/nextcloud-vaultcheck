@@ -138,16 +138,29 @@ async function initVault(page, passphrase, lang = 'en') {
 	await page.getByLabel(L.repeatPassphrase).fill(passphrase)
 	await page.getByRole('button', { name: L.createButton }).click()
 	await expect(page.getByRole('heading', { name: L.recoveryHeading })).toBeVisible()
-	const groupsText = await page.getByRole('group', { name: L.recoveryGroup }).innerText()
-	const groups = groupsText.trim().split(/\s+/).filter(Boolean)
-	if (groups.length !== 8) throw new Error(`expected 8 recovery groups, got ${groups.length}: ${groupsText}`)
+	// Numbered boxes: "Group N" must name a visible, numbered box — and
+	// exactly that box is highlighted (aria-current) as the one to re-type.
+	const boxes = page.locator('.vc-recovery__group')
+	await expect(boxes).toHaveCount(8)
+	const groups = (await page.locator('.vc-recovery__group-value').allInnerTexts()).map(t => t.trim())
+	if (groups.length !== 8) throw new Error(`expected 8 recovery groups, got ${groups.length}: ${groups.join(',')}`)
+	const nums = (await page.locator('.vc-recovery__group-num').allInnerTexts()).map(t => t.trim())
+	if (nums.join(',') !== '1,2,3,4,5,6,7,8') throw new Error(`recovery groups not numbered 1..8 in order: ${nums.join(',')}`)
 	const labelText = await page.evaluate(() => {
 		const el = document.getElementById('vc-recovery-confirm-label')
 		return el ? el.textContent : ''
 	})
 	const match = labelText.match(/(\d+)/)
 	if (!match) throw new Error(`cannot parse recovery group label: ${labelText}`)
-	const group = groups[Number(match[1]) - 1]
+	const requestedNum = Number(match[1])
+	const requested = page.locator(`.vc-recovery__group[data-vc-group="${requestedNum}"]`)
+	await expect(requested).toHaveClass(/is-requested/)
+	await expect(requested).toHaveAttribute('aria-current', 'true')
+	await expect(page.locator('.vc-recovery__group.is-requested')).toHaveCount(1)
+	const group = groups[requestedNum - 1]
+	if ((await requested.locator('.vc-recovery__group-value').innerText()).trim() !== group) {
+		throw new Error(`highlighted box ${requestedNum} does not hold label group ${group}`)
+	}
 	await page.getByLabel(L.groupLabel).fill(group)
 	await page.getByRole('button', { name: L.recoveryDone }).click()
 	// Scope to #vc-vault: the sidebar nav also has a "My Vault" heading

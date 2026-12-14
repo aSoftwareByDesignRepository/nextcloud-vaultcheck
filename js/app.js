@@ -436,6 +436,7 @@
 	}
 
 	function busyGuard(btn) {
+		if (!btn) return { tryStart: function () { return true; }, end: function () {} };
 		var inFlight = false;
 		return {
 			tryStart: function () {
@@ -512,12 +513,18 @@
 	}
 
 	/**
-	 * openDialog({ title, body, submitLabel, cancelLabel, danger, wide, noDirtyGuard, onSubmit })
+	 * openDialog({ title, body, submitLabel, cancelLabel, danger, wide, noDirtyGuard, hideSubmit, onSubmit })
 	 * body: Node | HTML string. onSubmit(formData, close) may return a Promise —
 	 * rejection keeps the dialog open and reports via handleError.
 	 * noDirtyGuard: true suppresses the unsaved-changes prompt on
 	 * Escape/Cancel/close (e.g. re-auth prompts with nothing to lose).
-	 * Returns { dialog, close }.
+	 * hideSubmit: true renders no submit button (read-only/detail dialogs
+	 * whose actions fire immediately); the footer is Cancel only and
+	 * implicit form submission (Enter in a field) is ignored.
+	 * Returns { dialog, body, close, markClean } — markClean() resets the
+	 * dirty flag after app code replaces the dialog contents in place
+	 * (refresh refill), so the guard never asks about edits that no
+	 * longer exist. Typing again re-arms it via the form input listener.
 	 */
 	function openDialog(cfg) {
 		cfg = cfg || {};
@@ -538,19 +545,20 @@
 		else if (cfg.body) body.appendChild(cfg.body);
 		var foot = el('div', { class: 'vc-dialog__actions' });
 		var cancel = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: cfg.cancelLabel || t('Cancel') });
-		var submit = el('button', {
+		var submit = cfg.hideSubmit ? null : el('button', {
 			type: 'submit',
 			class: 'vc-btn ' + (cfg.danger ? 'vc-btn--danger' : 'vc-btn--primary'),
 			text: cfg.submitLabel || t('Save')
 		});
-		foot.appendChild(cancel); foot.appendChild(submit);
+		foot.appendChild(cancel);
+		if (submit) foot.appendChild(submit);
 		form.appendChild(head); form.appendChild(body); form.appendChild(foot);
 		dlg.appendChild(form);
 		document.body.appendChild(dlg);
 
-		var api = { dialog: dlg, body: body, close: function (v) { closeDialog(dlg, v); } };
+		var api = { dialog: dlg, body: body, close: function (v) { closeDialog(dlg, v); }, markClean: function () { dirty = false; } };
 		var guard = busyGuard(submit);
-		var submitLabel = submit.textContent;
+		var submitLabel = submit ? submit.textContent : '';
 
 		// Dirty-close guard: Escape / cancel with unsaved edits asks first.
 		// noDirtyGuard opts out entirely (re-auth prompts: nothing to lose).
@@ -600,6 +608,7 @@
 
 		form.addEventListener('submit', function (ev) {
 			ev.preventDefault();
+			if (!submit) return; // hideSubmit: implicit Enter submission is a no-op
 			// novalidate + method="dialog" suppress native checks — run them
 			// manually and reveal invalid controls hidden in closed disclosures.
 			var invalid = form.querySelector(':invalid');
@@ -631,7 +640,7 @@
 
 		openDialogs.push(dlg);
 		dlg.showModal();
-		var first = body.querySelector('input,select,textarea,button') || submit;
+		var first = body.querySelector('input,select,textarea,button') || submit || cancel;
 		first.focus();
 		if (cfg.onOpen) cfg.onOpen(api);
 		return api;

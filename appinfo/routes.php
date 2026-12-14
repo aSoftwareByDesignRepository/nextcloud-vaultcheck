@@ -11,6 +11,7 @@ return [
 	'routes' => [
 		['name' => 'page#index', 'url' => '/', 'verb' => 'GET'],
 		['name' => 'page#license', 'url' => '/license', 'verb' => 'GET'],
+		['name' => 'page#supportUs', 'url' => '/support-us', 'verb' => 'GET'],
 
 		// ── Vault lifecycle (VC-01, spec routes) ────────────────────────
 		['name' => 'vault#init', 'url' => '/api/v1/vault', 'verb' => 'POST'],

@@ -40,6 +40,8 @@ test.describe.serial('vault lifecycle', () => {
 		await expect.poll(async () => page.getByLabel('Password', { exact: true }).inputValue())
 			.toMatch(/.{20}/)
 		generatedPassword = await page.getByLabel('Password', { exact: true }).inputValue()
+		// Create dialogs keep advanced fields behind "More options" (§3.9).
+		await page.getByText('More options').click()
 		await page.getByLabel('Website').fill('https://example.com')
 		await page.getByLabel(/TOTP secret/).fill('JBSWY3DPEHPK3PXP')
 		await page.getByLabel('Notes').fill('staging credentials')
