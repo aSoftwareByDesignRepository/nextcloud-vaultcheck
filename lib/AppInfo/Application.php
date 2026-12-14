@@ -15,10 +15,12 @@ use OCA\VaultCheck\Controller\AccessSettingsController;
 use OCA\VaultCheck\Controller\ClaimController;
 use OCA\VaultCheck\Controller\ClaimPageController;
 use OCA\VaultCheck\Controller\CollectionController;
+use OCA\VaultCheck\Controller\CompanionController;
 use OCA\VaultCheck\Controller\DirectoryController;
 use OCA\VaultCheck\Controller\DmsController;
 use OCA\VaultCheck\Controller\ExportController;
 use OCA\VaultCheck\Controller\ItemController;
+use OCA\VaultCheck\Controller\LicenseController;
 use OCA\VaultCheck\Controller\PageController;
 use OCA\VaultCheck\Controller\SettingsController;
 use OCA\VaultCheck\Controller\VaultController;
@@ -27,10 +29,13 @@ use OCA\VaultCheck\Db\AgentItemMapper;
 use OCA\VaultCheck\Db\AgentMapper;
 use OCA\VaultCheck\Db\AuditMapper;
 use OCA\VaultCheck\Db\ClaimMapper;
+use OCA\VaultCheck\Db\CompanionTokenMapper;
 use OCA\VaultCheck\Db\CollectionMapper;
 use OCA\VaultCheck\Db\CollGroupMapper;
 use OCA\VaultCheck\Db\CollMemberMapper;
 use OCA\VaultCheck\Db\DmsMapper;
+use OCA\VaultCheck\Db\LicenseStateMapper;
+use OCA\VaultCheck\Db\MobileSeatMapper;
 use OCA\VaultCheck\Db\HandoverMapper;
 use OCA\VaultCheck\Db\ItemRevMapper;
 use OCA\VaultCheck\Db\ItemMapper;
@@ -39,6 +44,7 @@ use OCA\VaultCheck\Db\VaultMapper;
 use OCA\VaultCheck\Listener\GroupMembershipListener;
 use OCA\VaultCheck\Listener\UserDeletedListener;
 use OCA\VaultCheck\Middleware\AppAccessMiddleware;
+use OCA\VaultCheck\Middleware\CompanionLicenseMiddleware;
 use OCA\VaultCheck\Notification\Notifier;
 use OCA\VaultCheck\Repair\EnsureVaultCheckDefaults;
 use OCA\VaultCheck\Repair\EnsureVaultCheckSchema;
@@ -48,7 +54,9 @@ use OCA\VaultCheck\Service\AgentService;
 use OCA\VaultCheck\Service\AuditService;
 use OCA\VaultCheck\Service\ClaimService;
 use OCA\VaultCheck\Service\CollectionService;
+use OCA\VaultCheck\Service\CompanionTokenService;
 use OCA\VaultCheck\Service\CursorService;
+use OCA\VaultCheck\Service\LicenseService;
 use OCA\VaultCheck\Service\DmsNotificationService;
 use OCA\VaultCheck\Service\DmsService;
 use OCA\VaultCheck\Service\ExportService;
@@ -74,6 +82,7 @@ use OCP\Group\Events\UserAddedEvent;
 use OCP\Group\Events\UserRemovedEvent;
 use OCP\IGroupManager;
 use OCP\IUserManager;
+use OCP\Lock\ILockingProvider;
 use OCP\User\Events\UserDeletedEvent;
 use Psr\Log\LoggerInterface;
 
@@ -207,6 +216,7 @@ class Application extends App implements IBootstrap
 				$c->get(AuditService::class),
 				$c->get(VaultKeyService::class),
 				$c->get(ICacheFactory::class)->createDistributed(self::APP_ID),
+				$c->get(LicenseService::class),
 			);
 		});
 		$context->registerService(ExportService::class, function ($c): ExportService {
@@ -267,6 +277,8 @@ class Application extends App implements IBootstrap
 				$c->get(AgentService::class),
 				$c->get(LoggerInterface::class),
 				$c->get(DmsService::class),
+				$c->get(LicenseService::class),
+				$c->get(CompanionTokenService::class),
 			);
 		});
 		$context->registerService(GroupMembershipListener::class, function ($c): GroupMembershipListener {
@@ -357,6 +369,7 @@ class Application extends App implements IBootstrap
 				$c->get(IURLGenerator::class),
 				$c->get(IConfig::class),
 				$c->get(AccessControlService::class),
+				$c->get(LicenseService::class),
 			);
 		});
 		$context->registerService(ClaimPageController::class, function ($c): ClaimPageController {
@@ -383,6 +396,26 @@ class Application extends App implements IBootstrap
 			);
 		});
 
+		$context->registerService(CompanionController::class, function ($c): CompanionController {
+			return new CompanionController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(LicenseService::class),
+				$c->get(VaultKeyService::class),
+				new DmsMapper($c->get(IDBConnection::class)),
+				$c->get(\OCP\App\IAppManager::class),
+			);
+		});
+		$context->registerService(LicenseController::class, function ($c): LicenseController {
+			return new LicenseController(
+				self::APP_ID,
+				$c->get(IRequest::class),
+				$c->get(IUserSession::class),
+				$c->get(LicenseService::class),
+				$c->get(AccessControlService::class),
+			);
+		});
 		$context->registerService(AppAccessMiddleware::class, function ($c): AppAccessMiddleware {
 			return new AppAccessMiddleware(
 				$c->get(IUserSession::class),
@@ -393,6 +426,39 @@ class Application extends App implements IBootstrap
 			);
 		});
 		$context->registerMiddleware(AppAccessMiddleware::class);
+
+		$context->registerService(LicenseService::class, function ($c): LicenseService {
+			$db = $c->get(IDBConnection::class);
+			return new LicenseService(
+				$db,
+				new LicenseStateMapper($db),
+				new MobileSeatMapper($db),
+				new AgentMapper($db),
+				$c->get(ITimeFactory::class),
+				$c->get(IUserManager::class),
+				$c->get(ILockingProvider::class),
+				$c->get(IConfig::class),
+				$c->get(AuditService::class),
+			);
+		});
+		$context->registerService(CompanionTokenService::class, function ($c): CompanionTokenService {
+			return new CompanionTokenService(
+				new CompanionTokenMapper($c->get(IDBConnection::class)),
+				$c->get(ITimeFactory::class),
+			);
+		});
+		$context->registerService(CompanionLicenseMiddleware::class, function ($c): CompanionLicenseMiddleware {
+			return new CompanionLicenseMiddleware(
+				$c->get(IRequest::class),
+				$c->get(ISession::class),
+				$c->get(IUserSession::class),
+				$c->get(\OCP\Authentication\Token\IProvider::class),
+				$c->get(LicenseService::class),
+				$c->get(CompanionTokenService::class),
+				$c->get(LoggerInterface::class),
+			);
+		});
+		$context->registerMiddleware(CompanionLicenseMiddleware::class);
 
 		$context->registerNotifierService(Notifier::class);
 

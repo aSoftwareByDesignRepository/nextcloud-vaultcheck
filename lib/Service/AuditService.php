@@ -65,6 +65,10 @@ class AuditService
 		'dms_released',
 		'dms_claim',
 		'dms_handover_fetch',
+		'license_apply',
+		'license_remove',
+		'seat_assign',
+		'seat_revoke',
 		'dms_rekey',
 	];
 

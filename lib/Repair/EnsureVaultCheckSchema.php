@@ -20,7 +20,7 @@ use OCP\Migration\IRepairStep;
  */
 class EnsureVaultCheckSchema implements IRepairStep
 {
-	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock', 'vc_collection', 'vc_coll_member', 'vc_coll_group', 'vc_item_rev', 'vc_claim', 'vc_agent', 'vc_agent_item', 'vc_dms', 'vc_handover'];
+	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock', 'vc_collection', 'vc_coll_member', 'vc_coll_group', 'vc_item_rev', 'vc_claim', 'vc_agent', 'vc_agent_item', 'vc_dms', 'vc_handover', 'vc_license_state', 'vc_mobile_seat', 'vc_comp_token'];
 
 	private const EXPECTED_COLUMNS = [
 		'vc_vault' => ['salt2', 'wrapped_sk', 'kdf_outlen', 'lockdown_at'],
@@ -36,6 +36,9 @@ class EnsureVaultCheckSchema implements IRepairStep
 		'vc_agent_item' => ['agent_row_id', 'item_id', 'sealed_cek', 'view_ciphertext'],
 		'vc_dms' => ['owner_uid', 'checkin_days', 'warn_days', 'veto_window_days', 'last_alive_at', 'state', 'pending_since'],
 		'vc_handover' => ['handover_id', 'owner_uid', 'trustee_uid', 'scope_json', 'sealed_blob', 'state', 'rekey_required'],
+		'vc_license_state' => ['customer_id', 'issued_at', 'valid_until', 'mobile_seats', 'agent_tokens', 'payload_b64', 'signature_b64', 'applied_at', 'applied_by'],
+		'vc_mobile_seat' => ['uid', 'assigned_at', 'assigned_by'],
+		'vc_comp_token' => ['token_hash', 'uid', 'first_seen_at'],
 	];
 
 	public function __construct(

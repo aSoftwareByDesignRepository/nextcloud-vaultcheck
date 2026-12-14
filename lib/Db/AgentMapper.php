@@ -71,6 +71,19 @@ class AgentMapper extends QBMapper
 		return $row === false ? 0 : (int)($row['cnt'] ?? 0);
 	}
 
+	/** Active = not revoked and not expired (metered resource, VM-03). */
+	public function countActiveByUid(string $uid): int
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select($qb->func()->count('*', 'cnt'))
+			->from($this->getTableName())
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->isNull('revoked_at'))
+			->andWhere($qb->expr()->gt('expires_at', $qb->createNamedParameter((new \DateTimeImmutable())->format('Y-m-d H:i:s'))));
+		$row = $qb->executeQuery()->fetch();
+		return $row === false ? 0 : (int)($row['cnt'] ?? 0);
+	}
+
 	/** @return list<AgentEntity> caller's grants, newest first */
 	public function findForUser(string $uid, int $limit = 100): array
 	{

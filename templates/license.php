@@ -1,0 +1,28 @@
+<?php
+declare(strict_types=1);
+/**
+ * Admin license page (VC-06 VM-01) — app-admin only (enforced in
+ * PageController::license). Content is the canonical shared Check-family
+ * license page via parts/license-panel.php.
+ *
+ * @var array $_ @var \OCP\IL10N $l
+ */
+
+\OCP\Util::addScript('vaultcheck', 'common/l10n-boot');
+\OCP\Util::addTranslations('vaultcheck');
+foreach ([
+	'common/tokens', 'common/shell-chrome', 'common/app-layout', 'common/navigation',
+	'common/mobile-nav', 'common/form-controls', 'common/page-patterns',
+	'common/badges', 'common/surfaces', 'common/license-page',
+] as $vcStyle) {
+	\OCP\Util::addStyle('vaultcheck', $vcStyle);
+}
+foreach ([
+	'common/mobile-nav', 'common/license-page',
+] as $vcScript) {
+	\OCP\Util::addScript('vaultcheck', $vcScript);
+}
+
+include __DIR__ . '/common/page-start.php';
+include __DIR__ . '/parts/license-panel.php';
+require __DIR__ . '/common/page-end.php';

@@ -1,295 +1,349 @@
 {
- "schemaVersion": 1,
- "appId": "vaultcheck",
- "companionDir": null,
- "companionReason": "mobile companion is slice 3 (VC-06) and does not exist yet",
- "contracts": [
-  {
-   "id": "claim-submit-pow",
-   "param": "pow_nonce",
-   "description": "POST /api/v1/claims/{claimId}/submit requires a proof-of-work nonce (int) that satisfies sha256(claim_id|nonce) leading-zero-bits >= server difficulty; missing/invalid returns 428 pow_required and increments submit_attempts which raises difficulty.",
-   "errorCodes": [
-    "pow_required",
-    "quota_exceeded"
-   ],
-   "server": [
+  "schemaVersion": 1,
+  "appId": "vaultcheck",
+  "companionDir": "mobile/vaultcheck",
+  "contracts": [
     {
-     "file": "lib/Service/ClaimService.php",
-     "needles": [
-      "pow_nonce",
-      "powNonce",
-      "powValid",
-      "pow_required"
-     ]
-    }
-   ],
-   "web": [
+      "id": "claim-submit-pow",
+      "param": "pow_nonce",
+      "description": "POST /api/v1/claims/{claimId}/submit requires a proof-of-work nonce (int) that satisfies sha256(claim_id|nonce) leading-zero-bits >= server difficulty; missing/invalid returns 428 pow_required and increments submit_attempts which raises difficulty.",
+      "errorCodes": [
+        "pow_required",
+        "quota_exceeded"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/ClaimService.php",
+          "needles": [
+            "pow_nonce",
+            "powNonce",
+            "powValid",
+            "pow_required"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-claim-page.js",
+          "needles": [
+            "powSolve",
+            "pow_nonce",
+            "pow_difficulty",
+            "pow_required"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "claim submit is the public page; companion has no claim surface"
+    },
     {
-     "file": "js/vaultcheck-claim-page.js",
-     "needles": [
-      "powSolve",
-      "pow_nonce",
-      "pow_difficulty",
-      "pow_required"
-     ]
-    }
-   ],
-   "mobile": null,
-   "mobileReason": "companion is slice 3; public claim page is the only submit client today"
-  },
-  {
-   "id": "claim-submit-payload",
-   "param": "sealed_payload",
-   "description": "POST /api/v1/claims/{claimId}/submit requires sealed_payload — the secret crypto_box_seal'ed to the sealed_to pubkey advertised by /info; the server stores ciphertext only and never sees plaintext.",
-   "errorCodes": [
-    "validation_failed"
-   ],
-   "server": [
+      "id": "claim-submit-payload",
+      "param": "sealed_payload",
+      "description": "POST /api/v1/claims/{claimId}/submit requires sealed_payload — the secret crypto_box_seal'ed to the sealed_to pubkey advertised by /info; the server stores ciphertext only and never sees plaintext.",
+      "errorCodes": [
+        "validation_failed"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/ClaimService.php",
+          "needles": [
+            "sealed_payload",
+            "sealedPayload"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-claim-page.js",
+          "needles": [
+            "sealToPubkey",
+            "sealed_payload"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "claim submit is the public page; companion has no claim surface"
+    },
     {
-     "file": "lib/Service/ClaimService.php",
-     "needles": [
-      "sealed_payload",
-      "sealedPayload"
-     ]
-    }
-   ],
-   "web": [
+      "id": "export-backup-vcx",
+      "param": "vcx",
+      "description": "POST /api/v1/export/backup takes the full .vcx archive JSON string (must decode to {format:'vaultcheck-export', mac, ...}); invalid archive returns 422 and oversized returns 413.",
+      "errorCodes": [
+        "validation_failed",
+        "export_too_large"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/ExportService.php",
+          "needles": [
+            "$vcx",
+            "mac",
+            "export_too_large"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "buildVcx",
+            "export/backup",
+            "signExportManifest",
+            "verifyExportManifest"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "export is web-only; companion syncs items incrementally"
+    },
     {
-     "file": "js/vaultcheck-claim-page.js",
-     "needles": [
-      "sealToPubkey",
-      "sealed_payload"
-     ]
-    }
-   ],
-   "mobile": null,
-   "mobileReason": "companion is slice 3; public claim page is the only submit client today"
-  },
-  {
-   "id": "export-backup-vcx",
-   "param": "vcx",
-   "description": "POST /api/v1/export/backup takes the full .vcx archive JSON string (must decode to {format:'vaultcheck-export', mac, ...}); invalid archive returns 422 and oversized returns 413.",
-   "errorCodes": [
-    "validation_failed",
-    "export_too_large"
-   ],
-   "server": [
+      "id": "agent-grant-label",
+      "param": "label",
+      "description": "POST /api/v1/agents requires a non-empty label (<=190 chars) naming the grant; missing/empty returns 422 validation_failed. The grant dialog collects it as 'Name for this access'.",
+      "errorCodes": [
+        "validation_failed"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/AgentService.php",
+          "needles": [
+            "parseLabel",
+            "Invalid label"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "vc-ag-label",
+            "Name for this access"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "agent grants are configured on web; companion consumes them read-only"
+    },
     {
-     "file": "lib/Service/ExportService.php",
-     "needles": [
-      "$vcx",
-      "mac",
-      "export_too_large"
-     ]
-    }
-   ],
-   "web": [
+      "id": "agent-grant-pairing",
+      "param": "pubkey+token_hash+sealed_package",
+      "description": "POST /api/v1/agents requires the agent pubkey (32-byte b64), sha256 token hash and a sealed_package envelope; the grant dialog derives all three from the pasted pairing code (vcag-pair-1:...) — the code is the user-facing control.",
+      "errorCodes": [
+        "validation_failed"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/AgentService.php",
+          "needles": [
+            "parsePubkey",
+            "parseSealedPackage",
+            "token_hash"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "vc-ag-code",
+            "parsePairingCode",
+            "buildAgentPackage",
+            "agentTokenHash"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "pairing is owner-side on web; companion holds no agent mint surface"
+    },
     {
-     "file": "js/vaultcheck-main.js",
-     "needles": [
-      "buildVcx",
-      "export/backup",
-      "signExportManifest",
-      "verifyExportManifest"
-     ]
-    }
-   ],
-   "mobile": null,
-   "mobileReason": "companion is slice 3; web settings dialog is the only backup client today"
-  },
-  {
-   "id": "agent-grant-label",
-   "param": "label",
-   "description": "POST /api/v1/agents requires a non-empty label (<=190 chars) naming the grant; missing/empty returns 422 validation_failed. The grant dialog collects it as 'Name for this access'.",
-   "errorCodes": [
-    "validation_failed"
-   ],
-   "server": [
+      "id": "dms-config-schedule",
+      "param": "checkin_days+warn_days+veto_window_days",
+      "description": "PUT /api/v1/dms accepts the check-in interval (int 7-365), the warn-days list (ints 1..checkin_days, CSV or array) and the post-miss veto window (int >=0). Invalid values return 422 validation_failed. The schedule form in the handover dialog collects all three.",
+      "errorCodes": [
+        "validation_failed",
+        "lockdown_active",
+        "unlock_challenge_failed"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/DmsService.php",
+          "needles": [
+            "checkin_days",
+            "warn_days",
+            "veto_window_days",
+            "validation_failed"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "checkin_days",
+            "warn_days",
+            "veto_window_days",
+            "Save schedule"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "schedule config is web-only; companion does check-in + veto + lockdown only"
+    },
     {
-     "file": "lib/Service/AgentService.php",
-     "needles": [
-      "parseLabel",
-      "Invalid label"
-     ]
-    }
-   ],
-   "web": [
+      "id": "dms-trustee-seal",
+      "param": "trustee_uid+sealed_package+collections",
+      "description": "POST /api/v1/dms/trustees requires trustee_uid (another existing account with a vault pubkey), sealed_package ({VMK, recovery key, scoped CKs} sealed to the trustee pubkey) and an optional collections scope — every scoped collection must be solely managed by the owner. The seal ceremony collects the trustee picker, recovery key and collection checkboxes.",
+      "errorCodes": [
+        "validation_failed",
+        "pubkey_not_found",
+        "quota_exceeded",
+        "not_found"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/DmsService.php",
+          "needles": [
+            "trustee_uid",
+            "sealed_package",
+            "assertValidSealEnvelope",
+            "MAX_SEALED_BLOB_BYTES"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "trustee_uid",
+            "sealed_package",
+            "buildHandoverPackage",
+            "Seal and store"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "trustee sealing is web-only; companion claims handovers read-only"
+    },
     {
-     "file": "js/vaultcheck-main.js",
-     "needles": [
-      "vc-ag-label",
-      "Name for this access"
-     ]
-    }
-   ],
-   "mobile": null
-  },
-  {
-   "id": "agent-grant-pairing",
-   "param": "pubkey+token_hash+sealed_package",
-   "description": "POST /api/v1/agents requires the agent pubkey (32-byte b64), sha256 token hash and a sealed_package envelope; the grant dialog derives all three from the pasted pairing code (vcag-pair-1:...) — the code is the user-facing control.",
-   "errorCodes": [
-    "validation_failed"
-   ],
-   "server": [
+      "id": "dms-alive-nonce",
+      "param": "op+nonce_b64",
+      "description": "POST /api/v1/vault/alive requires op='alive' plus the nonce unsealed from the challenge issued by GET /vault/alive-challenge (single-use, consume-first). A nonce minted for op='unlock' is rejected and vice versa (SEC-A02). The client unseals the challenge with the session secret key — no UI field, the check-in button triggers it.",
+      "errorCodes": [
+        "unlock_challenge_failed",
+        "unlock_challenge_invalid"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/VaultKeyService.php",
+          "needles": [
+            "OP_ALIVE",
+            "issueAliveChallenge",
+            "verifyAlive"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "alive-challenge",
+            "nonce_b64",
+            "'alive'"
+          ]
+        }
+      ],
+      "mobile": [
+        {
+          "file": "src/api/client.ts",
+          "needles": [
+            "/vault/alive",
+            "postAlive",
+            "alive-challenge"
+          ]
+        },
+        {
+          "file": "src/vault/unlock.ts",
+          "needles": [
+            "proveAlive",
+            "fetchAliveChallenge",
+            "postAlive",
+            "nonce"
+          ]
+        },
+        {
+          "file": "src/screens/SecurityScreen.tsx",
+          "needles": [
+            "proveAlive",
+            "imAlive",
+            "alive"
+          ]
+        }
+      ]
+    },
     {
-     "file": "lib/Service/AgentService.php",
-     "needles": [
-      "parsePubkey",
-      "parseSealedPackage",
-      "token_hash"
-     ]
-    }
-   ],
-   "web": [
+      "id": "access-door-settings",
+      "param": "mode+users+groups+admins",
+      "description": "PUT /api/v1/access accepts mode ('open'|'listed' — anything else 422 validation_failed) plus users/groups/admins arrays of existing uids/gids (non-array or unknown principal 422 validation_failed, non-app-admin 403 insufficient_role). The App access dialog collects mode radios + three directory pickers and sends all four keys.",
+      "errorCodes": [
+        "validation_failed",
+        "insufficient_role",
+        "access_denied"
+      ],
+      "server": [
+        {
+          "file": "lib/Controller/AccessSettingsController.php",
+          "needles": [
+            "setAccessMode",
+            "setAccessUsers",
+            "setAccessGroups",
+            "setAppAdmins",
+            "validation_failed"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "vc-access-open",
+            "vc-access-listed",
+            "vc-access-users",
+            "vc-access-groups",
+            "vc-access-admins",
+            "Access settings saved."
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "admin surface; companion is a user client"
+    },
     {
-     "file": "js/vaultcheck-main.js",
-     "needles": [
-      "vc-ag-code",
-      "parsePairingCode",
-      "buildAgentPackage",
-      "agentTokenHash"
-     ]
+      "id": "item-create-title",
+      "param": "title",
+      "description": "POST /api/v1/items rejects empty/missing title (422 validation_failed); companion item editor enforces the same non-empty title before enqueue.",
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "title"
+          ]
+        }
+      ],
+      "mobile": [
+        {
+          "file": "src/screens/ItemEditScreen.tsx",
+          "needles": [
+            "titleRequired",
+            "title"
+          ]
+        },
+        {
+          "file": "src/vault/items.ts",
+          "needles": [
+            "title"
+          ]
+        }
+      ]
     }
-   ],
-   "mobile": null
-  },
-  {
-   "id": "dms-config-schedule",
-   "param": "checkin_days+warn_days+veto_window_days",
-   "description": "PUT /api/v1/dms accepts the check-in interval (int 7-365), the warn-days list (ints 1..checkin_days, CSV or array) and the post-miss veto window (int >=0). Invalid values return 422 validation_failed. The schedule form in the handover dialog collects all three.",
-   "errorCodes": [
-    "validation_failed",
-    "lockdown_active",
-    "unlock_challenge_failed"
-   ],
-   "server": [
-    {
-     "file": "lib/Service/DmsService.php",
-     "needles": [
-      "checkin_days",
-      "warn_days",
-      "veto_window_days",
-      "validation_failed"
-     ]
-    }
-   ],
-   "web": [
-    {
-     "file": "js/vaultcheck-main.js",
-     "needles": [
-      "checkin_days",
-      "warn_days",
-      "veto_window_days",
-      "Save schedule"
-     ]
-    }
-   ],
-   "mobile": null,
-   "mobileReason": "companion is slice 3; web handover dialog is the only config client today"
-  },
-  {
-   "id": "dms-trustee-seal",
-   "param": "trustee_uid+sealed_package+collections",
-   "description": "POST /api/v1/dms/trustees requires trustee_uid (another existing account with a vault pubkey), sealed_package ({VMK, recovery key, scoped CKs} sealed to the trustee pubkey) and an optional collections scope — every scoped collection must be solely managed by the owner. The seal ceremony collects the trustee picker, recovery key and collection checkboxes.",
-   "errorCodes": [
-    "validation_failed",
-    "pubkey_not_found",
-    "quota_exceeded",
-    "not_found"
-   ],
-   "server": [
-    {
-     "file": "lib/Service/DmsService.php",
-     "needles": [
-      "trustee_uid",
-      "sealed_package",
-      "assertValidSealEnvelope",
-      "MAX_SEALED_BLOB_BYTES"
-     ]
-    }
-   ],
-   "web": [
-    {
-     "file": "js/vaultcheck-main.js",
-     "needles": [
-      "trustee_uid",
-      "sealed_package",
-      "buildHandoverPackage",
-      "Seal and store"
-     ]
-    }
-   ],
-   "mobile": null,
-   "mobileReason": "companion is slice 3; web handover dialog is the only seal client today"
-  },
-  {
-   "id": "dms-alive-nonce",
-   "param": "op+nonce_b64",
-   "description": "POST /api/v1/vault/alive requires op='alive' plus the nonce unsealed from the challenge issued by GET /vault/alive-challenge (single-use, consume-first). A nonce minted for op='unlock' is rejected and vice versa (SEC-A02). The client unseals the challenge with the session secret key — no UI field, the check-in button triggers it.",
-   "errorCodes": [
-    "unlock_challenge_failed",
-    "unlock_challenge_invalid"
-   ],
-   "server": [
-    {
-     "file": "lib/Service/VaultKeyService.php",
-     "needles": [
-      "OP_ALIVE",
-      "issueAliveChallenge",
-      "verifyAlive"
-     ]
-    }
-   ],
-   "web": [
-    {
-     "file": "js/vaultcheck-main.js",
-     "needles": [
-      "alive-challenge",
-      "nonce_b64",
-      "'alive'"
-     ]
-    }
-   ],
-   "mobile": null,
-   "mobileReason": "companion is slice 3; web check-in is the only alive client today"
-  },
-  {
-   "id": "access-door-settings",
-   "param": "mode+users+groups+admins",
-   "description": "PUT /api/v1/access accepts mode ('open'|'listed' — anything else 422 validation_failed) plus users/groups/admins arrays of existing uids/gids (non-array or unknown principal 422 validation_failed, non-app-admin 403 insufficient_role). The App access dialog collects mode radios + three directory pickers and sends all four keys.",
-   "errorCodes": [
-    "validation_failed",
-    "insufficient_role",
-    "access_denied"
-   ],
-   "server": [
-    {
-     "file": "lib/Controller/AccessSettingsController.php",
-     "needles": [
-      "setAccessMode",
-      "setAccessUsers",
-      "setAccessGroups",
-      "setAppAdmins",
-      "validation_failed"
-     ]
-    }
-   ],
-   "web": [
-    {
-     "file": "js/vaultcheck-main.js",
-     "needles": [
-      "vc-access-open",
-      "vc-access-listed",
-      "vc-access-users",
-      "vc-access-groups",
-      "vc-access-admins",
-      "Access settings saved."
-     ]
-    }
-   ],
-   "mobile": null,
-   "mobileReason": "companion is slice 3; web App access dialog is the only admin client today"
-  }
- ]
+  ]
 }

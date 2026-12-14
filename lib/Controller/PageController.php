@@ -9,7 +9,9 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\Controller;
 
+use OCA\VaultCheck\Exception\AppAccessDeniedException;
 use OCA\VaultCheck\Service\AccessControlService;
+use OCA\VaultCheck\Service\LicenseService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
@@ -33,6 +35,7 @@ class PageController extends Controller
 		private readonly IURLGenerator $urlGenerator,
 		private readonly IConfig $config,
 		private readonly AccessControlService $access,
+		private readonly LicenseService $licenseService,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -45,90 +48,7 @@ class PageController extends Controller
 		$uid = $this->userSession->getUser()?->getUID() ?? '';
 		$isAppAdmin = $this->access->isAppAdmin($uid);
 		$home = $this->urlGenerator->linkToRoute('vaultcheck.page.index');
-		$navGroups = [
-			[
-				'label' => $l->t('Workspace'),
-				'items' => [[
-					'id' => 'vault',
-					'label' => $l->t('My Vault'),
-					'hint' => $l->t('Passwords, TOTP and notes'),
-					'href' => $home,
-					'icon' => 'shield',
-					'active' => true,
-				]],
-			],
-			[
-				'label' => $l->t('Tools'),
-				'items' => [
-					[
-						'id' => 'collections',
-						'label' => $l->t('Shared collections'),
-						'hint' => $l->t('Share items with people or groups'),
-						'href' => '#collections',
-						'icon' => 'users',
-						'active' => false,
-					],
-					[
-						'id' => 'links',
-						'label' => $l->t('One-time links'),
-						'hint' => $l->t('Send or request a secret'),
-						'href' => '#links',
-						'icon' => 'link',
-						'active' => false,
-					],
-					[
-						'id' => 'export',
-						'label' => $l->t('Export and backups'),
-						'hint' => $l->t('Signed .vcx backups'),
-						'href' => '#export',
-						'icon' => 'download',
-						'active' => false,
-					],
-				],
-			],
-			[
-				'label' => $l->t('Security'),
-				'items' => [
-					[
-						'id' => 'handover',
-						'label' => $l->t('Trusted handover'),
-						'hint' => $l->t('Dead man\'s switch for your vault'),
-						'href' => '#handover',
-						'icon' => 'heart-handshake',
-						'active' => false,
-					],
-					[
-						'id' => 'passphrase',
-						'label' => $l->t('Change passphrase'),
-						'hint' => $l->t('Re-wrap your vault key'),
-						'href' => '#passphrase',
-						'icon' => 'lock',
-						'active' => false,
-					],
-					[
-						'id' => 'freeze',
-						'label' => $l->t('Freeze vault'),
-						'hint' => $l->t('Block agent and claim access'),
-						'href' => '#freeze',
-						'icon' => 'shield-off',
-						'active' => false,
-					],
-				],
-			],
-		];
-		if ($isAppAdmin) {
-			$navGroups[] = [
-				'label' => $l->t('Administration'),
-				'items' => [[
-					'id' => 'access',
-					'label' => $l->t('App access'),
-					'hint' => $l->t('Who may open VaultCheck'),
-					'href' => '#access',
-					'icon' => 'settings',
-					'active' => false,
-				]],
-			];
-		}
+		$navGroups = $this->navGroups($l, $isAppAdmin, 'vault');
 		$res = new TemplateResponse('vaultcheck', 'main', [
 			'pageId' => 'vault',
 			'pageTitle' => $l->t('My Vault'),
@@ -149,8 +69,103 @@ class PageController extends Controller
 		// The vault page decrypts client-side — libsodium needs WASM.
 		$csp = $res->getContentSecurityPolicy();
 		$csp->addAllowedScriptDomain("'wasm-unsafe-eval'");
+		// VC-18 HIBP k-anonymity: the opt-in breach check fetches only the
+		// 5-char SHA-1 prefix range from this single endpoint.
+		$csp->addAllowedConnectDomain('https://api.pwnedpasswords.com');
 		$res->setContentSecurityPolicy($csp);
 		return $res;
+	}
+
+	/**
+	 * Admin license page (VC-06 VM-01) — canonical shared Check-family
+	 * license UX (apply/remove VCK2 key, mobile-seat picker). App admins
+	 * only; anyone else gets the standard access-denied page.
+	 */
+	#[NoAdminRequired]
+	#[NoCSRFRequired]
+	public function license(): TemplateResponse
+	{
+		$l = Util::getL10N('vaultcheck');
+		$uid = $this->userSession->getUser()?->getUID() ?? '';
+		if ($uid === '' || !$this->access->isAppAdmin($uid)) {
+			throw new AppAccessDeniedException('access_denied');
+		}
+		$licenseApiUrl = $this->urlGenerator->linkToRoute('vaultcheck.license.show');
+		$licenseSeatsUrl = $this->urlGenerator->linkToRoute('vaultcheck.license.seats');
+		return new TemplateResponse('vaultcheck', 'license', [
+			'pageId' => 'license',
+			'pageTitle' => $l->t('License'),
+			'pageHelp' => $l->t('Apply the organisation license that unlocks mobile seats and extra agent tokens.'),
+			'pageIcon' => 'license',
+			'roleLabel' => $l->t('App admin'),
+			'brandIcon' => 'shield',
+			'brandTitle' => $l->t('VaultCheck'),
+			'brandSubtitle' => $l->t('Zero-knowledge vault'),
+			'navGroups' => $this->navGroups($l, true, 'license'),
+			'isAppAdmin' => true,
+			'footerPartial' => __DIR__ . '/../../templates/parts/feedback-nav-footer.php',
+			'urls' => ['home' => $this->urlGenerator->linkToRoute('vaultcheck.page.index')],
+			'clientHints' => $this->clientHints($uid),
+			'urlGenerator' => $this->urlGenerator,
+			'licenseStatus' => $this->licenseService->status(),
+			'licenseSeatsList' => $this->licenseService->listSeats(50, 0),
+			'licenseApiUrl' => $licenseApiUrl,
+			'licenseClearUrl' => $licenseApiUrl,
+			'licenseSeatsUrl' => $licenseSeatsUrl,
+			'licenseRemoveSeatBase' => rtrim($licenseSeatsUrl, '/') . '/',
+			'licenseSearchUsersUrl' => $this->urlGenerator->linkToRoute('vaultcheck.license.searchUsers'),
+			'requesttoken' => Util::callRegister(),
+		]);
+	}
+
+	private function navGroups($l, bool $isAppAdmin, string $activeId): array
+	{
+		$home = $this->urlGenerator->linkToRoute('vaultcheck.page.index');
+		$item = static function (string $id, string $label, string $hint, string $href, string $icon) use ($activeId): array {
+			return [
+				'id' => $id,
+				'label' => $label,
+				'hint' => $hint,
+				'href' => $href,
+				'icon' => $icon,
+				'active' => $id === $activeId,
+			];
+		};
+		$navGroups = [
+			[
+				'label' => $l->t('Workspace'),
+				'items' => [
+					$item('vault', $l->t('My Vault'), $l->t('Passwords, TOTP and notes'), $home, 'shield'),
+				],
+			],
+			[
+				'label' => $l->t('Tools'),
+				'items' => [
+					$item('collections', $l->t('Shared collections'), $l->t('Share items with people or groups'), $home . '#collections', 'users'),
+					$item('links', $l->t('One-time links'), $l->t('Send or request a secret'), $home . '#links', 'link'),
+					$item('export', $l->t('Export and backups'), $l->t('Signed .vcx backups'), $home . '#export', 'download'),
+				],
+			],
+			[
+				'label' => $l->t('Security'),
+				'items' => [
+					$item('handover', $l->t('Trusted handover'), $l->t('Dead man\'s switch for your vault'), $home . '#handover', 'heart-handshake'),
+					$item('health', $l->t('Vault health'), $l->t('Reused, weak and breached passwords'), $home . '#health', 'activity'),
+					$item('passphrase', $l->t('Change passphrase'), $l->t('Re-wrap your vault key'), $home . '#passphrase', 'lock'),
+					$item('freeze', $l->t('Freeze vault'), $l->t('Block agent and claim access'), $home . '#freeze', 'shield-off'),
+				],
+			],
+		];
+		if ($isAppAdmin) {
+			$navGroups[] = [
+				'label' => $l->t('Administration'),
+				'items' => [
+					$item('access', $l->t('App access'), $l->t('Who may open VaultCheck'), $home . '#access', 'settings'),
+					$item('license', $l->t('License'), $l->t('Mobile seats and agent tokens'), $this->urlGenerator->linkToRoute('vaultcheck.page.license'), 'license'),
+				],
+			];
+		}
+		return $navGroups;
 	}
 
 	/** Real per-user locale/timezone hints — never hardcoded en-US/UTC. */

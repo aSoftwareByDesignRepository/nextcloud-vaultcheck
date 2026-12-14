@@ -387,6 +387,27 @@ final class AgentServiceTest extends TestCase
 		$this->assertSame(self::ITEM, $out['items'][0]['item_id']);
 	}
 
+	public function testFetchCollectionScopeReturnsWrappedCek(): void
+	{
+		$this->storeAgent(['scope_json' => json_encode([
+			'scope' => 'collection', 'item_ids' => null, 'collection_id' => 7,
+			'fields' => [], 'inject_targets' => [], 'created_channel' => 'pairing',
+		])]);
+		$live = $this->makeItem(7);
+		$dead = $this->makeItem(7);
+		$dead->setItemId('item-tombstoned');
+		$dead->setTombstone(1);
+		$this->items->method('findByCollection')->with(7)->willReturn([$live, $dead]);
+
+		$out = $this->svc->fetchAgentItems(self::TOKEN, '1.2.3.4');
+		$this->assertSame('collection', $out['scope']);
+		$this->assertCount(1, $out['items']);
+		$this->assertSame(self::ITEM, $out['items'][0]['item_id']);
+		// VC-13: without wrapped_cek the collection grant can never decrypt.
+		$this->assertSame($live->getWrappedCek(), $out['items'][0]['wrapped_cek']);
+		$this->assertSame($live->getCiphertext(), $out['items'][0]['ciphertext']);
+	}
+
 	public function testFetchUnknownTokenIs401(): void
 	{
 		$this->assertVaultError('grant_invalid', 401, function (): void {

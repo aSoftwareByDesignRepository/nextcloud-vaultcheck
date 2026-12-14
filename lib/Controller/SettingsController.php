@@ -23,12 +23,15 @@ use OCP\IUserSession;
  */
 class SettingsController extends Controller
 {
-	private const ALLOWED = ['backup_enabled', 'backup_path', 'backup_interval_h', 'last_backup_at'];
+	private const ALLOWED = ['backup_enabled', 'backup_path', 'backup_interval_h', 'last_backup_at', 'hibp_consent'];
 	private const DEFAULTS = [
 		'backup_enabled' => false,
 		'backup_path' => 'Vault backups',
 		'backup_interval_h' => 24,
 		'last_backup_at' => null,
+		// VC-18: the HIBP breach check is the only third-party call the
+		// app makes — opt-in, default off (Art. 6 consent surface).
+		'hibp_consent' => false,
 	];
 
 	public function __construct(
@@ -60,6 +63,7 @@ class SettingsController extends Controller
 			$v = $incoming[$key];
 			switch ($key) {
 				case 'backup_enabled':
+				case 'hibp_consent':
 					$current[$key] = $v === true || $v === 'true' || $v === 1 || $v === '1';
 					break;
 				case 'backup_path':

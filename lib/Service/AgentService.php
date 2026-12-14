@@ -52,6 +52,7 @@ class AgentService
 		private readonly AuditService $audit,
 		private readonly ?VaultKeyService $vaultKeys = null,
 		private readonly ?ICache $cache = null,
+		private readonly ?LicenseService $license = null,
 	) {
 	}
 
@@ -95,6 +96,12 @@ class AgentService
 
 		if ($this->agents->countRecentByUid($uid, self::now()->modify('-1 hour')) >= self::CREATE_LIMIT_PER_HOUR) {
 			throw new VaultException('rate_limited', 'Too many agent grants created. Try again later.', 429);
+		}
+
+		// VM-03: first 3 active tokens are free; beyond that the org needs
+		// VCK2 agentTokens capacity covering the paid slots in use.
+		if ($this->license !== null && !$this->license->mayCreateAgentToken($uid)) {
+			throw new VaultException('agent_token_limit', 'All free agent slots are in use and the license covers no further agent tokens.', 402);
 		}
 
 		$agentId = $this->parseAgentId($params);
@@ -365,6 +372,10 @@ class AgentService
 					'item_id' => $i->getItemId(),
 					'item_version' => (int)$i->getVersion(),
 					'ciphertext' => $i->getCiphertext(),
+					// wrapped_cek is ciphertext-only material — the agent
+					// unwraps it under the package's collection_key. Without
+					// it a collection grant can never decrypt (VC-13).
+					'wrapped_cek' => $i->getWrappedCek(),
 				],
 				array_values(array_filter(
 					$this->items->findByCollection($collId),

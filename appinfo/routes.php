@@ -10,6 +10,7 @@ declare(strict_types=1);
 return [
 	'routes' => [
 		['name' => 'page#index', 'url' => '/', 'verb' => 'GET'],
+		['name' => 'page#license', 'url' => '/license', 'verb' => 'GET'],
 
 		// ── Vault lifecycle (VC-01, spec routes) ────────────────────────
 		['name' => 'vault#init', 'url' => '/api/v1/vault', 'verb' => 'POST'],
@@ -84,6 +85,17 @@ return [
 		// ── Access door admin API (access door mandate) ─────────────────
 		['name' => 'accessSettings#get', 'url' => '/api/v1/access', 'verb' => 'GET'],
 		['name' => 'accessSettings#put', 'url' => '/api/v1/access', 'verb' => 'PUT'],
+
+		// ── VC-06: companion bootstrap + license admin ──────────────────
+		['name' => 'companion#bootstrap', 'url' => '/api/v1/companion/bootstrap', 'verb' => 'GET'],
+		['name' => 'license#show', 'url' => '/api/v1/license', 'verb' => 'GET'],
+		['name' => 'license#apply', 'url' => '/api/v1/license', 'verb' => 'POST'],
+		['name' => 'license#remove', 'url' => '/api/v1/license', 'verb' => 'DELETE'],
+		['name' => 'license#seats', 'url' => '/api/v1/license/seats', 'verb' => 'GET'],
+		['name' => 'license#assignSeat', 'url' => '/api/v1/license/seats', 'verb' => 'POST'],
+		['name' => 'license#removeSeat', 'url' => '/api/v1/license/seats/{uid}', 'verb' => 'DELETE', 'requirements' => ['uid' => '.+']],
+		['name' => 'license#removeSeatPost', 'url' => '/api/v1/license/seats/remove', 'verb' => 'POST'],
+		['name' => 'license#searchUsers', 'url' => '/api/v1/license/search/users', 'verb' => 'GET'],
 
 		// ── People/group directory for sharing pickers (VC-10) ──────────
 		['name' => 'directory#users', 'url' => '/api/v1/directory/users', 'verb' => 'GET'],

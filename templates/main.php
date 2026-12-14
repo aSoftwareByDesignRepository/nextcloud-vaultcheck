@@ -173,6 +173,18 @@ require __DIR__ . '/common/page-start.php';
 		'Allowed users', 'Allowed groups', 'App admins',
 		'Nextcloud administrators always have access. App admins can also change these settings.',
 		'Access settings saved.',
+		// VC-18 vault health
+		'Vault health', 'Reused, weak and breached passwords', 'Analyzing your vault…',
+		'%1$s logins, %2$s in shared collections, %3$s with two-factor codes — %4$s findings',
+		'No issues found — your vault looks healthy.', 'Open item',
+		'Weak password — too short or too simple', 'Password unchanged for over a year',
+		'Card expiry date has passed', 'Password reused across %s items',
+		'Check passwords against HaveIBeenPwned breach data',
+		'Only the first 5 characters of each password’s hash are sent; the password itself never leaves this device.',
+		'Run breach check', 'Checking breach data…',
+		'Turn on breach checking first — it is off by default to protect your privacy.',
+		'This password appears in %s breach(es) — change it everywhere it is used.',
+		'No breached passwords found.', 'Breach check complete.', 'Try again',
 	];
 	$vcErrorSentences = [
 		'vault_exists' => 'A vault already exists for your account.',
@@ -223,6 +235,11 @@ require __DIR__ . '/common/page-start.php';
 		'access_denied' => 'You do not have permission to do that.',
 		'unknown_user' => 'That user does not exist.',
 		'unknown_group' => 'That group does not exist.',
+		'agent_token_limit' => 'All free agent slots are in use. Further agent tokens need a VaultCheck licence.',
+		'license_invalid' => 'That licence key could not be verified. Check it and try again.',
+		'seat_limit_exceeded' => 'All licensed mobile seats are assigned. Remove a seat or upgrade the licence.',
+		'seat_assign_failed' => 'The seat could not be assigned. Please try again.',
+		'seat_not_found' => 'That seat assignment was not found.',
 	];
 	$vcPlurals = [
 		['%n item', '%n items'],
@@ -234,6 +251,16 @@ $vcStrings = [];
 // keeps its substitution patterns (plain t() would vsprintf-fail/warn).
 foreach ($vcMsgids as $vcMsgid) {
 	$vcPlaceholders = substr_count($vcMsgid, '%s');
+	if ($vcPlaceholders === 0 && preg_match_all('/%(\d+)\$s/', $vcMsgid, $vcPosM) > 0) {
+		// Positional placeholders: feed each index its own literal token so
+		// the catalog string keeps its %N$s patterns for the JS Sf() helper.
+		$vcPosArgs = [];
+		for ($vcI = 1; $vcI <= max(array_map('intval', $vcPosM[1])); $vcI++) {
+			$vcPosArgs[] = '%' . $vcI . '$s';
+		}
+		$vcStrings[$vcMsgid] = (string)$l->t($vcMsgid, $vcPosArgs);
+		continue;
+	}
 	$vcStrings[$vcMsgid] = $vcPlaceholders > 0
 		? (string)$l->t($vcMsgid, array_fill(0, $vcPlaceholders, '%s'))
 		: (string)$l->t($vcMsgid);
