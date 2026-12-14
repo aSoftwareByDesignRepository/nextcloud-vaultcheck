@@ -2344,17 +2344,50 @@
 			.forEach(function (opt) { sel.appendChild(el('option', { value: opt[0], text: opt[1] })); });
 		return sel;
 	}
+	function genPassphrase() {
+		var ALPH = 'abcdefghjkmnpqrstuvwxyz23456789'; // unambiguous: no i/l/o/0/1
+		return CR.randomBytes(12).then(function (b) {
+			var s = '';
+			for (var i = 0; i < b.length; i++) s += ALPH[b[i] % ALPH.length];
+			return s.slice(0, 4) + '-' + s.slice(4, 8) + '-' + s.slice(8, 12);
+		});
+	}
 	function passGateField(id) {
 		var input = el('input', {
-			class: 'vc-input', id: id, type: 'password', autocomplete: 'off',
-			placeholder: S('Leave empty for no passphrase')
+			class: 'vc-input', id: id, type: 'text', autocomplete: 'off', spellcheck: 'false'
+		});
+		genPassphrase().then(function (p) { if (!input.value) input.value = p; });
+		var noPass = el('input', { type: 'checkbox', id: id + '-none' });
+		var warn = el('p', { class: 'vc-callout vc-callout--warning', text: S('Anyone who gets the link can open it before the person you meant.') });
+		warn.style.display = 'none';
+		noPass.addEventListener('change', function () {
+			input.disabled = noPass.checked;
+			warn.style.display = noPass.checked ? '' : 'none';
 		});
 		return el('div', { class: 'vc-field' }, [
-			el('label', { class: 'vc-label', 'for': id, text: S('Passphrase for the link (optional)') }),
-			input
+			el('label', { class: 'vc-label', 'for': id, text: S('Passphrase for the link') }),
+			input,
+			el('p', { class: 'vc-auth__hint', text: S('Share the passphrase through a different channel than the link.') }),
+			el('div', { class: 'vc-field vc-switch-field' }, [
+				el('label', { 'for': id + '-none' }, [noPass, document.createTextNode(' ' + S('Send without a passphrase (not recommended)'))])
+			]),
+			warn
 		]);
 	}
-	function showClaimLink(url) {
+	/* Returns the passphrase used (or null when explicitly waived) so the
+	   caller can display it in the link dialog. */
+	async function applyPassGate(params, id) {
+		var noPass = $(id + '-none');
+		if (noPass && noPass.checked) {
+			params.no_passphrase = true;
+			return null;
+		}
+		var pass = $(id).value.trim();
+		if (!pass) fail('validation_failed');
+		params.claim_pass_hash = await claimPassHash(pass);
+		return pass;
+	}
+	function showClaimLink(url, pass) {
 		var input = el('input', {
 			class: 'vc-input', type: 'text', readonly: 'readonly',
 			'aria-label': S('One-time link')
@@ -2366,22 +2399,38 @@
 		copy.addEventListener('click', function () {
 			copyText(url, 'Link copied.').catch(function (e) { reportError(e); });
 		});
+		var children = [
+			el('p', { class: 'vc-dialog__text', text: S('Anyone with this link can open it once. After that it stops working.') }),
+			el('div', { class: 'vc-secret__row' }, [input, el('span', { class: 'vc-secret__actions' }, [copy])])
+		];
+		if (pass) {
+			var passInput = el('input', {
+				class: 'vc-input', type: 'text', readonly: 'readonly',
+				'aria-label': S('Passphrase')
+			});
+			passInput.value = pass;
+			var passCopy = el('button', {
+				type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Copy passphrase')
+			});
+			passCopy.addEventListener('click', function () {
+				copyText(pass, 'Passphrase copied.').catch(function (e) { reportError(e); });
+			});
+			children.push(el('div', { class: 'vc-secret__row' }, [passInput, el('span', { class: 'vc-secret__actions' }, [passCopy])]));
+			children.push(el('p', { class: 'vc-callout vc-callout--warning', text: S('Share the passphrase through a different channel than the link.') }));
+		}
+		children.push(el('p', { class: 'vc-callout vc-callout--warning', text: S('Send the whole link — including the part after #. Without it, the secret cannot be opened.') }));
 		VC.openDialog({
 			title: S('Link ready'), noDirtyGuard: true,
-			body: el('div', {}, [
-				el('p', { class: 'vc-dialog__text', text: S('Anyone with this link can open it once. After that it stops working.') }),
-				el('div', { class: 'vc-secret__row' }, [input, el('span', { class: 'vc-secret__actions' }, [copy])]),
-				el('p', { class: 'vc-callout vc-callout--warning', text: S('Send the whole link — including the part after #. Without it, the secret cannot be opened.') })
-			]),
+			body: el('div', {}, children),
 			submitLabel: S('Done'), cancelLabel: S('Close')
 		});
 	}
-	async function createClaim(params, fragment) {
+	async function createClaim(params, fragment, pass) {
 		var claimId = newClaimId();
 		params.claim_id = claimId;
 		params.idempotency_key = claimId;
 		await api('/claims', { method: 'POST', json: params });
-		showClaimLink(claimUrl(claimId, fragment));
+		showClaimLink(claimUrl(claimId, fragment), pass);
 	}
 	function openClaimLinkDialog(rec) {
 		if (!state.vmk) return;
@@ -2408,9 +2457,8 @@
 					mode: 'send', payload_kind: 'item', item_id: rec.itemId,
 					sealed_cek: sealedCek, ttl: Number(ttl.value)
 				};
-				var pass = $('vc-claim-pass').value;
-				if (pass) params.claim_pass_hash = await claimPassHash(pass);
-				await createClaim(params, secret);
+				var pass = await applyPassGate(params, 'vc-claim-pass');
+				await createClaim(params, secret, pass);
 			}
 		});
 	}
@@ -2470,9 +2518,8 @@
 					ciphertext: payload.ciphertext, sealed_cek: payload.sealed_cek,
 					ttl: Number(ttl.value)
 				};
-				var pass = $('vc-free-pass').value;
-				if (pass) params.claim_pass_hash = await claimPassHash(pass);
-				await createClaim(params, secret);
+				var pass = await applyPassGate(params, 'vc-free-pass');
+				await createClaim(params, secret, pass);
 			}
 		});
 	}
@@ -2494,10 +2541,9 @@
 				var params = {
 					mode: 'request', sealed_to: state.pubkeyB64, ttl: Number(ttl.value)
 				};
-				var pass = $('vc-req-pass').value;
-				if (pass) params.claim_pass_hash = await claimPassHash(pass);
+				var pass = await applyPassGate(params, 'vc-req-pass');
 				var fragment = await CR.requestFragment(secret, state.pubkeyB64);
-				await createClaim(params, fragment);
+				await createClaim(params, fragment, pass);
 			}
 		});
 	}

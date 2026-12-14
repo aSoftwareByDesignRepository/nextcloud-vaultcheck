@@ -62,6 +62,7 @@
 		"Allowed injection targets (optional)": "Allowed injection targets (optional)",
 		"Allowed users": "Allowed users",
 		"Also hand over collections you manage alone:": "Also hand over collections you manage alone:",
+		"Anyone who gets the link can open it before the person you meant.": "Anyone who gets the link can open it before the person you meant.",
 		"Anyone with this link can open it once. After that it stops working.": "Anyone with this link can open it once. After that it stops working.",
 		"App access": "App access",
 		"App admin required": "App admin required",
@@ -92,6 +93,7 @@
 		"Ciphertext exceeds 64 KiB cap": "Ciphertext exceeds 64 KiB cap",
 		"Claim and import": "Claim and import",
 		"Claim handover": "Claim handover",
+		"Claim links are passphrase-gated by default; send claim_pass_hash or set no_passphrase:true to waive it.": "Claim links are passphrase-gated by default; send claim_pass_hash or set no_passphrase:true to waive it.",
 		"Claim not found": "Claim not found",
 		"Clear": "Clear",
 		"Clear all": "Clear all",
@@ -119,6 +121,7 @@
 		"Copy %s": "Copy %s",
 		"Copy item (keep my copy)": "Copy item (keep my copy)",
 		"Copy link": "Copy link",
+		"Copy passphrase": "Copy passphrase",
 		"Copy public key": "Copy public key",
 		"Copy recovery key": "Copy recovery key",
 		"Copying is not available in this browser context.": "Copying is not available in this browser context.",
@@ -257,7 +260,6 @@
 		"Key rotation needed": "Key rotation needed",
 		"Key verification failed. Please try again.": "Key verification failed. Please try again.",
 		"Landed": "Landed",
-		"Leave empty for no passphrase": "Leave empty for no passphrase",
 		"Let a helper program (agent) read parts of this item for a limited time. Run \"vaultcheck-agent pair\" on the device and paste the code it prints.": "Let a helper program (agent) read parts of this item for a limited time. Run \"vaultcheck-agent pair\" on the device and paste the code it prints.",
 		"Link copied.": "Link copied.",
 		"Link group": "Link group",
@@ -328,7 +330,8 @@
 		"Pairing code": "Pairing code",
 		"Passphrase": "Passphrase",
 		"Passphrase changed.": "Passphrase changed.",
-		"Passphrase for the link (optional)": "Passphrase for the link (optional)",
+		"Passphrase copied.": "Passphrase copied.",
+		"Passphrase for the link": "Passphrase for the link",
 		"Passphrase is too short. Use at least 12 characters.": "Passphrase is too short. Use at least 12 characters.",
 		"Passphrases do not match.": "Passphrases do not match.",
 		"Password": "Password",
@@ -413,6 +416,7 @@
 		"Send secret": "Send secret",
 		"Send the whole link when you share it — including the part after #. Without it, the secret cannot be opened.": "Send the whole link when you share it — including the part after #. Without it, the secret cannot be opened.",
 		"Send the whole link — including the part after #. Without it, the secret cannot be opened.": "Send the whole link — including the part after #. Without it, the secret cannot be opened.",
+		"Send without a passphrase (not recommended)": "Send without a passphrase (not recommended)",
 		"Sending…": "Sending…",
 		"Server error. Please try again later.": "Server error. Please try again later.",
 		"Settings": "Settings",
@@ -422,6 +426,7 @@
 		"Share item": "Share item",
 		"Share items with people or groups": "Share items with people or groups",
 		"Share text or file": "Share text or file",
+		"Share the passphrase through a different channel than the link.": "Share the passphrase through a different channel than the link.",
 		"Share via link": "Share via link",
 		"Shared collection": "Shared collection",
 		"Shared collections": "Shared collections",
@@ -587,34 +592,13 @@
 		"Your vault item limit has been reached.": "Your vault item limit has been reached.",
 		"Your vault locked automatically due to inactivity.": "Your vault locked automatically due to inactivity.",
 		"Zero-knowledge vault": "Zero-knowledge vault",
-		"_%n item_::_%n items_": [
-			"%n item",
-			"%n items"
-		],
-		"_Check-in missed — handover to your trustees opens in %n day. Veto now._::_Check-in missed — handover to your trustees opens in %n days. Veto now._": [
-			"Check-in missed — handover to your trustees opens in %n day. Veto now.",
-			"Check-in missed — handover to your trustees opens in %n days. Veto now."
-		],
-		"_New code in %n second._::_New code in %n seconds._": [
-			"New code in %n second.",
-			"New code in %n seconds."
-		],
-		"_You missed your check-in. Your handover will be released to your trustee in %n day unless you open VaultCheck and veto it._::_You missed your check-in. Your handover will be released to your trustees in %n days unless you open VaultCheck and veto it._": [
-			"You missed your check-in. Your handover will be released to your trustee in %n day unless you open VaultCheck and veto it.",
-			"You missed your check-in. Your handover will be released to your trustees in %n days unless you open VaultCheck and veto it."
-		],
-		"_Your VaultCheck check-in is due within %n day. Unlock your vault to stay in control._::_Your VaultCheck check-in is due within %n days. Unlock your vault to stay in control._": [
-			"Your VaultCheck check-in is due within %n day. Unlock your vault to stay in control.",
-			"Your VaultCheck check-in is due within %n days. Unlock your vault to stay in control."
-		],
-		"_Your vault check-in is due within %n day_::_Your vault check-in is due within %n days_": [
-			"Your vault check-in is due within %n day",
-			"Your vault check-in is due within %n days"
-		],
-		"_Your vault will lock in %n second._::_Your vault will lock in %n seconds._": [
-			"Your vault will lock in %n second.",
-			"Your vault will lock in %n seconds."
-		],
+		"_%n item_::_%n items_": ["%n item","%n items"],
+		"_Check-in missed — handover to your trustees opens in %n day. Veto now._::_Check-in missed — handover to your trustees opens in %n days. Veto now._": ["Check-in missed — handover to your trustees opens in %n day. Veto now.","Check-in missed — handover to your trustees opens in %n days. Veto now."],
+		"_New code in %n second._::_New code in %n seconds._": ["New code in %n second.","New code in %n seconds."],
+		"_You missed your check-in. Your handover will be released to your trustee in %n day unless you open VaultCheck and veto it._::_You missed your check-in. Your handover will be released to your trustees in %n days unless you open VaultCheck and veto it._": ["You missed your check-in. Your handover will be released to your trustee in %n day unless you open VaultCheck and veto it.","You missed your check-in. Your handover will be released to your trustees in %n days unless you open VaultCheck and veto it."],
+		"_Your VaultCheck check-in is due within %n day. Unlock your vault to stay in control._::_Your VaultCheck check-in is due within %n days. Unlock your vault to stay in control._": ["Your VaultCheck check-in is due within %n day. Unlock your vault to stay in control.","Your VaultCheck check-in is due within %n days. Unlock your vault to stay in control."],
+		"_Your vault check-in is due within %n day_::_Your vault check-in is due within %n days_": ["Your vault check-in is due within %n day","Your vault check-in is due within %n days"],
+		"_Your vault will lock in %n second._::_Your vault will lock in %n seconds._": ["Your vault will lock in %n second.","Your vault will lock in %n seconds."],
 		"access_mode must be open|listed": "access_mode must be open|listed",
 		"base_version must be an int": "base_version must be an int",
 		"checkin_days must be an int between ": "checkin_days must be an int between ",

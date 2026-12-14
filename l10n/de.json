@@ -62,6 +62,7 @@
 		"Allowed injection targets (optional)": "Erlaubte Injektionsziele (optional)",
 		"Allowed users": "Erlaubte Benutzer",
 		"Also hand over collections you manage alone:": "Auch Sammlungen übergeben, die Sie allein verwalten:",
+		"Anyone who gets the link can open it before the person you meant.": "Jede Person, die den Link erhält, kann ihn vor der vorgesehenen Person öffnen.",
 		"Anyone with this link can open it once. After that it stops working.": "Jeder mit diesem Link kann ihn einmal öffnen. Danach funktioniert er nicht mehr.",
 		"App access": "App-Zugang",
 		"App admin required": "App-Admin erforderlich",
@@ -92,6 +93,7 @@
 		"Ciphertext exceeds 64 KiB cap": "Ciphertext überschreitet das 64-KiB-Limit",
 		"Claim and import": "Annehmen und importieren",
 		"Claim handover": "Übergabe annehmen",
+		"Claim links are passphrase-gated by default; send claim_pass_hash or set no_passphrase:true to waive it.": "Einmal-Links sind standardmäßig durch eine Passphrase geschützt; senden Sie claim_pass_hash oder setzen Sie no_passphrase:true, um darauf zu verzichten.",
 		"Claim not found": "Link nicht gefunden",
 		"Clear": "Zurücksetzen",
 		"Clear all": "Alle zurücksetzen",
@@ -119,6 +121,7 @@
 		"Copy %s": "%s kopieren",
 		"Copy item (keep my copy)": "Element kopieren (meine Kopie behalten)",
 		"Copy link": "Link kopieren",
+		"Copy passphrase": "Passphrase kopieren",
 		"Copy public key": "Öffentlichen Schlüssel kopieren",
 		"Copy recovery key": "Wiederherstellungs-Schlüssel kopieren",
 		"Copying is not available in this browser context.": "Kopieren ist in diesem Browser-Kontext nicht verfügbar.",
@@ -257,7 +260,6 @@
 		"Key rotation needed": "Schlüsselrotation erforderlich",
 		"Key verification failed. Please try again.": "Die Schlüssel-Nachweisprüfung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
 		"Landed": "Übernommen",
-		"Leave empty for no passphrase": "Leer lassen für keine Passphrase",
 		"Let a helper program (agent) read parts of this item for a limited time. Run \"vaultcheck-agent pair\" on the device and paste the code it prints.": "Erlaube einem Hilfsprogramm (Agent), Teile dieses Eintrags für eine begrenzte Zeit zu lesen. Führe „vaultcheck-agent pair“ auf dem Gerät aus und füge den ausgegebenen Code ein.",
 		"Link copied.": "Link kopiert.",
 		"Link group": "Gruppe verknüpfen",
@@ -328,7 +330,8 @@
 		"Pairing code": "Kopplungscode",
 		"Passphrase": "Passphrase",
 		"Passphrase changed.": "Passphrase geändert.",
-		"Passphrase for the link (optional)": "Passphrase für den Link (optional)",
+		"Passphrase copied.": "Passphrase kopiert.",
+		"Passphrase for the link": "Passphrase für den Link",
 		"Passphrase is too short. Use at least 12 characters.": "Die Passphrase ist zu kurz. Verwenden Sie mindestens 12 Zeichen.",
 		"Passphrases do not match.": "Die Passphrasen stimmen nicht überein.",
 		"Password": "Passwort",
@@ -413,6 +416,7 @@
 		"Send secret": "Geheimnis senden",
 		"Send the whole link when you share it — including the part after #. Without it, the secret cannot be opened.": "Sende beim Teilen den ganzen Link — einschließlich des Teils nach #. Ohne ihn lässt sich das Geheimnis nicht öffnen.",
 		"Send the whole link — including the part after #. Without it, the secret cannot be opened.": "Sende den ganzen Link — einschließlich des Teils nach #. Ohne ihn lässt sich das Geheimnis nicht öffnen.",
+		"Send without a passphrase (not recommended)": "Ohne Passphrase senden (nicht empfohlen)",
 		"Sending…": "Wird gesendet…",
 		"Server error. Please try again later.": "Serverfehler. Bitte versuchen Sie es später erneut.",
 		"Settings": "Einstellungen",
@@ -422,6 +426,7 @@
 		"Share item": "Element teilen",
 		"Share items with people or groups": "Einträge mit Personen oder Gruppen teilen",
 		"Share text or file": "Text oder Datei teilen",
+		"Share the passphrase through a different channel than the link.": "Teilen Sie die Passphrase über einen anderen Kanal als den Link.",
 		"Share via link": "Per Link teilen",
 		"Shared collection": "Geteilte Sammlung",
 		"Shared collections": "Geteilte Sammlungen",
@@ -587,34 +592,13 @@
 		"Your vault item limit has been reached.": "Ihr Tresor-Eintragslimit wurde erreicht.",
 		"Your vault locked automatically due to inactivity.": "Ihr Tresor wurde wegen Inaktivität automatisch gesperrt.",
 		"Zero-knowledge vault": "Zero-Knowledge-Tresor",
-		"_%n item_::_%n items_": [
-			"%n Eintrag",
-			"%n Einträge"
-		],
-		"_Check-in missed — handover to your trustees opens in %n day. Veto now._::_Check-in missed — handover to your trustees opens in %n days. Veto now._": [
-			"Check-in verpasst — die Übergabe an Ihre Vertrauenspersonen öffnet in %n Tag. Jetzt Veto.",
-			"Check-in verpasst — die Übergabe an Ihre Vertrauenspersonen öffnet in %n Tagen. Jetzt Veto."
-		],
-		"_New code in %n second._::_New code in %n seconds._": [
-			"Neuer Code in %n Sekunde.",
-			"Neuer Code in %n Sekunden."
-		],
-		"_You missed your check-in. Your handover will be released to your trustee in %n day unless you open VaultCheck and veto it._::_You missed your check-in. Your handover will be released to your trustees in %n days unless you open VaultCheck and veto it._": [
-			"Sie haben Ihren Check-in verpasst. Ihre Übergabe wird in %n Tag an Ihre Vertrauensperson freigegeben, sofern Sie VaultCheck nicht öffnen und Veto einlegen.",
-			"Sie haben Ihren Check-in verpasst. Ihre Übergabe wird in %n Tagen an Ihre Vertrauenspersonen freigegeben, sofern Sie VaultCheck nicht öffnen und Veto einlegen."
-		],
-		"_Your VaultCheck check-in is due within %n day. Unlock your vault to stay in control._::_Your VaultCheck check-in is due within %n days. Unlock your vault to stay in control._": [
-			"Ihr VaultCheck-Check-in ist in %n Tag fällig. Entsperren Sie Ihren Tresor, um die Kontrolle zu behalten.",
-			"Ihr VaultCheck-Check-in ist in %n Tagen fällig. Entsperren Sie Ihren Tresor, um die Kontrolle zu behalten."
-		],
-		"_Your vault check-in is due within %n day_::_Your vault check-in is due within %n days_": [
-			"Ihr Tresor-Check-in ist in %n Tag fällig",
-			"Ihr Tresor-Check-in ist in %n Tagen fällig"
-		],
-		"_Your vault will lock in %n second._::_Your vault will lock in %n seconds._": [
-			"Ihr Tresor wird in %n Sekunde gesperrt.",
-			"Ihr Tresor wird in %n Sekunden gesperrt."
-		],
+		"_%n item_::_%n items_": ["%n Eintrag","%n Einträge"],
+		"_Check-in missed — handover to your trustees opens in %n day. Veto now._::_Check-in missed — handover to your trustees opens in %n days. Veto now._": ["Check-in verpasst — die Übergabe an Ihre Vertrauenspersonen öffnet in %n Tag. Jetzt Veto.","Check-in verpasst — die Übergabe an Ihre Vertrauenspersonen öffnet in %n Tagen. Jetzt Veto."],
+		"_New code in %n second._::_New code in %n seconds._": ["Neuer Code in %n Sekunde.","Neuer Code in %n Sekunden."],
+		"_You missed your check-in. Your handover will be released to your trustee in %n day unless you open VaultCheck and veto it._::_You missed your check-in. Your handover will be released to your trustees in %n days unless you open VaultCheck and veto it._": ["Sie haben Ihren Check-in verpasst. Ihre Übergabe wird in %n Tag an Ihre Vertrauensperson freigegeben, sofern Sie VaultCheck nicht öffnen und Veto einlegen.","Sie haben Ihren Check-in verpasst. Ihre Übergabe wird in %n Tagen an Ihre Vertrauenspersonen freigegeben, sofern Sie VaultCheck nicht öffnen und Veto einlegen."],
+		"_Your VaultCheck check-in is due within %n day. Unlock your vault to stay in control._::_Your VaultCheck check-in is due within %n days. Unlock your vault to stay in control._": ["Ihr VaultCheck-Check-in ist in %n Tag fällig. Entsperren Sie Ihren Tresor, um die Kontrolle zu behalten.","Ihr VaultCheck-Check-in ist in %n Tagen fällig. Entsperren Sie Ihren Tresor, um die Kontrolle zu behalten."],
+		"_Your vault check-in is due within %n day_::_Your vault check-in is due within %n days_": ["Ihr Tresor-Check-in ist in %n Tag fällig","Ihr Tresor-Check-in ist in %n Tagen fällig"],
+		"_Your vault will lock in %n second._::_Your vault will lock in %n seconds._": ["Ihr Tresor wird in %n Sekunde gesperrt.","Ihr Tresor wird in %n Sekunden gesperrt."],
 		"access_mode must be open|listed": "access_mode muss open|listed sein",
 		"base_version must be an int": "base_version muss eine Ganzzahl sein",
 		"checkin_days must be an int between ": "checkin_days muss eine ganze Zahl zwischen ",

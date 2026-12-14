@@ -139,6 +139,15 @@ class ClaimService
 			throw new VaultException('validation_failed', 'Invalid max_claims', 422);
 		}
 		$passHash = $this->parsePassHash($params);
+		// SEC-C08: passphrase gate is default-on — an intercepted link is
+		// first-claim-wins, so waiving the gate must be an explicit
+		// decision, never an omission. Form-encoded "false" (string)
+		// does NOT waive; only a real truthy value does.
+		[, $noPass] = VaultKeyService::pickParam($params, 'no_passphrase', 'noPassphrase');
+		$waived = $noPass === true || $noPass === 1 || $noPass === '1' || $noPass === 'true';
+		if ($passHash === null && !$waived) {
+			throw new VaultException('validation_failed', 'Claim links are passphrase-gated by default; send claim_pass_hash or set no_passphrase:true to waive it.', 422);
+		}
 		$claimId = $this->parseClaimId($params);
 
 		if ($this->claims->countRecentByUid($uid, self::now()->modify('-1 hour')) >= self::CREATE_LIMIT_PER_HOUR) {

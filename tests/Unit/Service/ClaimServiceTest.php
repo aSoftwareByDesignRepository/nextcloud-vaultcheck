@@ -164,6 +164,7 @@ final class ClaimServiceTest extends TestCase
 	public function testCreateSendTextStoresEnvelopeAndClaimsId(): void
 	{
 		$res = $this->svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'claim_id' => self::CLAIM_ID,
 			'payload_kind' => 'text',
 			'ciphertext' => self::envelope(64),
@@ -185,6 +186,7 @@ final class ClaimServiceTest extends TestCase
 		$item = $this->personalItem();
 		$this->items->method('findByUidAndItemId')->willReturn($item);
 		$res = $this->svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'payload_kind' => 'item',
 			'item_id' => 'it-1',
 			'sealed_cek' => self::envelope(48),
@@ -203,6 +205,7 @@ final class ClaimServiceTest extends TestCase
 		$svc = new ClaimService($this->claims, $this->items, $this->collections,
 			$this->audit, $this->vaultKeys, $this->cache);
 		$res = $svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'idempotency_key' => 'idem-1',
 			'claim_id' => self::CLAIM_ID,
 			'payload_kind' => 'text',
@@ -220,18 +223,45 @@ final class ClaimServiceTest extends TestCase
 		$svc = new ClaimService($claims, $this->items, $this->collections,
 			$this->audit, $this->vaultKeys, $this->cache);
 		$this->assertVaultError('rate_limited', 429, fn () => $svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
 			'sealed_cek' => self::envelope(48),
 		], null));
 	}
 
+	public function testCreateRequiresPassphraseOrExplicitWaive(): void
+	{
+		$base = [
+			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
+			'sealed_cek' => self::envelope(48),
+		];
+		// omission is a 422 — the passphrase gate is default-on (SEC-C08)
+		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID, $base, null));
+		// a form-encoded string "false"/"0" does NOT waive the gate
+		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID,
+			$base + ['no_passphrase' => 'false'], null));
+		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID,
+			$base + ['no_passphrase' => 0], null));
+		// explicit waive creates a gate-less claim
+		$res = $this->svc->createClaim(self::UID, $base + ['no_passphrase' => true], null);
+		$this->assertNull($res['claim']->getClaimPassHash());
+		// truthy string forms waive too (form-encoded "1"/"true")
+		$res = $this->svc->createClaim(self::UID, $base + ['no_passphrase' => 'true'], null);
+		$this->assertNull($res['claim']->getClaimPassHash());
+		// providing the hash satisfies the gate
+		$res = $this->svc->createClaim(self::UID, $base + ['claim_pass_hash' => hash('sha256', 'pw')], null);
+		$this->assertSame(hash('sha256', 'pw'), $res['claim']->getClaimPassHash());
+	}
+
 	public function testCreateRejectsBadTtlAndMaxClaims(): void
 	{
 		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
 			'sealed_cek' => self::envelope(48), 'ttl' => 10,
 		], null));
 		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
 			'sealed_cek' => self::envelope(48), 'max_claims' => 5,
 		], null));
@@ -247,6 +277,7 @@ final class ClaimServiceTest extends TestCase
 		$svc = new ClaimService($this->claims, $this->items, $this->collections,
 			$this->audit, $keys, $this->cache);
 		$this->assertVaultError('lockdown_active', 403, fn () => $svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
 			'sealed_cek' => self::envelope(48),
 		], null, 'sess-1'));
@@ -255,9 +286,11 @@ final class ClaimServiceTest extends TestCase
 	public function testCreateRequestRequiresValidPubkey(): void
 	{
 		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'mode' => 'request', 'sealed_to' => 'not-a-key',
 		], null));
 		$res = $this->svc->createClaim(self::UID, [
+			'no_passphrase' => true,
 			'mode' => 'request', 'sealed_to' => base64_encode(random_bytes(32)),
 			'claim_id' => self::CLAIM_ID,
 		], null);

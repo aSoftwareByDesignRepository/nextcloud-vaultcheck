@@ -55,6 +55,7 @@ async function createTextClaim(request, user, text, extra = {}) {
 		ttl_seconds: 3600,
 		ciphertext: payload.ciphertext,
 		sealed_cek: payload.sealed_cek,
+		no_passphrase: true,
 		...extra,
 	})
 	if (res.status !== 201) throw new Error('claim create failed: ' + JSON.stringify(res))
@@ -75,6 +76,7 @@ async function createRequestClaim(request, user) {
 		label: 'e2e request',
 		ttl_seconds: 3600,
 		sealed_to: kp.publicKeyB64,
+		no_passphrase: true,
 	})
 	if (res.status !== 201) throw new Error('request claim create failed: ' + JSON.stringify(res))
 	return { claimId, fragment, secretKeyB64: await C.toB64(kp.secretKey) }
