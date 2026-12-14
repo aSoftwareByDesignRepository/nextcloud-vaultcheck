@@ -28,11 +28,20 @@ use Psr\Log\LoggerInterface;
 
 /**
  * Companion gate (VC-06 VM-02). Fires when the request carries the
- * `X-VaultCheck-Companion: 1` marker OR presents Basic credentials
- * (app-password auth) — a client must not be able to opt out of the seat
- * gate and the 90 d credential TTL simply by omitting the marker header
- * (Atlas Lens 2, 2026-12-14). Pure browser cookie sessions send neither,
- * so the web UI stays free by construction.
+ * `X-VaultCheck-Companion: 1` marker OR presents token-backed Basic
+ * credentials (an app password) — a client must not be able to opt out
+ * of the seat gate and the 90 d credential TTL simply by omitting the
+ * marker header (Atlas Lens 2, 2026-12-14). Pure browser cookie sessions
+ * send neither, so the web UI stays free by construction.
+ *
+ * Refinement (executed evidence, same day): account-password Basic does
+ * NOT fire the unmarked gate. That secret resolves to no NC token, was
+ * already verified by Nextcloud's own Basic auth, and is a first-party
+ * API client class (claim E2E helpers, scripts) — gating it returned
+ * 401 NOT_AUTHENTICATED for legitimate calls. The Lens 2 threat class
+ * is the long-lived app-password credential, which always resolves to
+ * a PERMANENT_TOKEN; marked requests still fail closed on any forged
+ * credential.
  *
  * Order: app-password auth proof → credential TTL (SEC-B06) → seat gate.
  * The bootstrap route is exempt from the seat gate only (the wall needs
@@ -61,16 +70,27 @@ class CompanionLicenseMiddleware extends Middleware
 		if (!str_starts_with($path, '/api/v1')) {
 			return;
 		}
-		// Gate fires on the companion marker OR on Basic credentials
-		// (app-password auth class). Either one alone must not be able to
-		// dodge the TTL/seat checks; a pure cookie session has neither.
-		$marked = trim((string)$this->request->getHeader(self::MARKER)) === '1';
-		if (!$marked && $this->basicCredentials() === null) {
-			return;
-		}
 		// Agent bearer tokens are a different auth class entirely — untouched.
 		if (str_starts_with($path . '/', self::AGENT_BEARER_PREFIX)) {
 			return;
+		}
+		// Gate fires on the companion marker OR on token-backed Basic
+		// credentials (app passwords). Either one alone must not be able
+		// to dodge the TTL/seat checks; a pure cookie session has neither.
+		// Account-password Basic (secret resolves to no NC token) does NOT
+		// fire the unmarked gate: Nextcloud's own Basic auth already
+		// verified it, and first-party API clients (claim E2E helpers,
+		// scripts) authenticate that way — see the class docblock.
+		$marked = trim((string)$this->request->getHeader(self::MARKER)) === '1';
+		if (!$marked) {
+			$credentials = $this->basicCredentials();
+			if ($credentials === null) {
+				return;
+			}
+			$probe = $this->lookupToken($credentials[1]);
+			if ($probe === null || !$this->isPermanentToken($probe)) {
+				return;
+			}
 		}
 
 		[$secret, $token] = $this->resolveCompanionCredential();
@@ -159,13 +179,7 @@ class CompanionLicenseMiddleware extends Middleware
 		}
 		[$loginName, $password] = $credentials;
 		$token = $this->lookupToken($password);
-		// getType() lives on the concrete token entity (not the IToken
-		// interface) — app passwords are PERMANENT_TOKEN; wipe/temporary
-		// tokens must not satisfy the companion credential check.
-		$type = $token !== null && method_exists($token, 'getType')
-			? $token->getType()
-			: null;
-		if ($token === null || $type === IToken::TEMPORARY_TOKEN || $type === IToken::WIPE_TOKEN) {
+		if ($token === null || !$this->isPermanentToken($token)) {
 			return [$password, null];
 		}
 
@@ -182,6 +196,18 @@ class CompanionLicenseMiddleware extends Middleware
 			}
 		}
 		return [$password, $token];
+	}
+
+	/**
+	 * App passwords are PERMANENT_TOKEN. getType() lives on the concrete
+	 * token entity (not the IToken interface); wipe/temporary tokens must
+	 * not satisfy the companion credential check. A token without getType
+	 * (interface-only doubles) counts as permanent, matching prior behavior.
+	 */
+	private function isPermanentToken(IToken $token): bool
+	{
+		$type = method_exists($token, 'getType') ? $token->getType() : null;
+		return $type !== IToken::TEMPORARY_TOKEN && $type !== IToken::WIPE_TOKEN;
 	}
 
 	private function lookupToken(string $secret): ?IToken

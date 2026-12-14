@@ -137,16 +137,28 @@ final class CompanionLicenseMiddlewareTest extends TestCase
 		}
 	}
 
-	public function testUnmarkedForgedBasicFailsClosed(): void
+	public function testUnmarkedAccountPasswordBasicPassesThrough(): void
 	{
+		// Executed-evidence refinement of Lens 2 MF-1: account-password
+		// Basic (secret resolves to no NC token) must NOT fire the
+		// unmarked gate — Nextcloud's own Basic auth already verified it,
+		// and first-party API clients (claim E2E helpers) authenticate
+		// that way. Gating it returned 401 NOT_AUTHENTICATED for
+		// legitimate calls. The threat class is the app-password
+		// credential, which always resolves to a token (covered above).
+		// A forged unmarked secret likewise resolves to no token and
+		// passes the middleware, where NC auth rejects it before any
+		// controller runs; marked requests still fail closed (below).
 		$this->unmarkedApiRequest([
 			'x-vaultcheck-companion' => '',
 			'authorization' => 'Basic ' . base64_encode('u:forged'),
 		]);
 		$this->tokenProvider->method('getToken')
 			->willThrowException(new \OCP\Authentication\Exceptions\InvalidTokenException());
-		$this->expectException(MobileUnauthenticatedException::class);
+		$this->compTokens->expects(self::never())->method('isExpired');
+		$this->license->expects(self::never())->method('assertMobileAccess');
 		$this->mw()->beforeController(new \stdClass(), 'x');
+		self::assertTrue(true); // no exception
 	}
 
 	public function testMarkedWithoutCredentialsFails401(): void
