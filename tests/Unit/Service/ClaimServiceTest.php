@@ -235,12 +235,12 @@ final class ClaimServiceTest extends TestCase
 			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
 			'sealed_cek' => self::envelope(48),
 		];
-		// omission is a 422 — the passphrase gate is default-on (SEC-C08)
-		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID, $base, null));
+		// omission is a distinct 422 — the passphrase gate is default-on (SEC-C08)
+		$this->assertVaultError('claim_pass_required', 422, fn () => $this->svc->createClaim(self::UID, $base, null));
 		// a form-encoded string "false"/"0" does NOT waive the gate
-		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID,
+		$this->assertVaultError('claim_pass_required', 422, fn () => $this->svc->createClaim(self::UID,
 			$base + ['no_passphrase' => 'false'], null));
-		$this->assertVaultError('validation_failed', 422, fn () => $this->svc->createClaim(self::UID,
+		$this->assertVaultError('claim_pass_required', 422, fn () => $this->svc->createClaim(self::UID,
 			$base + ['no_passphrase' => 0], null));
 		// explicit waive creates a gate-less claim
 		$res = $this->svc->createClaim(self::UID, $base + ['no_passphrase' => true], null);

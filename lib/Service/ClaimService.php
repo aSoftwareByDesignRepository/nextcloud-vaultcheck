@@ -146,7 +146,7 @@ class ClaimService
 		[, $noPass] = VaultKeyService::pickParam($params, 'no_passphrase', 'noPassphrase');
 		$waived = $noPass === true || $noPass === 1 || $noPass === '1' || $noPass === 'true';
 		if ($passHash === null && !$waived) {
-			throw new VaultException('validation_failed', 'Claim links are passphrase-gated by default; send claim_pass_hash or set no_passphrase:true to waive it.', 422);
+			throw new VaultException('claim_pass_required', 'Claim links are passphrase-gated by default; send claim_pass_hash or set no_passphrase:true to waive it.', 422);
 		}
 		$claimId = $this->parseClaimId($params);
 

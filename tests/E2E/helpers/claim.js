@@ -27,13 +27,14 @@ function crypto() {
 }
 
 /** POST JSON as a provisioned NC user (account password + OCS-APIRequest). */
-async function api(request, user, method, url, body) {
+async function api(request, user, method, url, body, headers = {}) {
 	const res = await request.fetch(url, {
 		method,
 		headers: {
 			'Authorization': 'Basic ' + Buffer.from(`${user.uid}:${user.password}`).toString('base64'),
 			'OCS-APIRequest': 'true',
 			'Content-Type': 'application/json',
+			...headers,
 		},
 		data: body,
 	})
