@@ -85,10 +85,68 @@ final class CompanionLicenseMiddlewareTest extends TestCase
 
 	public function testUnmarkedRequestPassesThrough(): void
 	{
+		// Pure browser cookie session on an api path: no marker, no Basic
+		// credentials — the web UI stays free.
+		$this->request->method('getPathInfo')->willReturn('/apps/vaultcheck/api/v1/vault');
 		$this->request->method('getHeader')->willReturn('');
 		$this->license->expects(self::never())->method('assertMobileAccess');
 		$this->mw()->beforeController(new \stdClass(), 'x');
 		self::assertTrue(true); // no exception
+	}
+
+	/** @param array{x-vaultcheck-companion:string,authorization:string} $headers */
+	private function unmarkedApiRequest(array $headers): void
+	{
+		$this->request->method('getPathInfo')->willReturn('/apps/vaultcheck/api/v1/vault');
+		$this->request->method('getHeader')->willReturnCallback(
+			static fn (string $h): string => $headers[strtolower($h)] ?? ''
+		);
+	}
+
+	public function testUnmarkedAppPasswordRequestStillHitsTtlGate(): void
+	{
+		// Atlas Lens 2: omitting the marker must not dodge the 90 d TTL.
+		$this->unmarkedApiRequest([
+			'x-vaultcheck-companion' => '',
+			'authorization' => 'Basic ' . base64_encode('u:secret'),
+		]);
+		$this->tokenFor();
+		$this->session->method('get')->willReturn('secret');
+		$this->compTokens->method('isExpired')->willReturn(true);
+		$this->license->expects(self::never())->method('assertMobileAccess');
+		$this->expectException(CredentialExpiredException::class);
+		$this->mw()->beforeController(new \stdClass(), 'x');
+	}
+
+	public function testUnmarkedAppPasswordRequestStillHitsSeatGate(): void
+	{
+		$this->unmarkedApiRequest([
+			'x-vaultcheck-companion' => '',
+			'authorization' => 'Basic ' . base64_encode('u:secret'),
+		]);
+		$this->tokenFor();
+		$this->session->method('get')->willReturn('secret');
+		$this->compTokens->method('isExpired')->willReturn(false);
+		$this->license->method('assertMobileAccess')
+			->willThrowException(new MobileGateException('seat_required'));
+		try {
+			$this->mw()->beforeController(new \stdClass(), 'x');
+			self::fail('expected PaymentRequiredException');
+		} catch (PaymentRequiredException $e) {
+			self::assertSame('NO_MOBILE_SEAT', $e->getErrorCode());
+		}
+	}
+
+	public function testUnmarkedForgedBasicFailsClosed(): void
+	{
+		$this->unmarkedApiRequest([
+			'x-vaultcheck-companion' => '',
+			'authorization' => 'Basic ' . base64_encode('u:forged'),
+		]);
+		$this->tokenProvider->method('getToken')
+			->willThrowException(new \OCP\Authentication\Exceptions\InvalidTokenException());
+		$this->expectException(MobileUnauthenticatedException::class);
+		$this->mw()->beforeController(new \stdClass(), 'x');
 	}
 
 	public function testMarkedWithoutCredentialsFails401(): void

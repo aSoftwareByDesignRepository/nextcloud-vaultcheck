@@ -27,9 +27,12 @@ use OCP\IUserSession;
 use Psr\Log\LoggerInterface;
 
 /**
- * Companion gate (VC-06 VM-02). Fires ONLY when the request carries the
- * `X-VaultCheck-Companion: 1` marker — browser cookie sessions never send
- * it, so the web UI stays free by construction.
+ * Companion gate (VC-06 VM-02). Fires when the request carries the
+ * `X-VaultCheck-Companion: 1` marker OR presents Basic credentials
+ * (app-password auth) — a client must not be able to opt out of the seat
+ * gate and the 90 d credential TTL simply by omitting the marker header
+ * (Atlas Lens 2, 2026-12-14). Pure browser cookie sessions send neither,
+ * so the web UI stays free by construction.
  *
  * Order: app-password auth proof → credential TTL (SEC-B06) → seat gate.
  * The bootstrap route is exempt from the seat gate only (the wall needs
@@ -54,11 +57,15 @@ class CompanionLicenseMiddleware extends Middleware
 
 	public function beforeController($controller, $methodName): void
 	{
-		if (trim((string)$this->request->getHeader(self::MARKER)) !== '1') {
-			return;
-		}
 		$path = $this->normalizeApiPath((string)$this->request->getPathInfo());
 		if (!str_starts_with($path, '/api/v1')) {
+			return;
+		}
+		// Gate fires on the companion marker OR on Basic credentials
+		// (app-password auth class). Either one alone must not be able to
+		// dodge the TTL/seat checks; a pure cookie session has neither.
+		$marked = trim((string)$this->request->getHeader(self::MARKER)) === '1';
+		if (!$marked && $this->basicCredentials() === null) {
 			return;
 		}
 		// Agent bearer tokens are a different auth class entirely — untouched.
