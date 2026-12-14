@@ -65,6 +65,10 @@ test.describe.serial('env .env paste import and copy-out', () => {
 		await page.getByLabel('Paste .env text').fill(SAMPLE)
 		await page.getByRole('button', { name: 'Import variables' }).click()
 		await expect(editor.getByRole('status')).toContainText('Imported 7 variables (0 updated, 4 lines skipped).')
+		// the untouched blank starter row is pruned by a successful import
+		const importedRows = await envRows(page)
+		expect(importedRows).toHaveLength(7)
+		expect(importedRows.every(r => r.k)).toBe(true)
 
 		const byKey = {}
 		for (const r of await envRows(page)) if (r.k) byKey[r.k] = r.v

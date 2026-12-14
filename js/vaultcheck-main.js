@@ -1562,9 +1562,12 @@
 		keyInput.value = keyVal || '';
 		var valInput = el('input', { class: 'vc-input', type: 'password', autocomplete: 'off', 'data-env-value': '1', 'aria-label': S('Value') });
 		valInput.value = valVal || '';
+		/* Short visible label: "Remove variable" wraps to two lines at
+		   375px and breaks the row's 44px alignment; the full phrase
+		   stays as the accessible name (label-in-name satisfied). */
 		var removeBtn = el('button', {
 			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
-			'aria-label': S('Remove variable'), text: S('Remove variable')
+			'aria-label': S('Remove variable'), text: S('Remove')
 		});
 		var row = el('div', { class: 'vc-env-row' }, [
 			el('div', { class: 'vc-field' }, [el('label', { class: 'vc-label', text: S('Key') }), keyInput]),
@@ -1717,10 +1720,11 @@
 			if (!envBox.firstChild) addEnvRow(envBox, '', '');
 			var addVar = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Add variable') });
 			addVar.addEventListener('click', function () { addEnvRow(envBox, '', ''); });
-			body.appendChild(envBox);
-			body.appendChild(el('div', { class: 'vc-gen-row' }, [addVar]));
-			/* Paste a whole .env file (e.g. a customer setup): parsed
-			   locally into rows; applying again updates matching keys. */
+			/* Paste a whole .env file (e.g. a customer setup) FIRST,
+			   above the rows: parsed locally into rows; applying again
+			   updates matching keys. On top so the import report stays
+			   in view after the click on small screens, where adding
+			   rows would otherwise push it below the dialog fold. */
 			var importF = areaField('vc-ed-env-import', S('Paste .env text'), '', { rows: '5', spellcheck: 'false' });
 			body.appendChild(importF.node);
 			var importReport = el('p', { class: 'vc-auth__hint', role: 'status', hidden: 'hidden' });
@@ -1729,6 +1733,15 @@
 			});
 			importBtn.addEventListener('click', function () {
 				var parsed = parseEnvText(importF.input.value);
+				/* A successful import supersedes untouched blank rows —
+				   prune them so the form doesn't open with an empty
+				   row sitting on top of the imported variables. */
+				if (parsed.vars.length) {
+					envBox.querySelectorAll('.vc-env-row').forEach(function (row) {
+						if (!row.querySelector('[data-env-key]').value.trim()
+							&& !row.querySelector('[data-env-value]').value) row.remove();
+					});
+				}
 				var added = 0;
 				var updated = 0;
 				parsed.vars.forEach(function (v) {
@@ -1750,6 +1763,8 @@
 			});
 			body.appendChild(el('div', { class: 'vc-gen-row' }, [importBtn]));
 			body.appendChild(importReport);
+			body.appendChild(envBox);
+			body.appendChild(el('div', { class: 'vc-gen-row' }, [addVar]));
 		}
 		var zoneSelect = null;
 		if (!existingRec) {

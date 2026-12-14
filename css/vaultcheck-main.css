@@ -410,6 +410,14 @@
 	min-width: 0;
 }
 
+/* Row actions never shrink below their label — at 375px the flex
+   shrink squeezed the "Remove" button under its own text width
+   while the fields absorbed the space. Fields give way instead. */
+.vc-env-row > .vc-btn {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
+
 .vc-gen-row {
 	display: flex;
 	gap: var(--vc-space-2);
