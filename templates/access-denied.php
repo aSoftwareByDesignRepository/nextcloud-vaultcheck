@@ -7,6 +7,7 @@
  * @var \OCP\IL10N $l
  */
 
+\OCP\Util::addScript('vaultcheck', 'common/l10n-boot');
 \OCP\Util::addTranslations('vaultcheck');
 foreach ([
 	'common/tokens', 'common/shell-chrome', 'common/app-layout',

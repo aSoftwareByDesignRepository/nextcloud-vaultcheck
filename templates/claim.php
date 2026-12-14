@@ -10,6 +10,7 @@ declare(strict_types=1);
  */
 $vcL = $_['l10nOverride'] ?? $l;
 
+\OCP\Util::addScript('vaultcheck', 'common/l10n-boot');
 \OCP\Util::addTranslations('vaultcheck');
 foreach (['common/tokens', 'common/form-controls', 'common/notification-surfaces', 'common/badges', 'common/surfaces', 'vaultcheck-claim'] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);

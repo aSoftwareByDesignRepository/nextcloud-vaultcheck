@@ -25,6 +25,9 @@ final class AssetRegistrar
 	 */
 	public static function registerStyles(): void
 	{
+		// l10n-boot defines __vcBootL10n and must precede the l10n/<lang>.js
+		// that addTranslations() injects.
+		Util::addScript(Application::APP_ID, 'common/l10n-boot');
 		// Make l10n/{lang}.json available to OC.L10N.translate() in page JS.
 		Util::addTranslations(Application::APP_ID);
 		$styles = [
