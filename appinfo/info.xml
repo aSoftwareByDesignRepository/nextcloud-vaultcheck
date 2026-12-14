@@ -42,11 +42,14 @@ VaultCheck speichert Zugangsdaten (Logins, TOTP-Geheimnisse, sichere Notizen) au
 
 - Nextcloud 32–35 · PHP 8.2–8.5 mit Sodium-Erweiterung
 	]]></description>
-	<version>1.4.0</version>
+	<version>1.5.0</version>
 	<licence>agpl</licence>
 	<author mail="info@software-by-design.de" homepage="https://nextcloud.software-by-design.de/">Alexander Mäule</author>
 	<namespace>VaultCheck</namespace>
 	<category>security</category>
+	<website>https://nextcloud.software-by-design.de</website>
+	<bugs>https://github.com/aSoftwareByDesignRepository/nextcloud-vaultcheck/issues</bugs>
+	<repository type="git">https://github.com/aSoftwareByDesignRepository/nextcloud-vaultcheck.git</repository></category>
 	<dependencies>
 		<php min-version="8.2" max-version="8.5"/>
 		<nextcloud min-version="32" max-version="35"/>
