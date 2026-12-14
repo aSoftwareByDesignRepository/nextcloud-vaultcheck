@@ -33,6 +33,23 @@ class DmsMapper extends QBMapper
 		}
 	}
 
+
+	/** Row-lock the owner's DMS row. Must run inside a transaction (Atlas Lens 1). */
+	public function lockByOwner(string $ownerUid): void
+	{
+		$platform = $this->db->getDatabaseProvider();
+		if (!in_array($platform, [IDBConnection::PLATFORM_MYSQL, IDBConnection::PLATFORM_POSTGRES, IDBConnection::PLATFORM_ORACLE], true)) {
+			return;
+		}
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('id')->from('*PREFIX*vc_dms')
+			->where($qb->expr()->eq('owner_uid', $qb->createNamedParameter($ownerUid)));
+		$sql = $qb->getSQL() . ' FOR UPDATE';
+		$result = $this->db->executeQuery($sql, $qb->getParameters(), $qb->getParameterTypes());
+		$result->fetchAll();
+		$result->closeCursor();
+	}
+
 	/** @return list<DmsEntity> every configured switch (transition job scan) */
 	public function findAll(): array
 	{

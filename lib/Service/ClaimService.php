@@ -416,7 +416,7 @@ class ClaimService
 			if (is_string($itemId) && $itemId !== '' && strlen($itemId) <= 64) {
 				$item = $this->items->findByUidAndItemId($uid, $itemId);
 				if ($item !== null) {
-					$this->items->markRequestSourced((int)$item->getId(), $uid);
+					$this->items->markRequestSourced((int)$item->getId(), $uid, self::now());
 				}
 			}
 		});

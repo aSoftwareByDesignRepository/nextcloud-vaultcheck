@@ -59,6 +59,7 @@ final class UninstallDropTables implements IRepairStep
 		'vc_item_rev',
 		'vc_license_state',
 		'vc_mobile_seat',
+		'vc_sync_counter',
 		'vc_unlock',
 		'vc_vault',
 	];

@@ -89,6 +89,76 @@ class HandoverMapper extends QBMapper
 		return $out;
 	}
 
+
+	/** Row-lock one package by handover id. Must run inside a transaction (Atlas Lens 1). */
+	public function lockByHandoverId(string $handoverId): void
+	{
+		$platform = $this->db->getDatabaseProvider();
+		if (!in_array($platform, [IDBConnection::PLATFORM_MYSQL, IDBConnection::PLATFORM_POSTGRES, IDBConnection::PLATFORM_ORACLE], true)) {
+			return;
+		}
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('id')->from('*PREFIX*vc_handover')
+			->where($qb->expr()->eq('handover_id', $qb->createNamedParameter($handoverId)));
+		$sql = $qb->getSQL() . ' FOR UPDATE';
+		$result = $this->db->executeQuery($sql, $qb->getParameters(), $qb->getParameterTypes());
+		$result->fetchAll();
+		$result->closeCursor();
+	}
+
+	/** released -> claimed CAS (Atlas Lens 1): exactly one claim wins; a racing revoke makes it fail. */
+	public function claimCas(string $handoverId, \DateTime $now): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('state', $qb->createNamedParameter('claimed'))
+			->set('claimed_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->where($qb->expr()->eq('handover_id', $qb->createNamedParameter($handoverId)))
+			->andWhere($qb->expr()->eq('state', $qb->createNamedParameter('released')));
+		return (int)$qb->executeStatement() === 1;
+	}
+
+	/** -> revoked CAS (Atlas Lens 1): wins unless already revoked; races claim atomically. */
+	public function revokeCas(string $handoverId, \DateTime $now): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('state', $qb->createNamedParameter('revoked'))
+			->set('revoked_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->where($qb->expr()->eq('handover_id', $qb->createNamedParameter($handoverId)))
+			->andWhere($qb->expr()->neq('state', $qb->createNamedParameter('revoked')));
+		return (int)$qb->executeStatement() === 1;
+	}
+
+	/** sealed -> released CAS (Atlas Lens 1): the release leg flips each package atomically. */
+	public function releaseCas(string $handoverId, \DateTime $now): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('state', $qb->createNamedParameter('released'))
+			->set('released_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->where($qb->expr()->eq('handover_id', $qb->createNamedParameter($handoverId)))
+			->andWhere($qb->expr()->eq('state', $qb->createNamedParameter('sealed')));
+		return (int)$qb->executeStatement() === 1;
+	}
+
+	/** Flag rekey_required once (Atlas Lens 1): never touches claimed/revoked packages. */
+	public function rekeyCas(string $handoverId, \DateTime $now): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('rekey_required', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->where($qb->expr()->eq('handover_id', $qb->createNamedParameter($handoverId)))
+			->andWhere($qb->expr()->eq('rekey_required', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->neq('state', $qb->createNamedParameter('claimed')))
+			->andWhere($qb->expr()->neq('state', $qb->createNamedParameter('revoked')));
+		return (int)$qb->executeStatement() === 1;
+	}
+
 	public function deleteByOwner(string $ownerUid): void
 	{
 		$qb = $this->db->getQueryBuilder();

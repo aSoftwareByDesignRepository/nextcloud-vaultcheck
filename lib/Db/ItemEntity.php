@@ -39,6 +39,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setCreatedAt(\DateTime $v)
  * @method \DateTime getUpdatedAt()
  * @method void setUpdatedAt(\DateTime $v)
+ * @method int getSyncSeq()
+ * @method void setSyncSeq(int $v)
  */
 class ItemEntity extends Entity
 {
@@ -54,6 +56,7 @@ class ItemEntity extends Entity
 	protected $deletedAt;
 	protected $createdAt;
 	protected $updatedAt;
+	protected $syncSeq = 0;
 
 	public function __construct()
 	{
@@ -65,5 +68,6 @@ class ItemEntity extends Entity
 		$this->addType('deletedAt', 'datetime');
 		$this->addType('createdAt', 'datetime');
 		$this->addType('updatedAt', 'datetime');
+		$this->addType('syncSeq', 'integer');
 	}
 }

@@ -42,6 +42,8 @@ final class CollectionZoneTest extends TestCase
 	private CollectionService $svc;
 	/** @var list<IGroup> */
 	private array $stubUserGroups = [];
+	/** Atlas Lens 1: simulate losing every member CAS race when true. */
+	private bool $memberCasLoses = false;
 
 	protected function setUp(): void
 	{
@@ -65,6 +67,11 @@ final class CollectionZoneTest extends TestCase
 		$this->members->method('update')->willReturnCallback(
 			static fn (CollMemberEntity $e): CollMemberEntity => $e,
 		);
+		$this->members->method('updateCas')->willReturnCallback(
+			fn (): bool => !$this->memberCasLoses,
+		);
+		$this->collections->method('updateNameIfActive')->willReturn(true);
+		$this->collections->method('markTombstonedCas')->willReturn(true);
 		$this->collections->method('update')->willReturnCallback(
 			static fn (CollectionEntity $e): CollectionEntity => $e,
 		);
@@ -397,9 +404,9 @@ final class CollectionZoneTest extends TestCase
 	public function testRotateIncompleteWraps422(): void
 	{
 		$this->collections->method('findById')->willReturn(self::coll());
-		$this->members->method('findMember')->willReturn(self::member('alice', 'editor'));
+		$this->members->method('findMember')->willReturn(self::member('alice', 'manager'));
 		$this->members->method('findByCollection')->willReturn([
-			self::member('alice', 'editor'),
+			self::member('alice', 'manager'),
 			self::member('bob'),
 		]);
 		$this->items->method('findActiveItemIdsByCollection')->willReturn([self::ITEM_ID]);
@@ -420,8 +427,8 @@ final class CollectionZoneTest extends TestCase
 		$this->collections->method('findById')->willReturn($coll);
 		$this->collections->method('lockCollection')->willReturnCallback(static fn (): null => null);
 		$this->collections->method('updateKeyVersionCas')->willReturn(true);
-		$this->members->method('findMember')->willReturn(self::member('alice', 'editor'));
-		$aliceRow = self::member('alice', 'editor');
+		$this->members->method('findMember')->willReturn(self::member('alice', 'manager'));
+		$aliceRow = self::member('alice', 'manager');
 		$bobRow = self::member('bob');
 		$this->members->method('findByCollection')->willReturn([$aliceRow, $bobRow]);
 		$this->items->method('findActiveItemIdsByCollection')->willReturn([self::ITEM_ID]);
@@ -444,6 +451,87 @@ final class CollectionZoneTest extends TestCase
 		$this->assertSame(0, $out->getRotationPending());
 		$this->assertCount(1, $rewrapped);
 		$this->assertNotNull($bobRow->getWrappedCk());
+	}
+
+	public function testRotateEditorForbidden403(): void
+	{
+		// Atlas Lens 2: rotation re-seals every member wrap with
+		// server-unverifiable blobs — manager-only (PRODUCT-SPEC role
+		// table), never editor.
+		$this->collections->method('findById')->willReturn(self::coll());
+		$this->members->method('findMember')->willReturn(self::member('alice', 'editor'));
+		$this->assertVaultError(
+			fn () => $this->svc->rotate('alice', 7, [
+				'base_key_version' => 1,
+				'wraps' => ['alice' => self::sealEnvelope()],
+				'item_wraps' => [],
+			], null),
+			'insufficient_role',
+			403,
+		);
+	}
+
+	public function testRotateClearsPendingWraps(): void
+	{
+		// Atlas Lens 1: a pending wrap sealed against CK(n) must die with the
+		// rotation, so a later ack can never activate an old-key seal.
+		$this->collections->method('findById')->willReturn(self::coll());
+		$this->collections->method('updateKeyVersionCas')->willReturn(true);
+		$this->members->method('findMember')->willReturn(self::member('alice', 'manager'));
+		$carolRow = self::member('bob', 'viewer', 'pending', self::sealEnvelope());
+		$this->members->method('findByCollection')->willReturn([
+			self::member('alice', 'manager'),
+			$carolRow,
+		]);
+		$out = $this->svc->rotate('alice', 7, [
+			'base_key_version' => 1,
+			'wraps' => ['alice' => self::sealEnvelope()],
+			'item_wraps' => [],
+		], null);
+		$this->assertSame(2, $out->getKeyVersion());
+		$this->assertNull($carolRow->getWrappedCk());
+		$this->assertSame(2, $carolRow->getVersion());
+	}
+
+	public function testSubmitWrapCasLoss409(): void
+	{
+		// Atlas Lens 1: losing the member CAS (e.g. rotation cleared the
+		// pending wrap concurrently) surfaces 409, never a blind overwrite.
+		$this->collections->method('findById')->willReturn(self::coll());
+		$this->members->method('findMember')->willReturnMap([
+			[7, 'alice', self::member('alice', 'editor')],
+			[7, 'bob', self::member('bob', 'viewer', 'pending')],
+		]);
+		$this->vaultKeys->method('pubkeyFor')->willReturn('pk');
+		$this->memberCasLoses = true;
+		$this->assertVaultError(
+			fn () => $this->svc->submitWrap('alice', 7, [
+				'uid' => 'bob',
+				'key_version' => 1,
+				'wrapped_ck' => self::sealEnvelope(),
+			], null),
+			'key_version_conflict',
+			409,
+		);
+	}
+
+	public function testAckCasLoss409(): void
+	{
+		// Atlas Lens 1: ack losing the CAS to a concurrent removal must 409
+		// member_conflict instead of resurrecting the removed row as active.
+		$this->collections->method('findById')->willReturn(self::coll());
+		$pendingRow = self::member('bob', 'viewer', 'pending', self::sealEnvelope());
+		// Clone per read: the service mutates the entity it CAS-writes, and a
+		// fresh DB read must still see the pre-write pending row.
+		$this->members->method('findMember')->willReturnCallback(
+			static function () use ($pendingRow): CollMemberEntity { return clone $pendingRow; }
+		);
+		$this->memberCasLoses = true;
+		$this->assertVaultError(
+			fn () => $this->svc->ack('bob', 7, null),
+			'member_conflict',
+			409,
+		);
 	}
 
 	public function testItemCreateInCollectionRequiresEditor(): void

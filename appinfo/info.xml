@@ -7,22 +7,30 @@
 	<id>vaultcheck</id>
 	<name>VaultCheck</name>
 	<name lang="de">VaultCheck</name>
-	<summary>Zero-knowledge credential vault — client-side encrypted passwords, TOTP and notes</summary>
-	<summary lang="de">Zero-Knowledge-Tresor für Zugangsdaten — clientseitig verschlüsselte Passwörter, TOTP-Codes und Notizen</summary>
+	<summary>Zero-knowledge credential vault: client-side encrypted passwords, TOTP and notes</summary>
+	<summary lang="fr">Coffre d’identifiants zéro connaissance : mots de passe, TOTP et notes chiffrés côté client.</summary>
+	<summary lang="da">Nul videns boks til logins med klientkrypterede adgangskoder, TOTP koder og noter</summary>
+	<summary lang="de">Zero-Knowledge-Tresor für Zugangsdaten mit clientseitig verschlüsselten Passwörtern, TOTP-Codes und Notizen</summary>
+	<summary lang="nl">Zero-knowledge-kluis voor inloggegevens met clientzijdig versleutelde wachtwoorden, TOTP-codes en notities.</summary>
+	<summary lang="ru">Хранилище учётных данных с нулевыми знаниями: пароли, коды TOTP и заметки с клиентским шифрованием</summary>
+	<summary lang="nb">Hvelv for legitimasjon med nullkunnskap. Passord, TOTP og notater kryptert på klienten.</summary>
+	<summary lang="it">Cassaforte credenziali zero-knowledge in Nextcloud: password, codici TOTP e note cifrati lato client.</summary>
+	<summary lang="es">Bóveda de credenciales de conocimiento cero: contraseñas cifradas en el cliente, TOTP y notas.</summary>
+	<summary lang="pl">Sejf danych logowania zero-knowledge: hasła szyfrowane po stronie klienta, TOTP i notatki.</summary>
+	<summary lang="zh-hans">零知识凭据保险库：客户端加密的密码、TOTP 验证码和安全备注</summary>
+	<summary lang="zh-hant">零知識憑證保管庫：用戶端加密的密碼、TOTP 與安全備註。</summary>
+	<summary lang="sv">Credentialvalv med nollkunskap: klientkrypterade lösenord, TOTP och anteckningar.</summary>
+	<summary lang="tr">Sıfır bilgi kimlik kasası: istemci tarafında şifreli parolalar, TOTP ve notlar</summary>
 	<description><![CDATA[
 # VaultCheck: zero-knowledge credential vault for Nextcloud
 
-VaultCheck stores credentials (logins, TOTP secrets, secure notes) as
-**client-side-encrypted ciphertext only** — the server never sees a master
-key, passphrase, or plaintext item.
+VaultCheck stores credentials (logins, TOTP secrets, secure notes) as **client-side-encrypted ciphertext only**. The server never sees a master key, a passphrase, or a plaintext item.
 
-**Free AGPL web app.** Client-side encryption via libsodium (Argon2id +
-XChaCha20-Poly1305); the server stores vault key envelopes, items, and a
-peppered audit trail — never anything that can derive the vault master key.
+**Free AGPL web app.** Client-side encryption runs via libsodium (Argon2id + XChaCha20-Poly1305). The server stores vault key envelopes, items, and a peppered audit trail. It never stores anything that can derive the vault master key.
 
 ## Highlights
 
-- True zero-knowledge personal vault: passphrase + recovery-key wrapped master key
+- True zero-knowledge personal vault: passphrase plus recovery-key wrapped master key
 - Lockdown mode with proof-verified unlock (sealed nonce challenge)
 - Idempotent item sync with HMAC-signed cursors and CAS versions
 - Peppered, salted audit log (90-day retention), no content ever logged
@@ -31,16 +39,211 @@ peppered audit trail — never anything that can derive the vault master key.
 
 - Nextcloud 32–35 · PHP 8.2–8.5 with the sodium extension
 	]]></description>
+	<description lang="fr"><![CDATA[
+# VaultCheck : coffre d’identifiants zéro connaissance pour Nextcloud
+
+VaultCheck enregistre des identifiants (connexions, secrets TOTP, notes sécurisées) en **texte chiffré uniquement, chiffré côté client**. Le serveur ne voit jamais de clé maître, de phrase de passe ni d’élément en clair.
+
+**Application web AGPL gratuite.** Chiffrement côté client via libsodium (Argon2id et XChaCha20-Poly1305) ; le serveur conserve des enveloppes de clé du coffre, des éléments et un journal d’audit avec poivre, jamais rien qui puisse dériver la clé maître du coffre.
+
+## Points forts
+
+- **Vrai coffre personnel zéro connaissance** : phrase de passe et clé de récupération enveloppant la clé maître.
+- **Mode verrouillage avec déverrouillage prouvé** : défi par nonce scellé vérifié.
+- **Synchronisation d’éléments idempotente** avec curseurs signés HMAC et versions CAS.
+- **Journal d’audit salé et poivré** (conservation 90 jours), aucun contenu jamais journalisé.
+
+## Prérequis
+
+- Nextcloud 32 à 35 · PHP 8.2 à 8.5 avec l’extension sodium
+	]]></description>
+	<description lang="da"><![CDATA[
+# VaultCheck: nul videns boks til logins i Nextcloud
+
+VaultCheck gemmer logins udelukkende som klientkrypteret kryptekstekst. Dertil hører logins, TOTP hemmeligheder og sikre noter. Serveren ser aldrig en hovednøgle, en adgangskode eller en klartekst postering.
+
+**Gratis AGPL webapp.** Klientkrypteringen bruger libsodium med Argon2id og XChaCha20-Poly1305. Serveren gemmer kun nøglekuverter, posteringer og en saltet revisionsprotokol. Intet af det lader hovednøglen udledes.
+
+## Forudsætninger
+
+- Nextcloud 32 til 35 og PHP 8.2 til 8.5 med Sodium udvidelsen
+]]></description>
 	<description lang="de"><![CDATA[
 # VaultCheck: Zero-Knowledge-Tresor für Zugangsdaten in Nextcloud
 
-VaultCheck speichert Zugangsdaten (Logins, TOTP-Geheimnisse, sichere Notizen) ausschließlich als **clientseitig verschlüsseltes Ciphertext** — der Server sieht niemals einen Hauptschlüssel, ein Passwort oder einen Klartext-Eintrag.
+VaultCheck speichert Zugangsdaten ausschließlich als clientseitig verschlüsseltes Ciphertext. Dazu gehören Logins, TOTP-Geheimnisse und sichere Notizen. Der Server sieht niemals einen Hauptschlüssel, ein Passwort oder einen Klartext-Eintrag.
 
-**Kostenlose AGPL-Web-App.** Clientseitige Verschlüsselung mit libsodium (Argon2id + XChaCha20-Poly1305); der Server speichert lediglich Schlüssel-Umschläge, Einträge und ein gepfeffertes Audit-Protokoll — niemals etwas, woraus sich der Hauptschlüssel ableiten ließe.
+**Kostenlose AGPL-Web-App.** Die clientseitige Verschlüsselung nutzt libsodium mit Argon2id und XChaCha20-Poly1305. Der Server speichert lediglich Schlüssel-Umschläge, Einträge und ein gepfeffertes Audit-Protokoll. Nichts davon lässt den Hauptschlüssel ableiten.
 
 ## Voraussetzungen
 
-- Nextcloud 32–35 · PHP 8.2–8.5 mit Sodium-Erweiterung
+- Nextcloud 32–35 und PHP 8.2–8.5 mit Sodium-Erweiterung
+]]></description>
+	<description lang="nl"><![CDATA[
+# VaultCheck: zero-knowledge-kluis voor inloggegevens in Nextcloud
+
+VaultCheck bewaart inloggegevens uitsluitend als clientzijdig versleutelde cryptotekst. Daarbij horen logins, TOTP-geheimen en beveiligde notities. De server ziet nooit een hoofdsleutel, een wachtwoord of een inzending in duidelijke tekst.
+
+**Gratis AGPL-webapp.** De clientzijdige versleuteling gebruikt libsodium met Argon2id en XChaCha20-Poly1305. De server bewaart slechts sleutelenveloppen, inzendingen en een gepeperd auditprotocol. Niets daarvan laat de hoofdsleutel afleiden.
+
+## Vereisten
+
+- Nextcloud 32–35 en PHP 8.2–8.5 met Sodium-extensie
+]]></description>
+	<description lang="ru"><![CDATA[
+# VaultCheck: хранилище учётных данных с нулевыми знаниями в Nextcloud
+
+VaultCheck хранит учётные данные исключительно как шифротекст с клиентским шифрованием. Сюда относятся логины, секреты TOTP и безопасные заметки. Сервер никогда не видит главный ключ, пароль или запись в открытом виде.
+
+**Бесплатное веб приложение под AGPL.** Клиентское шифрование использует libsodium с Argon2id и XChaCha20-Poly1305. Сервер хранит лишь конверты ключей, записи и журнал аудита с солью. Ничто из этого не позволяет вывести главный ключ.
+
+## Требования
+
+- Nextcloud 32–35 и PHP 8.2–8.5 с расширением Sodium
+]]></description>
+	<description lang="nb"><![CDATA[
+# VaultCheck: hvelv for legitimasjon med nullkunnskap til Nextcloud
+
+VaultCheck lagrer legitimasjon (innlogginger, TOTP-hemmeligheter og sikre notater) som **kun kryptekst kryptert på klienten**. Serveren ser aldri en hovednøkkel, en passasjefrase eller et element i klartekst.
+
+**Gratis AGPL-webapp.** Kryptering på klienten via libsodium (Argon2id pluss XChaCha20-Poly1305). Serveren lagrer nøkkelkonvolutter for hvelvet, elementer og et pepper revisjonsspor. Aldri noe som kan avlede hovednøkkelen til hvelvet.
+
+## Høydepunkter
+
+- Virkelig personlig hvelv med nullkunnskap: hovednøkkel innpakket med passasjefrase og gjenopprettingsnøkkel.
+- Nedstengingsmodus med bevisverifisert opplåsing (forseglet nonce-utfordring).
+- Idempotent elementsynkronisering med HMAC-signerte markører og CAS-versjoner.
+- Pepper- og saltet revisjonslogg (90 dagers oppbevaring), intet innhold loggføres noen gang.
+
+## Krav
+
+- Nextcloud 32 til 35. PHP 8.2 til 8.5 med sodium-utvidelsen
+]]></description>
+	<description lang="pl"><![CDATA[
+# VaultCheck: sejf danych logowania zero-knowledge dla Nextcloud
+
+VaultCheck przechowuje dane logowania (logowania, sekrety TOTP, bezpieczne notatki) wyłącznie jako **szyfrogram szyfrowany po stronie klienta**. Serwer nigdy nie widzi klucza głównego, hasła ani pozycji w postaci jawnej.
+
+**Bezpłatna aplikacja webowa AGPL.** Szyfrowanie po stronie klienta przez libsodium (Argon2id i XChaCha20-Poly1305). Serwer przechowuje koperty kluczy sejfu, pozycje oraz przyprawiony dziennik audytu, nigdy niczego, z czego dałoby się wyprowadzić klucz główny sejfu.
+
+## Najważniejsze funkcje
+
+- Prawdziwy osobisty sejf zero-knowledge: klucz główny owinięty hasłem i kluczem odzyskiwania
+- Tryb blokady z odblokowaniem weryfikowanym dowodem (wyzwanie z zapieczętowanym nonce)
+- Idempotentna synchronizacja pozycji z kursorami podpisywanymi HMAC i wersjami CAS
+- Przyprawiony, solony dziennik audytu z retencją 90 dni, żadna treść nigdy nie jest zapisywana w dziennikach
+
+## Wymagania
+
+- Nextcloud 32–35 · PHP 8.2–8.5 z rozszerzeniem sodium
+	]]></description>
+	<description lang="it"><![CDATA[
+# VaultCheck: cassaforte credenziali zero-knowledge per Nextcloud
+
+VaultCheck memorizza credenziali (accessi, segreti TOTP, note sicure) soltanto come **testo cifrato lato client**. Il server non vede mai una chiave principale, una passphrase o un elemento in chiaro.
+
+**App web AGPL gratuita.** Cifratura lato client con libsodium (Argon2id più XChaCha20-Poly1305). Il server memorizza involucri di chiave della cassaforte, elementi e un registro di audit con pepper, mai nulla da cui derivare la chiave principale della cassaforte.
+
+## In evidenza
+
+- Vera cassaforte personale zero-knowledge: chiave principale avvolta da passphrase e chiave di recupero
+- Modalità lockdown con sblocco verificato tramite prova (sfida con nonce sigillato)
+- Sincronizzazione idempotente degli elementi con cursori firmati HMAC e versioni CAS
+- Registro di audit con pepper e sale (conservazione 90 giorni), nessun contenuto mai registrato
+
+## Requisiti
+
+- Nextcloud 32-35 · PHP 8.2-8.5 con estensione sodium
+	]]></description>
+	<description lang="es"><![CDATA[
+# VaultCheck: bóveda de credenciales de conocimiento cero para Nextcloud
+
+VaultCheck guarda credenciales (inicios de sesión, secretos TOTP y notas seguras) solo como **texto cifrado en el cliente**: el servidor nunca ve una clave maestra, una frase contraseña ni un elemento en claro.
+
+**App web gratuita y AGPL.** Cifrado en el cliente mediante libsodium (Argon2id y XChaCha20-Poly1305); el servidor guarda sobres de clave de la bóveda, elementos y un registro de auditoría con pimienta, nunca nada que pueda derivar la clave maestra de la bóveda.
+
+## Destacados
+
+- Bóveda personal de verdadero conocimiento cero: frase contraseña más clave maestra envuelta con clave de recuperación
+- Modo de confinamiento con desbloqueo verificado por prueba (desafío de nonce sellado)
+- Sincronización idempotente de elementos con cursores firmados HMAC y versiones CAS
+- Registro de auditoría con pimienta y sal (retención de 90 días), sin registrar contenido nunca
+
+## Requisitos
+
+- Nextcloud 32 a 35 · PHP 8.2 a 8.5 con la extensión sodium
+	]]></description>
+	<description lang="zh-hans"><![CDATA[
+# VaultCheck：Nextcloud 上的零知识凭据保险库
+
+VaultCheck 保存凭据（登录信息、TOTP 密钥、安全备注），但只保存**客户端加密后的密文**。服务器看不到主密钥、口令，也看不到任何一项的明文。
+
+**网页应用免费（AGPL）。** 用 libsodium 做客户端加密（Argon2id 加 XChaCha20-Poly1305）。服务器只保存保险库密钥信封、条目和带椒盐的审计记录。任何内容都推导不出保险库主密钥。
+
+## 亮点
+
+- 真正的零知识个人保险库：用口令加恢复密钥包裹主密钥
+- 锁定模式带证明校验解锁（封存的随机数挑战）
+- 条目同步可重复执行也不出错，游标带 HMAC 签名并带版本检查
+- 带椒盐和加盐的审计日志（保留 90 天），从不记录内容
+
+## 环境要求
+
+- Nextcloud 32–35 · PHP 8.2–8.5（带 sodium 扩展）
+	]]></description>
+	<description lang="zh-hant"><![CDATA[
+# VaultCheck：Nextcloud 的零知識憑證保管庫
+
+VaultCheck 將憑證（登入資訊、TOTP 秘密值、安全備註）保存為**僅由用戶端加密的密文**。伺服器永遠看不到主金鑰、密碼片段或任何項目的明文。
+
+**免費的 AGPL 網頁應用程式。**用戶端加密使用 libsodium（Argon2id 加 XChaCha20-Poly1305）。伺服器保存保管庫金鑰封套、項目與加鹽的稽核歷程，永遠不保存能推導保管庫主金鑰的任何內容。
+
+## 亮點
+
+- 真正的零知識個人保管庫：以密碼片段與恢復金鑰包裝主金鑰
+- 鎖定模式搭配以證明驗證的解鎖（密封隨機數挑戰）
+- 具有 HMAC 簽章游標與 CAS 版本的冪等項目同步
+- 加鹽稽核日誌，保留 90 天，永遠不記錄內容
+
+## 環境需求
+
+- Nextcloud 32–35 · PHP 8.2–8.5，包含 sodium 擴充模組
+]]></description>
+	<description lang="sv"><![CDATA[
+# VaultCheck: credentialvalv med nollkunskap för Nextcloud
+
+VaultCheck lagrar uppgifter (inloggningar, TOTP-hemligheter, säkra anteckningar) som **endast klientkrypterad ciphertext**. Servern ser aldrig en huvudnyckel, en lösenfras eller en post i klartext.
+
+**Kostnadsfri AGPL-webbapp.** Klientkrypteringen körs via libsodium (Argon2id + XChaCha20-Poly1305). Servern lagrar valvnyckelkuvert, poster och en pepprad revisionskedja. Den lagrar aldrig något som kan härleda valvets huvudnyckel.
+
+## Höjdpunkter
+
+- Verkligt personligt valv med nollkunskap: lösenfras plus återställningsnyckelinlåst huvudnyckel.
+- Nedlåsningsläge med bevisverifierad upplåsning (förseglad nonceutmaning).
+- Idempotent postsynkronisering med HMAC-signerade markörer och CAS-versioner.
+- Pepprad, saltad revisionslogg (90 dagars bevarande), inget innehåll loggas någonsin.
+
+## Krav
+
+- Nextcloud 32–35 · PHP 8.2–8.5 med sodium-tillägget
+	]]></description>
+	<description lang="tr"><![CDATA[
+# VaultCheck: Nextcloud için sıfır bilgi kimlik kasası
+
+VaultCheck kimlik bilgilerini (girişler, TOTP sırları, güvenli notlar) **yalnızca istemci tarafında şifreli metin** olarak saklar. Sunucu ana anahtarı, parola öbeğini ya da düz metin öğeyi asla görmez.
+
+**Ücretsiz AGPL web uygulaması.** İstemci tarafı şifreleme libsodium (Argon2id + XChaCha20-Poly1305) ile çalışır. Sunucu kasa anahtarı zarflarını, öğeleri ve pepper'lı denetim izini saklar. Kasa ana anahtarını türetebilecek hiçbir şeyi asla saklamaz.
+
+## Öne çıkan işlevler
+
+- Gerçek sıfır bilgi kişisel kasa: parola öbeği artı kurtarma anahtarıyla sarılmış ana anahtar kullanırsınız
+- Kanıtla doğrulanan açmalı kilitlenme kipi (mühürlü nonce meydan okuması) kullanırsınız
+- HMAC imzalı imleçler ve CAS sürümleriyle yinelemesiz öğe eşitlemesi kullanırsınız
+- Pepper'lı, tuzlu denetim günlüğü (90 gün saklama) kullanırsınız. İçerik asla günlüğe yazılmaz
+
+## Gereksinimler
+
+- Nextcloud 32–35 · PHP 8.2–8.5, sodium uzantısıyla birlikte
 	]]></description>
 	<version>1.5.0</version>
 	<licence>agpl</licence>

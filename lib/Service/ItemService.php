@@ -173,6 +173,7 @@ class ItemService
 			$item->setDeletedAt(null);
 			$item->setCreatedAt($now);
 			$item->setUpdatedAt($now);
+			$item->setSyncSeq($this->items->nextSyncSeq());
 			try {
 				$item = $this->items->insert($item);
 			} catch (\Throwable $e) {
@@ -277,8 +278,11 @@ class ItemService
 
 		$expectedVersion = (int)$item->getVersion();
 		$item->setVersion($expectedVersion + 1);
-		$item->setUpdatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
 		$this->items->transaction(function () use ($item, $expectedVersion, $prior): void {
+			// Stamp inside the transaction (Atlas Lens 1): updated_at is
+			// wall-clock decoration; sync_seq is the commit-order truth.
+			$item->setUpdatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
+			$item->setSyncSeq($this->items->nextSyncSeq());
 			$this->saveRevision($prior);
 			if (!$this->items->updateCas($item, $expectedVersion)) {
 				throw new VaultException('version_conflict', 'Item version conflict — refresh and retry', 409);
@@ -300,8 +304,12 @@ class ItemService
 			throw new VaultException('not_found', 'Item not found', 404);
 		}
 		if ((int)$item->getUntrusted() === 1) {
-			$this->items->clearUntrusted((int)$item->getId());
+			$now = new \DateTime('now', new \DateTimeZone('UTC'));
+			$this->items->transaction(function () use ($item, $now): void {
+				$this->items->clearUntrusted((int)$item->getId(), $now);
+			});
 			$item->setUntrusted(0);
+			$item->setUpdatedAt($now);
 			$this->audit->record($uid, 'item_trust', $itemId, $ip);
 		}
 		return $item;
@@ -322,6 +330,7 @@ class ItemService
 			$row->setDeletedAt($now);
 			$row->setVersion($expected + 1);
 			$row->setUpdatedAt($now);
+			$row->setSyncSeq($this->items->nextSyncSeq());
 			$prior->setVersion($expected);
 			if (!$this->items->updateCas($row, $expected)) {
 				return false; // no revision for a write that lost the CAS race
@@ -343,6 +352,7 @@ class ItemService
 				$row->setDeletedAt($now);
 				$row->setVersion($expected + 1);
 				$row->setUpdatedAt($now);
+				$row->setSyncSeq($this->items->nextSyncSeq());
 				$prior->setVersion($expected);
 				if (!$this->items->updateCas($row, $expected)) {
 					return false; // no revision for a write that lost the CAS race
@@ -406,7 +416,7 @@ class ItemService
 				'sync_reset' => true,
 			];
 		}
-		$items = $this->items->findVisibleSince($uid, $collIds, $payload['ts'], $payload['id']);
+		$items = $this->items->findVisibleSince($uid, $collIds, $payload['seq']);
 		return [
 			'items' => $items,
 			'next_cursor' => $this->nextCursor($uid, $items, $since),
@@ -420,8 +430,14 @@ class ItemService
 		if ($items === []) {
 			return $fallback;
 		}
-		$last = $items[count($items) - 1];
-		return $this->cursor->encode($uid, $last->getUpdatedAt(), (int)$last->getId());
+		// Cursor anchors at the highest commit-order sequence seen, not
+		// the last row in display order (Atlas Lens 1): a full sync over
+		// pre-seq rows (all seq=0) mints seq 0 and no write is skipped.
+		$seq = 0;
+		foreach ($items as $item) {
+			$seq = max($seq, (int)$item->getSyncSeq());
+		}
+		return $this->cursor->encode($uid, $seq);
 	}
 
 	/** Erasure: personal rows + their revisions (shared rows survive). */

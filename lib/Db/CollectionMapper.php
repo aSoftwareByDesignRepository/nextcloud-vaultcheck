@@ -78,6 +78,32 @@ class CollectionMapper extends QBMapper
 		return (int)$qb->executeStatement() === 1;
 	}
 
+
+	/** Rename only a live collection (Atlas Lens 1): a tombstone racing the rename loses instead of resurrecting. */
+	public function updateNameIfActive(int $id, string $nameCt, \DateTime $updatedAt): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('name_ct', $qb->createNamedParameter($nameCt))
+			->set('updated_at', $qb->createNamedParameter($updatedAt->format('Y-m-d H:i:s')))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		return (int)$qb->executeStatement() === 1;
+	}
+
+	/** Tombstone CAS (Atlas Lens 1): exactly one deleter flips tombstone 0->1. */
+	public function markTombstonedCas(int $id, \DateTime $now): bool
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->update($this->getTableName())
+			->set('tombstone', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->set('deleted_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		return (int)$qb->executeStatement() === 1;
+	}
+
 	/** Collections tombstoned before $before ('Y-m-d H:i:s') — 30 d grace purge. */
 	public function deleteTombstonedBefore(\DateTime $before): int
 	{
@@ -103,7 +129,8 @@ class CollectionMapper extends QBMapper
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())
 			->set('rotation_pending', $qb->createNamedParameter($flag, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
-			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 	}
 

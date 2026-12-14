@@ -41,6 +41,11 @@ final class DmsServiceTest extends TestCase
 	private ICache&MockObject $cache;
 	private DmsService $svc;
 	private bool $keyVerified = true;
+	/** Atlas Lens 1: simulate losing the CAS race when true. */
+	private bool $claimCasLoses = false;
+	private bool $revokeCasLoses = false;
+	private bool $rekeyCasLoses = false;
+	private bool $revokeCasCalled = false;
 	private ?\DateTime $lockdown = null;
 
 	protected function setUp(): void
@@ -73,6 +78,18 @@ final class DmsServiceTest extends TestCase
 		$this->dms->method('update')->willReturnCallback(static fn ($e) => $e);
 		$this->handovers->method('insert')->willReturnCallback(static fn ($e) => $e);
 		$this->handovers->method('update')->willReturnCallback(static fn ($e) => $e);
+		// Atlas Lens 1: production paths run inside ItemMapper::transaction
+		// under row locks; the mock executes the closure inline.
+		$this->items->method('transaction')->willReturnCallback(
+			static function ($fn) { return $fn(); },
+		);
+		$this->items->method('lockUserVault')->willReturnCallback(static fn (): null => null);
+		$this->dms->method('lockByOwner')->willReturnCallback(static fn (): null => null);
+		$this->handovers->method('lockByHandoverId')->willReturnCallback(static fn (): null => null);
+		$this->handovers->method('claimCas')->willReturnCallback(fn (): bool => !$this->claimCasLoses);
+		$this->handovers->method('revokeCas')->willReturnCallback(function (): bool { $this->revokeCasCalled = true; return !$this->revokeCasLoses; });
+		$this->handovers->method('releaseCas')->willReturn(true);
+		$this->handovers->method('rekeyCas')->willReturnCallback(fn (): bool => !$this->rekeyCasLoses);
 	}
 
 	private function vault(): VaultEntity
@@ -258,6 +275,8 @@ final class DmsServiceTest extends TestCase
 	{
 		$row = $this->dmsRow(['last_alive' => new \DateTime('-31 days', new \DateTimeZone('UTC'))]);
 		$this->dms->method('findAll')->willReturn([$row]);
+		// transitionOwner re-reads under the row lock in production.
+		$this->dms->method('findByOwner')->willReturn($row);
 		$this->notify->expects($this->once())->method('pendingOpened')->with('owner', 3);
 		$this->svc->runTransitions();
 		$this->assertSame('pending_release', $row->getState());
@@ -272,6 +291,8 @@ final class DmsServiceTest extends TestCase
 			'last_alive' => new \DateTime('-40 days', new \DateTimeZone('UTC')),
 		]);
 		$this->dms->method('findAll')->willReturn([$row]);
+		// transitionOwner re-reads under the row lock in production.
+		$this->dms->method('findByOwner')->willReturn($row);
 		$pkg = $this->package('heir', 'sealed');
 		$revoked = $this->package('ex', 'revoked');
 		$this->handovers->method('findByOwner')->willReturn([$pkg, $revoked]);
@@ -293,6 +314,8 @@ final class DmsServiceTest extends TestCase
 			'last_alive' => new \DateTime('-1 hour', new \DateTimeZone('UTC')),
 		]);
 		$this->dms->method('findAll')->willReturn([$row]);
+		// transitionOwner re-reads under the row lock in production.
+		$this->dms->method('findByOwner')->willReturn($row);
 		$this->svc->runTransitions();
 		$this->assertSame('armed', $row->getState());
 	}
@@ -302,6 +325,8 @@ final class DmsServiceTest extends TestCase
 		// 30-day checkin, alive 25 days ago → 5 days remain → 14 and 7 crossed.
 		$row = $this->dmsRow(['last_alive' => new \DateTime('-25 days', new \DateTimeZone('UTC'))]);
 		$this->dms->method('findAll')->willReturn([$row]);
+		// transitionOwner re-reads under the row lock in production.
+		$this->dms->method('findByOwner')->willReturn($row);
 		$this->notify->expects($this->once())->method('warnOwner')->with('owner', 7);
 		$this->svc->runTransitions();
 		$this->assertSame([14, 7], $row->warnSentList()); // both marked, one sent
@@ -312,6 +337,8 @@ final class DmsServiceTest extends TestCase
 	{
 		$row = $this->dmsRow(['last_alive' => new \DateTime('-1 day', new \DateTimeZone('UTC'))]);
 		$this->dms->method('findAll')->willReturn([$row]);
+		// transitionOwner re-reads under the row lock in production.
+		$this->dms->method('findByOwner')->willReturn($row);
 		$this->notify->expects($this->never())->method('warnOwner');
 		$this->svc->runTransitions();
 	}
@@ -398,8 +425,9 @@ final class DmsServiceTest extends TestCase
 		$this->handovers->method('findByHandoverId')->willReturn($pkg);
 		$this->notify->expects($this->once())->method('trusteeRemoved')->with('heir', 'owner');
 		$this->svc->removeTrustee('owner', $pkg->getHandoverId(), 'sess', null);
-		$this->assertSame('revoked', $pkg->getState());
-		$this->assertNotNull($pkg->getRevokedAt());
+		// Revocation is the atomic CAS write now; the local entity is not
+		// mutated (production discards it). The CAS invocation is the proof.
+		$this->assertTrue($this->revokeCasCalled);
 	}
 
 	public function testRemoveForeignTrusteeIs404(): void
@@ -446,6 +474,51 @@ final class DmsServiceTest extends TestCase
 			'not_found',
 			404,
 		);
+	}
+
+	public function testClaimLosingCasIsUniform404(): void
+	{
+		// Atlas Lens 1: a claim that loses released->claimed to a racing
+		// revoke must surface the uniform 404, never deliver the blob.
+		$pkg = $this->package('heir', 'released');
+		$revoked = $this->package('heir', 'revoked');
+		$revoked->setHandoverId($pkg->getHandoverId());
+		// First read (pre-CAS) sees released; the post-loss re-read sees the
+		// concurrently-revoked row — exactly what production would fetch.
+		$this->handovers->method('findByHandoverId')->willReturnOnConsecutiveCalls($pkg, $revoked);
+		$this->claimCasLoses = true;
+		$this->assertVaultError(
+			fn () => $this->svc->claimPackage('heir', $pkg->getHandoverId(), null),
+			'not_found',
+			404,
+		);
+	}
+
+	public function testRevokeLosingCasIsUniform404(): void
+	{
+		// Atlas Lens 1: revoke losing its CAS (package already revoked by a
+		// concurrent call) is the uniform 404, not a silent success.
+		$pkg = $this->package('heir', 'sealed');
+		$this->handovers->method('findByHandoverId')->willReturn($pkg);
+		$this->revokeCasLoses = true;
+		$this->assertVaultError(
+			fn () => $this->svc->removeTrustee('owner', $pkg->getHandoverId(), 'sess', null),
+			'not_found',
+			404,
+		);
+	}
+
+	public function testRekeyLosingCasSkipsAuditAndNotify(): void
+	{
+		// Atlas Lens 1: a package claimed concurrently is never flagged;
+		// losing the rekey CAS means no audit row and no owner notify.
+		$pkg = $this->package('heir', 'sealed', [7]);
+		// findScopedToCollection is on HandoverMapper; tolerate any signature.
+		$this->handovers->method('findScopedToCollection')->willReturn([$pkg]);
+		$this->rekeyCasLoses = true;
+		$this->notify->expects($this->never())->method('rekeyRequired');
+		$this->svc->flagRekeyRequired(7);
+		$this->assertSame(0, (int)$pkg->getRekeyRequired());
 	}
 
 	public function testClaimReleasedDeliversBlobOnce(): void

@@ -122,49 +122,57 @@ class DmsService
 	 *
 	 * @param array<string,mixed> $params {checkin_days?, warn_days?|warn_days_csv?, veto_window_days?}
 	 */
+
 	public function putConfig(string $uid, array $params, string $sessionId, ?string $ip): DmsEntity
 	{
 		$this->requireNoLockdown($uid);
 		$this->requireKeyVerified($uid, $sessionId);
 		$now = self::now();
-		$row = $this->dms->findByOwner($uid);
-		$wasConfigured = $row !== null;
-		$row ??= $this->newRow($uid, $now);
+		// Atlas Lens 1: vault-row lock serializes config writes per owner —
+		// the read-checkin-modify-write cycle and the first-insert race both
+		// commit atomically instead of last-writer-wins on a stale entity.
+		$result = $this->items->transaction(function () use ($uid, $params, $now): array {
+			$this->items->lockUserVault($uid);
+			$row = $this->dms->findByOwner($uid);
+			$wasConfigured = $row !== null;
+			$row ??= $this->newRow($uid, $now);
 
-		$oldCheckin = (int)$row->getCheckinDays();
-		[, $checkin] = VaultKeyService::pickParam($params, 'checkin_days', 'checkinDays');
-		if ($checkin !== null) {
-			if (!is_int($checkin) || $checkin < self::MIN_CHECKIN_DAYS || $checkin > self::MAX_CHECKIN_DAYS) {
-				throw new VaultException('validation_failed', 'checkin_days must be an int between ' . self::MIN_CHECKIN_DAYS . ' and ' . self::MAX_CHECKIN_DAYS, 422);
+			$oldCheckin = (int)$row->getCheckinDays();
+			[, $checkin] = VaultKeyService::pickParam($params, 'checkin_days', 'checkinDays');
+			if ($checkin !== null) {
+				if (!is_int($checkin) || $checkin < self::MIN_CHECKIN_DAYS || $checkin > self::MAX_CHECKIN_DAYS) {
+					throw new VaultException('validation_failed', 'checkin_days must be an int between ' . self::MIN_CHECKIN_DAYS . ' and ' . self::MAX_CHECKIN_DAYS, 422);
+				}
+				$row->setCheckinDays($checkin);
 			}
-			$row->setCheckinDays($checkin);
-		}
-		[, $veto] = VaultKeyService::pickParam($params, 'veto_window_days', 'vetoWindowDays');
-		if ($veto !== null) {
-			if (!is_int($veto) || $veto < 0 || $veto > self::MAX_VETO_DAYS) {
-				throw new VaultException('validation_failed', 'veto_window_days must be an int between 0 and ' . self::MAX_VETO_DAYS, 422);
+			[, $veto] = VaultKeyService::pickParam($params, 'veto_window_days', 'vetoWindowDays');
+			if ($veto !== null) {
+				if (!is_int($veto) || $veto < 0 || $veto > self::MAX_VETO_DAYS) {
+					throw new VaultException('validation_failed', 'veto_window_days must be an int between 0 and ' . self::MAX_VETO_DAYS, 422);
+				}
+				$row->setVetoWindowDays($veto);
 			}
-			$row->setVetoWindowDays($veto);
-		}
-		$warn = $this->parseWarnDays($params, (int)$row->getCheckinDays());
-		if ($warn !== null) {
-			$row->setWarnDays((string)json_encode($warn));
-			// Thresholds changed → previously sent warnings no longer apply.
-			$row->setWarnSentList([]);
-		}
+			$warn = $this->parseWarnDays($params, (int)$row->getCheckinDays());
+			if ($warn !== null) {
+				$row->setWarnDays((string)json_encode($warn));
+				$row->setWarnSentList([]);
+			}
 
-		if (!$wasConfigured) {
-			$row->setLastAliveAt($now);
-			$this->dms->insert($row);
-		} else {
-			$row->setUpdatedAt($now);
-			$this->dms->update($row);
-		}
+			if (!$wasConfigured) {
+				$row->setLastAliveAt($now);
+				$this->dms->insert($row);
+			} else {
+				$row->setUpdatedAt($now);
+				$this->dms->update($row);
+			}
+			return ['row' => $row, 'wasConfigured' => $wasConfigured, 'oldCheckin' => $oldCheckin];
+		});
+		$row = $result['row'];
 		$this->audit->record($uid, 'dms_config', null, $ip);
 
 		// Anti-takeover: a shortened interval accelerates release — the
 		// trustees who would benefit are told about the change.
-		if ($wasConfigured && (int)$row->getCheckinDays() < $oldCheckin) {
+		if ($result['wasConfigured'] && (int)$row->getCheckinDays() < $result['oldCheckin']) {
 			foreach ($this->activeTrustees($uid) as $trustee) {
 				$this->notify->trusteeConfigChanged($trustee, $uid);
 			}
@@ -242,24 +250,30 @@ class DmsService
 	 * without a DMS config: the proof is still valid, it just feeds
 	 * nothing.
 	 */
+
 	public function touchAlive(string $uid): void
 	{
-		$row = $this->dms->findByOwner($uid);
-		if ($row === null) {
-			return;
-		}
-		$now = self::now();
-		$row->setLastAliveAt($now);
-		if ($row->getState() === self::STATE_PENDING) {
-			$row->setState(self::STATE_ARMED);
-			$row->setPendingSince(null);
-		}
-		if ($row->getState() === self::STATE_ARMED) {
-			// New check-in window → warn thresholds apply fresh.
-			$row->setWarnSentList([]);
-		}
-		$row->setUpdatedAt($now);
-		$this->dms->update($row);
+		// Atlas Lens 1: proof-of-life commits under the DMS row lock with a
+		// fresh re-read — an alive proof racing the release leg can neither
+		// resurrect a released switch nor be overwritten by its stale entity.
+		$this->items->transaction(function () use ($uid): void {
+			$this->dms->lockByOwner($uid);
+			$row = $this->dms->findByOwner($uid);
+			if ($row === null) {
+				return;
+			}
+			$now = self::now();
+			$row->setLastAliveAt($now);
+			if ($row->getState() === self::STATE_PENDING) {
+				$row->setState(self::STATE_ARMED);
+				$row->setPendingSince(null);
+			}
+			if ($row->getState() === self::STATE_ARMED) {
+				$row->setWarnSentList([]);
+			}
+			$row->setUpdatedAt($now);
+			$this->dms->update($row);
+		});
 	}
 
 	/**
@@ -317,31 +331,40 @@ class DmsService
 		}
 		VaultKeyService::assertValidSealEnvelope($sealed, 'sealed_package', null);
 
+
 		$scope = $this->parseScope($owner, $params);
-		$pkg = $this->handovers->findByOwnerTrustee($owner, $trustee);
-		$existingTrustees = count($this->activeTrustees($owner));
-		if ($pkg === null && $existingTrustees >= self::MAX_TRUSTEES) {
-			throw new VaultException('quota_exceeded', 'Too many trustees', 429);
-		}
-		$now = self::now();
-		$isNew = $pkg === null;
-		if ($pkg === null) {
-			$pkg = new HandoverEntity();
-			$pkg->setHandoverId(bin2hex(random_bytes(16)));
-			$pkg->setOwnerUid($owner);
-			$pkg->setTrusteeUid($trustee);
-			$pkg->setState(self::PKG_SEALED);
-			$pkg->setCreatedAt($now);
-		}
-		$pkg->setSealedBlob($sealed);
-		$pkg->setScopeJson((string)json_encode(['collections' => $scope]));
-		$pkg->setRekeyRequired(0);
-		if ($pkg->getState() === self::PKG_SEALED || $pkg->getState() === self::PKG_REVOKED) {
-			$pkg->setState(self::PKG_SEALED);
-			$pkg->setRevokedAt(null);
-		}
-		$pkg->setUpdatedAt($now);
-		$isNew ? $this->handovers->insert($pkg) : $this->handovers->update($pkg);
+		// Atlas Lens 1: pair-existence + trustee cap + write commit under the
+		// owner's vault lock — concurrent adds can no longer both pass the
+		// cap check or collide on the pair unique index as a raw 500.
+		$result = $this->items->transaction(function () use ($owner, $trustee, $sealed, $scope): array {
+			$this->items->lockUserVault($owner);
+			$pkg = $this->handovers->findByOwnerTrustee($owner, $trustee);
+			$existingTrustees = count($this->activeTrustees($owner));
+			if ($pkg === null && $existingTrustees >= self::MAX_TRUSTEES) {
+				throw new VaultException('quota_exceeded', 'Too many trustees', 429);
+			}
+			$now = self::now();
+			$isNew = $pkg === null;
+			if ($pkg === null) {
+				$pkg = new HandoverEntity();
+				$pkg->setHandoverId(bin2hex(random_bytes(16)));
+				$pkg->setOwnerUid($owner);
+				$pkg->setTrusteeUid($trustee);
+				$pkg->setState(self::PKG_SEALED);
+				$pkg->setCreatedAt($now);
+			}
+			$pkg->setSealedBlob($sealed);
+			$pkg->setScopeJson((string)json_encode(['collections' => $scope]));
+			$pkg->setRekeyRequired(0);
+			if ($pkg->getState() === self::PKG_SEALED || $pkg->getState() === self::PKG_REVOKED) {
+				$pkg->setState(self::PKG_SEALED);
+				$pkg->setRevokedAt(null);
+			}
+			$pkg->setUpdatedAt($now);
+			$isNew ? $this->handovers->insert($pkg) : $this->handovers->update($pkg);
+			return ['pkg' => $pkg];
+		});
+		$pkg = $result['pkg'];
 		$this->audit->record($owner, 'dms_trustee_add', $pkg->getHandoverId(), $ip);
 		$this->notify->trusteeAdded($trustee, $owner);
 		return $pkg;
@@ -398,6 +421,7 @@ class DmsService
 	}
 
 	/** Owner revokes a package — tombstoned, trustee claims get a uniform 404. */
+
 	public function removeTrustee(string $owner, string $handoverId, string $sessionId, ?string $ip): void
 	{
 		$this->requireNoLockdown($owner);
@@ -406,11 +430,11 @@ class DmsService
 		if ($pkg === null || $pkg->getOwnerUid() !== $owner || $pkg->getState() === self::PKG_REVOKED) {
 			throw new VaultException('not_found', 'Trustee package not found', 404);
 		}
-		$now = self::now();
-		$pkg->setState(self::PKG_REVOKED);
-		$pkg->setRevokedAt($now);
-		$pkg->setUpdatedAt($now);
-		$this->handovers->update($pkg);
+		// Atlas Lens 1: atomic revoke CAS — a racing claim either committed
+		// first (revoke still tombstones) or loses outright; never both.
+		if (!$this->handovers->revokeCas($handoverId, self::now())) {
+			throw new VaultException('not_found', 'Trustee package not found', 404);
+		}
 		$this->audit->record($owner, 'dms_trustee_remove', $handoverId, $ip);
 		$this->notify->trusteeRemoved($pkg->getTrusteeUid(), $owner);
 	}
@@ -422,6 +446,7 @@ class DmsService
 	 * The sealed blob is served only at released/claimed — never while
 	 * sealed. Revoked or foreign packages collapse to a uniform 404.
 	 */
+
 	public function claimPackage(string $trustee, string $handoverId, ?string $ip): array
 	{
 		$this->quota('fetch', $trustee);
@@ -429,16 +454,24 @@ class DmsService
 		if ($pkg->getState() === self::PKG_SEALED) {
 			throw new VaultException('dms_release_pending', 'This handover is not released yet', 409);
 		}
-		// Handover reads freeze while the OWNER's vault is in lockdown.
 		$this->requireNoLockdown($pkg->getOwnerUid());
 		if ($pkg->getState() === self::PKG_RELEASED) {
 			$now = self::now();
-			$pkg->setState(self::PKG_CLAIMED);
-			$pkg->setClaimedAt($now);
-			$pkg->setUpdatedAt($now);
-			$this->handovers->update($pkg);
-			$this->audit->record($trustee, 'dms_claim', $handoverId, $ip);
-			$this->notify->claimed($pkg->getOwnerUid(), $trustee);
+			// Atlas Lens 1: claim is an atomic released->claimed CAS. Losing
+			// it to a concurrent revoke surfaces the uniform 404; losing it
+			// to a concurrent claim is the idempotent re-fetch path.
+			if ($this->handovers->claimCas($handoverId, $now)) {
+				$pkg->setState(self::PKG_CLAIMED);
+				$pkg->setClaimedAt($now);
+				$pkg->setUpdatedAt($now);
+				$this->audit->record($trustee, 'dms_claim', $handoverId, $ip);
+				$this->notify->claimed($pkg->getOwnerUid(), $trustee);
+			} else {
+				$pkg = $this->findTrusteePackage($trustee, $handoverId);
+				if ($pkg->getState() === self::PKG_SEALED) {
+					throw new VaultException('dms_release_pending', 'This handover is not released yet', 409);
+				}
+			}
 		}
 		return [
 			'handover_id' => $pkg->getHandoverId(),
@@ -456,31 +489,37 @@ class DmsService
 	 *
 	 * @return array{items:list<array<string,mixed>>,scope:array<string,mixed>}
 	 */
+
 	public function handoverItems(string $trustee, string $handoverId, ?string $ip): array
 	{
 		$this->quota('fetch', $trustee);
-		$pkg = $this->findTrusteePackage($trustee, $handoverId);
-		if ($pkg->getState() !== self::PKG_CLAIMED) {
-			throw $pkg->getState() === self::PKG_SEALED
-				? new VaultException('dms_release_pending', 'This handover is not released yet', 409)
-				: new VaultException('forbidden', 'Claim the handover before reading items', 403);
-		}
-		$this->requireNoLockdown($pkg->getOwnerUid());
-		$this->audit->record($trustee, 'dms_handover_fetch', $handoverId, $ip);
-
-		$owner = $pkg->getOwnerUid();
-		$items = [];
-		foreach ($this->items->findAllVisible($owner, $pkg->scopeCollections()) as $item) {
-			// Tombstones carry no value for the heir — skip deleted rows.
-			if ((int)$item->getTombstone() === 0) {
-				$items[] = ItemService::serialize($item);
+		// Atlas Lens 1: state re-check + item read hold the package row lock —
+		// a revoke landing mid-read blocks until the read commits, so items
+		// can never be served from a just-revoked package.
+		return $this->items->transaction(function () use ($trustee, $handoverId, $ip): array {
+			$this->handovers->lockByHandoverId($handoverId);
+			$pkg = $this->findTrusteePackage($trustee, $handoverId);
+			if ($pkg->getState() !== self::PKG_CLAIMED) {
+				throw $pkg->getState() === self::PKG_SEALED
+					? new VaultException('dms_release_pending', 'This handover is not released yet', 409)
+					: new VaultException('forbidden', 'Claim the handover before reading items', 403);
 			}
-		}
-		return [
-			'items' => $items,
-			'scope' => json_decode($pkg->getScopeJson(), true),
-			'collection_wraps' => $this->ownerCollectionWraps($owner, $pkg->scopeCollections()),
-		];
+			$this->requireNoLockdown($pkg->getOwnerUid());
+			$this->audit->record($trustee, 'dms_handover_fetch', $handoverId, $ip);
+
+			$owner = $pkg->getOwnerUid();
+			$items = [];
+			foreach ($this->items->findAllVisible($owner, $pkg->scopeCollections()) as $item) {
+				if ((int)$item->getTombstone() === 0) {
+					$items[] = ItemService::serialize($item);
+				}
+			}
+			return [
+				'items' => $items,
+				'scope' => json_decode($pkg->getScopeJson(), true),
+				'collection_wraps' => $this->ownerCollectionWraps($owner, $pkg->scopeCollections()),
+			];
+		});
 	}
 
 	/**
@@ -595,84 +634,106 @@ class DmsService
 	 * One state-machine step for every configured switch (cron leg).
 	 * Extracted so the unit test can drive it with a fixed $now.
 	 */
+
 	public function runTransitions(?\DateTime $now = null): void
 	{
 		$now ??= self::now();
 		foreach ($this->dms->findAll() as $row) {
 			try {
-				$this->transitionRow($row, $now);
+				$this->transitionOwner($row->getOwnerUid(), $now);
 			} catch (\Throwable $e) {
 				$this->logger->warning('vaultcheck DMS transition failed for ' . $row->getOwnerUid() . ': ' . $e->getMessage());
 			}
 		}
 	}
 
-	private function transitionRow(DmsEntity $row, \DateTime $now): void
+	/**
+	 * One state-machine step under the DMS row lock (Atlas Lens 1): the
+	 * row is re-read after locking, and the release leg flips the switch
+	 * AND every sealed package in the SAME transaction via per-package
+	 * CAS — a crash mid-loop can no longer strand sealed packages behind
+	 * a released switch. Notifications/audit fire only after commit.
+	 */
+	private function transitionOwner(string $owner, \DateTime $now): void
 	{
-		$owner = $row->getOwnerUid();
-		if ($row->getState() === self::STATE_ARMED) {
-			$lastAlive = $row->getLastAliveAt();
-			if ($lastAlive === null) {
-				return;
+		$outcome = $this->items->transaction(function () use ($owner, $now): array {
+			$this->dms->lockByOwner($owner);
+			$row = $this->dms->findByOwner($owner);
+			if ($row === null) {
+				return ['kind' => 'none'];
 			}
-			$deadline = (clone $lastAlive)->modify('+' . $row->getCheckinDays() . ' days');
-			if ($now >= $deadline) {
-				$row->setState(self::STATE_PENDING);
-				$row->setPendingSince($now);
-				$row->setUpdatedAt($now);
-				$this->dms->update($row);
-				$this->audit->record($owner, 'dms_pending', null, null);
-				$this->notify->pendingOpened($owner, (int)$row->getVetoWindowDays());
-				return;
-			}
-			// Warn legs: fire once per threshold per check-in window;
-			// send the most urgent single notification, mark all crossed.
-			$remaining = $deadline->getTimestamp() - $now->getTimestamp();
-			$sent = $row->warnSentList();
-			$crossed = [];
-			foreach ($row->warnDaysList() as $day) {
-				if (!in_array($day, $sent, true) && $remaining <= $day * 86400) {
-					$crossed[] = $day;
+			if ($row->getState() === self::STATE_ARMED) {
+				$lastAlive = $row->getLastAliveAt();
+				if ($lastAlive === null) {
+					return ['kind' => 'none'];
 				}
-			}
-			if ($crossed !== []) {
-				$this->notify->warnOwner($owner, min($crossed));
-				$row->setWarnSentList(array_merge($sent, $crossed));
-				$row->setUpdatedAt($now);
-				$this->dms->update($row);
-			}
-			return;
-		}
-		if ($row->getState() === self::STATE_PENDING) {
-			$pendingSince = $row->getPendingSince() ?? $now;
-			// Defense-in-depth: a proof that raced the job re-arms.
-			$lastAlive = $row->getLastAliveAt();
-			if ($lastAlive !== null && $lastAlive > $pendingSince) {
-				$row->setState(self::STATE_ARMED);
-				$row->setPendingSince(null);
-				$row->setWarnSentList([]);
-				$row->setUpdatedAt($now);
-				$this->dms->update($row);
-				return;
-			}
-			$vetoEnds = (clone $pendingSince)->modify('+' . $row->getVetoWindowDays() . ' days');
-			if ($now >= $vetoEnds) {
-				$row->setState(self::STATE_RELEASED);
-				$row->setPendingSince(null);
-				$row->setUpdatedAt($now);
-				$this->dms->update($row);
-				foreach ($this->handovers->findByOwner($owner) as $pkg) {
-					if ($pkg->getState() === self::PKG_SEALED) {
-						$pkg->setState(self::PKG_RELEASED);
-						$pkg->setReleasedAt($now);
-						$pkg->setUpdatedAt($now);
-						$this->handovers->update($pkg);
-						$this->notify->availableToTrustee($pkg->getTrusteeUid(), $owner);
+				$deadline = (clone $lastAlive)->modify('+' . $row->getCheckinDays() . ' days');
+				if ($now >= $deadline) {
+					$row->setState(self::STATE_PENDING);
+					$row->setPendingSince($now);
+					$row->setUpdatedAt($now);
+					$this->dms->update($row);
+					return ['kind' => 'pending', 'vetoDays' => (int)$row->getVetoWindowDays()];
+				}
+				$remaining = $deadline->getTimestamp() - $now->getTimestamp();
+				$sent = $row->warnSentList();
+				$crossed = [];
+				foreach ($row->warnDaysList() as $day) {
+					if (!in_array($day, $sent, true) && $remaining <= $day * 86400) {
+						$crossed[] = $day;
 					}
 				}
-				$this->audit->record($owner, 'dms_released', null, null);
-				$this->notify->releasedToOwner($owner);
+				if ($crossed !== []) {
+					$row->setWarnSentList(array_merge($sent, $crossed));
+					$row->setUpdatedAt($now);
+					$this->dms->update($row);
+					return ['kind' => 'warn', 'days' => min($crossed)];
+				}
+				return ['kind' => 'none'];
 			}
+			if ($row->getState() === self::STATE_PENDING) {
+				$pendingSince = $row->getPendingSince() ?? $now;
+				$lastAlive = $row->getLastAliveAt();
+				if ($lastAlive !== null && $lastAlive > $pendingSince) {
+					$row->setState(self::STATE_ARMED);
+					$row->setPendingSince(null);
+					$row->setWarnSentList([]);
+					$row->setUpdatedAt($now);
+					$this->dms->update($row);
+					return ['kind' => 'none'];
+				}
+				$vetoEnds = (clone $pendingSince)->modify('+' . $row->getVetoWindowDays() . ' days');
+				if ($now >= $vetoEnds) {
+					$row->setState(self::STATE_RELEASED);
+					$row->setPendingSince(null);
+					$row->setUpdatedAt($now);
+					$this->dms->update($row);
+					$trustees = [];
+					foreach ($this->handovers->findByOwner($owner) as $pkg) {
+						if ($pkg->getState() === self::PKG_SEALED && $this->handovers->releaseCas($pkg->getHandoverId(), $now)) {
+							$pkg->setState(self::PKG_RELEASED);
+							$pkg->setReleasedAt($now);
+							$pkg->setUpdatedAt($now);
+							$trustees[] = $pkg->getTrusteeUid();
+						}
+					}
+					return ['kind' => 'released', 'trustees' => $trustees];
+				}
+			}
+			return ['kind' => 'none'];
+		});
+
+		if ($outcome['kind'] === 'pending') {
+			$this->audit->record($owner, 'dms_pending', null, null);
+			$this->notify->pendingOpened($owner, (int)$outcome['vetoDays']);
+		} elseif ($outcome['kind'] === 'warn') {
+			$this->notify->warnOwner($owner, (int)$outcome['days']);
+		} elseif ($outcome['kind'] === 'released') {
+			foreach ($outcome['trustees'] as $trustee) {
+				$this->notify->availableToTrustee($trustee, $owner);
+			}
+			$this->audit->record($owner, 'dms_released', null, null);
+			$this->notify->releasedToOwner($owner);
 		}
 	}
 
@@ -682,16 +743,20 @@ class DmsService
 	 * owner so they re-seal. Called by CollectionService::rotate via a
 	 * lazy hook (no construction-time DI cycle).
 	 */
+
 	public function flagRekeyRequired(int $collectionId): void
 	{
 		$notified = [];
 		foreach ($this->handovers->findScopedToCollection($collectionId) as $pkg) {
-			if ($pkg->getState() === self::PKG_CLAIMED || (int)$pkg->getRekeyRequired() === 1) {
+			$now = self::now();
+			// Atlas Lens 1: rekey flag is a one-shot CAS — a package claimed
+			// concurrently is never flagged after the fact, and the flag is
+			// applied (and audited/notified) exactly once.
+			if (!$this->handovers->rekeyCas($pkg->getHandoverId(), $now)) {
 				continue;
 			}
 			$pkg->setRekeyRequired(1);
-			$pkg->setUpdatedAt(self::now());
-			$this->handovers->update($pkg);
+			$pkg->setUpdatedAt($now);
 			$this->audit->record($pkg->getOwnerUid(), 'dms_rekey', $pkg->getHandoverId(), null);
 			if (!isset($notified[$pkg->getOwnerUid()])) {
 				$notified[$pkg->getOwnerUid()] = true;

@@ -20,11 +20,11 @@ use OCP\Migration\IRepairStep;
  */
 class EnsureVaultCheckSchema implements IRepairStep
 {
-	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock', 'vc_collection', 'vc_coll_member', 'vc_coll_group', 'vc_item_rev', 'vc_claim', 'vc_agent', 'vc_agent_item', 'vc_dms', 'vc_handover', 'vc_license_state', 'vc_mobile_seat', 'vc_comp_token'];
+	private const TABLES = ['vc_vault', 'vc_item', 'vc_audit', 'vc_unlock', 'vc_collection', 'vc_coll_member', 'vc_coll_group', 'vc_item_rev', 'vc_claim', 'vc_agent', 'vc_agent_item', 'vc_dms', 'vc_handover', 'vc_license_state', 'vc_mobile_seat', 'vc_comp_token', 'vc_sync_counter'];
 
 	private const EXPECTED_COLUMNS = [
 		'vc_vault' => ['salt2', 'wrapped_sk', 'kdf_outlen', 'lockdown_at'],
-		'vc_item' => ['wrapped_cek', 'tombstone', 'deleted_at', 'collection_id'],
+		'vc_item' => ['wrapped_cek', 'tombstone', 'deleted_at', 'collection_id', 'sync_seq'],
 		'vc_audit' => ['salt', 'ip_hash'],
 		'vc_unlock' => ['session_hash', 'nonce_hash', 'expires_at'],
 		'vc_collection' => ['name_ct', 'key_version', 'rotation_pending', 'idem_key', 'tombstone', 'deleted_at'],
@@ -39,6 +39,7 @@ class EnsureVaultCheckSchema implements IRepairStep
 		'vc_license_state' => ['customer_id', 'issued_at', 'valid_until', 'mobile_seats', 'agent_tokens', 'payload_b64', 'signature_b64', 'applied_at', 'applied_by'],
 		'vc_mobile_seat' => ['uid', 'assigned_at', 'assigned_by'],
 		'vc_comp_token' => ['token_hash', 'uid', 'first_seen_at'],
+		'vc_sync_counter' => ['id', 'seq'],
 	];
 
 	public function __construct(

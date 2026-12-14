@@ -228,11 +228,7 @@ final class ItemServiceTest extends TestCase
 		$config->method('getSystemValueString')->willReturnCallback(
 			static fn (string $key, string $default = ''): string => $key === 'secret' ? 'test-secret' : $default,
 		);
-		$cursor = (new CursorService($config))->encode(
-			'alice',
-			new \DateTime('2026-12-13 10:00:00', new \DateTimeZone('UTC')),
-			7,
-		);
+		$cursor = (new CursorService($config))->encode('alice', 7);
 		$this->items->method('findVisibleSince')->willReturn([]);
 		$result = $this->svc->list('alice', $cursor);
 		$this->assertFalse($result['sync_reset']);

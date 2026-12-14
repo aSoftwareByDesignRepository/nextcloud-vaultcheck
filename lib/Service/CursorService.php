@@ -15,8 +15,14 @@ use OCP\IConfig;
  * Opaque HMAC-signed sync cursor (F6 / SEC-B05).
  *
  *   token   = b64url(payloadJson) "." b64url(HMAC-SHA256(cursorKey, payloadB64))
- *   payload = {"ts":"Y-m-d H:i:s","id":<row id>,"uid":"<uid>"}
+ *   payload = {"seq":<commit-order sync sequence>,"uid":"<uid>"}
  *   cursorKey = hash('sha256', 'vaultcheck-cursor-v1|' . systemSecret)
+ *
+ * The seq is allocated inside each writer's transaction from the
+ * vc_sync_counter singleton (Atlas Lens 1): the delta stream orders by
+ * commit sequence, so a same-second update to a low-id row can never be
+ * skipped by a (ts,id) tie-break again. Pre-seq (ts,id) tokens fail the
+ * payload shape check and decode to null → sync_reset full pull.
  *
  * The uid is inside the signed payload: a cursor minted for another user
  * (or a forged/tampered one) decodes to null and the caller answers with
@@ -24,18 +30,15 @@ use OCP\IConfig;
  */
 class CursorService
 {
-	public const TS_FORMAT = 'Y-m-d H:i:s';
-
 	public function __construct(
 		private readonly IConfig $config,
 	) {
 	}
 
-	public function encode(string $uid, \DateTime $updatedAt, int $rowId): string
+	public function encode(string $uid, int $seq): string
 	{
 		$payload = json_encode([
-			'ts' => $updatedAt->format(self::TS_FORMAT),
-			'id' => $rowId,
+			'seq' => $seq,
 			'uid' => $uid,
 		], JSON_THROW_ON_ERROR);
 		$payloadB64 = self::b64urlEncode($payload);
@@ -43,7 +46,7 @@ class CursorService
 	}
 
 	/**
-	 * @return array{ts:string,id:int}|null null = forged/foreign/malformed
+	 * @return array{seq:int}|null null = forged/foreign/malformed
 	 *         → caller must answer sync_reset.
 	 */
 	public function decode(string $token, string $uid): ?array
@@ -63,17 +66,14 @@ class CursorService
 		}
 		$payload = json_decode($payloadJson, true);
 		if (!is_array($payload)
-			|| !isset($payload['ts'], $payload['id'], $payload['uid'])
-			|| !is_string($payload['ts']) || !is_int($payload['id']) || !is_string($payload['uid'])) {
+			|| !isset($payload['seq'], $payload['uid'])
+			|| !is_int($payload['seq']) || $payload['seq'] < 0 || !is_string($payload['uid'])) {
 			return null;
 		}
 		if (!hash_equals($payload['uid'], $uid)) {
 			return null; // foreign cursor — membership/owner re-validated at decode
 		}
-		if (\DateTime::createFromFormat(self::TS_FORMAT, $payload['ts']) === false) {
-			return null;
-		}
-		return ['ts' => $payload['ts'], 'id' => $payload['id']];
+		return ['seq' => $payload['seq']];
 	}
 
 	private function sign(string $payloadB64): string

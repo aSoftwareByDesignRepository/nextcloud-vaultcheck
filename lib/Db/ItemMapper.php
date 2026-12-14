@@ -130,12 +130,56 @@ class ItemMapper extends QBMapper
 	}
 
 	/**
-	 * Visible rows strictly after (ts,id) in sync order.
+	 * Allocate the next commit-order sync sequence (Atlas Lens 1).
+	 * MUST run inside a transaction: the vc_sync_counter row lock
+	 * serializes allocation, so sequence order == commit order and a
+	 * delta cursor can never skip a same-second low-id commit again.
+	 */
+	public function nextSyncSeq(): int
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('seq')->from('*PREFIX*vc_sync_counter')
+			->where($qb->expr()->eq('id', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		$platform = $this->db->getDatabaseProvider();
+		if (in_array($platform, [\OCP\IDBConnection::PLATFORM_MYSQL, \OCP\IDBConnection::PLATFORM_POSTGRES, \OCP\IDBConnection::PLATFORM_ORACLE], true)) {
+			$sql = $qb->getSQL() . ' FOR UPDATE';
+			$result = $this->db->executeQuery($sql, $qb->getParameters(), $qb->getParameterTypes());
+			$row = $result->fetch();
+			$result->closeCursor();
+		} else {
+			$row = $qb->executeQuery()->fetch();
+		}
+		if ($row === false) {
+			$ins = $this->db->getQueryBuilder();
+			$ins->insert('*PREFIX*vc_sync_counter')
+				->values([
+					'id' => $ins->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+					'seq' => $ins->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
+				]);
+			try {
+				$ins->executeStatement();
+			} catch (\Throwable) {
+				// concurrent first-allocation won the insert race; row exists now
+			}
+			return $this->nextSyncSeq();
+		}
+		$next = (int)$row['seq'] + 1;
+		$upd = $this->db->getQueryBuilder();
+		$upd->update('*PREFIX*vc_sync_counter')
+			->set('seq', $upd->createNamedParameter($next, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->where($upd->expr()->eq('id', $upd->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
+		$upd->executeStatement();
+		return $next;
+	}
+
+	/**
+	 * Visible rows with sync_seq strictly after the cursor sequence,
+	 * in commit order (Atlas Lens 1).
 	 *
 	 * @param list<int> $collectionIds
 	 * @return list<ItemEntity>
 	 */
-	public function findVisibleSince(string $uid, array $collectionIds, string $ts, int $id): array
+	public function findVisibleSince(string $uid, array $collectionIds, int $seq): array
 	{
 		$qb = $this->db->getQueryBuilder();
 		$zone = $collectionIds === []
@@ -152,14 +196,8 @@ class ItemMapper extends QBMapper
 			);
 		$qb->select('*')->from($this->getTableName())
 			->where($zone)
-			->andWhere($qb->expr()->orX(
-				$qb->expr()->gt('updated_at', $qb->createNamedParameter($ts)),
-				$qb->expr()->andX(
-					$qb->expr()->eq('updated_at', $qb->createNamedParameter($ts)),
-					$qb->expr()->gt('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)),
-				),
-			))
-			->orderBy('updated_at', 'ASC')->addOrderBy('id', 'ASC');
+			->andWhere($qb->expr()->gt('sync_seq', $qb->createNamedParameter($seq, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+			->orderBy('sync_seq', 'ASC')->addOrderBy('id', 'ASC');
 		if ($collectionIds !== []) {
 			$qb->setParameter('vcCollIds', $collectionIds, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT_ARRAY);
 		}
@@ -279,6 +317,7 @@ class ItemMapper extends QBMapper
 			->set('untrusted', $qb->createNamedParameter((int)($item->getUntrusted() ?? 0), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('deleted_at', $qb->createNamedParameter($item->getDeletedAt()?->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($item->getUpdatedAt()?->format('Y-m-d H:i:s')))
+			->set('sync_seq', $qb->createNamedParameter((int)$item->getSyncSeq(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$item->getId(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('version', $qb->createNamedParameter($expectedVersion, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
@@ -288,12 +327,16 @@ class ItemMapper extends QBMapper
 	/**
 	 * Clear the request-link "untrusted" flag (SEC-13 owner approval).
 	 * Guarded UPDATE on the row's own id — only an untrusted row flips.
+	 * Bumps updated_at + sync_seq so delta clients observe the trust
+	 * decision (Atlas Lens 1). Caller must hold a transaction.
 	 */
-	public function clearUntrusted(int $rowId): bool
+	public function clearUntrusted(int $rowId, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())
 			->set('untrusted', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->set('sync_seq', $qb->createNamedParameter($this->nextSyncSeq(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('untrusted', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 		return (int)$qb->executeStatement() === 1;
@@ -304,12 +347,14 @@ class ItemMapper extends QBMapper
 	 * inbox entry is flagged request-sourced + untrusted server-side, so
 	 * the marker does not depend on the landing client self-reporting.
 	 */
-	public function markRequestSourced(int $rowId, string $uid): bool
+	public function markRequestSourced(int $rowId, string $uid, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())
 			->set('source', $qb->createNamedParameter('request'))
 			->set('untrusted', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->set('sync_seq', $qb->createNamedParameter($this->nextSyncSeq(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
 			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
@@ -332,11 +377,13 @@ class ItemMapper extends QBMapper
 	 * ciphertext and version untouched (AAD-stable), only the wrap
 	 * moves from CK(n) to CK(n+1). Caller holds the collection lock.
 	 */
-	public function updateWrappedCek(int $rowId, string $wrappedCek): void
+	public function updateWrappedCek(int $rowId, string $wrappedCek, \DateTime $now): void
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->update($this->getTableName())
 			->set('wrapped_cek', $qb->createNamedParameter($wrappedCek))
+			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
+			->set('sync_seq', $qb->createNamedParameter($this->nextSyncSeq(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($rowId, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 	}
