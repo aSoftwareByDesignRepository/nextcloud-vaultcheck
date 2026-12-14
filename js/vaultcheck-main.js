@@ -326,6 +326,356 @@
 		dmsSchedulePoll();
 	}
 
+	/* ---------- VC-19 dead man's switch (trusted handover) ---------- */
+	// Alive proofs are cryptographic only: unseal the op='alive'
+	// challenge, post the nonce. Ambient traffic never touches the
+	// timer — SEC-B11 polls only READ the server-known state.
+	async function dmsCheckIn() {
+		if (!state.secretKey || !state.pubkeyB64) fail('unlock_challenge_failed');
+		var ch = await api('/vault/alive-challenge');
+		var sealed = (ch && ch.sealed) || null;
+		if (!sealed) fail('unlock_challenge_failed');
+		var pubBytes = await CR.fromB64(state.pubkeyB64);
+		var plain = await CR.unsealFromPubkey(sealed, pubBytes, state.secretKey);
+		var payload = null;
+		try { payload = JSON.parse(await CR.decodeUtf8(plain)); } catch (e) { payload = null; }
+		if (!payload || !payload.nonce || payload.op !== 'alive') {
+			fail('unlock_challenge_failed');
+		}
+		return api('/vault/alive', {
+			method: 'POST',
+			json: { op: 'alive', nonce_b64: payload.nonce }
+		});
+	}
+	var DMS_POLL_MS = 60000;
+	function dmsSchedulePoll() {
+		if (state.dmsTimer) return;
+		state.dmsTimer = setInterval(dmsPoll, DMS_POLL_MS);
+		dmsPoll();
+	}
+	async function dmsPoll() {
+		if (!state.vmk) return;
+		try {
+			var fresh = await api('/dms');
+			var prev = state.dms;
+			// Hostile-server suppression is detectable because the
+			// server returns last_alive_at — a suppressed switch would
+			// show a stale timer the client itself refreshed.
+			if (fresh && fresh.state === 'pending_release'
+				&& (!prev || prev.state !== 'pending_release')) {
+				announce(S('Your vault check-in was missed — the handover veto window is now open.'));
+			}
+		} catch (e) { /* poll failures are silent; the dialog re-loads */ }
+	}
+
+	function dmsStateLabel(dms) {
+		if (!dms || !dms.configured) return S('Not configured');
+		switch (dms.state) {
+			case 'armed': return S('Armed — watching for check-ins');
+			case 'pending_release': return S('Check-in missed — veto window open');
+			case 'released': return S('Released — trustees can claim');
+			default: return dms.state;
+		}
+	}
+	function dmsSoleManagedCollections() {
+		// Candidates: collections the owner manages and holds the CK
+		// for. Sole-manager is enforced server-side; the client shows
+		// the candidate set only.
+		var out = [];
+		state.collections.forEach(function (coll) {
+			if (coll.role === 'manager' && coll.ck) out.push(coll);
+		});
+		return out;
+	}
+	function openDmsDialog() {
+		if (!state.vmk) { announce(errText('session_expired')); return; }
+		var body = el('div', {});
+		VC.openDialog({
+			title: S('Trusted handover'),
+			body: body,
+			submitLabel: S('Done'),
+			cancelLabel: S('Close'),
+			noDirtyGuard: true,
+			wide: true
+		});
+		renderDms(body);
+	}
+	async function renderDms(body) {
+		while (body.firstChild) body.removeChild(body.firstChild);
+		body.appendChild(el('p', { class: 'vc-auth__hint', text: S('Loading…') }));
+		var dms = null;
+		try {
+			dms = await api('/dms');
+			state.dms = dms;
+		} catch (e) {
+			while (body.firstChild) body.removeChild(body.firstChild);
+			body.appendChild(el('p', { class: 'vc-field-error', role: 'alert', text: e.message }));
+			return;
+		}
+		while (body.firstChild) body.removeChild(body.firstChild);
+
+		// Legal honesty — the switch cannot testify to death.
+		body.appendChild(el('p', { class: 'vc-callout vc-callout--info', text: S('The handover checks for silence, not for death. It releases when you stop checking in — illness, a lost account or a forgotten passphrase trigger it too. Choose an interval you can keep.') }));
+
+		// ── status ──────────────────────────────────────────────────
+		var statusBits = [dmsStateLabel(dms)];
+		if (dms.configured && dms.deadline_at) {
+			statusBits.push(Sf('next deadline %s', [String(dms.deadline_at).slice(0, 10)]));
+		}
+		if (dms.state === 'pending_release' && dms.veto_ends_at) {
+			statusBits.push(Sf('veto until %s', [String(dms.veto_ends_at).slice(0, 10)]));
+		}
+		body.appendChild(el('p', { class: 'vc-auth__hint', text: statusBits.join(' — ') }));
+
+		var actions = el('div', { class: 'vc-dialog__actions' });
+		if (dms.configured) {
+			var checkinBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Check in now') });
+			checkinBtn.addEventListener('click', async function () {
+				checkinBtn.disabled = true;
+				try { await dmsCheckIn(); announce(S('Checked in.')); renderDms(body); }
+				catch (e) { announce(e.message); checkinBtn.disabled = false; }
+			});
+			actions.appendChild(checkinBtn);
+		}
+		if (dms.state === 'pending_release') {
+			var vetoBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Veto the handover — I am here') });
+			vetoBtn.addEventListener('click', async function () {
+				vetoBtn.disabled = true;
+				try {
+					await proveUnlockChallenge();
+					await api('/dms/veto', { method: 'POST' });
+					announce(S('Handover vetoed — the switch is armed again.'));
+					renderDms(body);
+				} catch (e) { announce(e.message); vetoBtn.disabled = false; }
+			});
+			actions.appendChild(vetoBtn);
+		}
+		body.appendChild(actions);
+
+		// ── config form ─────────────────────────────────────────────
+		var cfg = el('div', {});
+		if (!dms.configured) {
+			var enableBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Enable trusted handover') });
+			enableBtn.addEventListener('click', async function () {
+				enableBtn.disabled = true;
+				try {
+					await proveUnlockChallenge();
+					await api('/dms', { method: 'PUT', json: {} });
+					announce(S('Handover armed. Name your trustees below.'));
+					renderDms(body);
+				} catch (e) { announce(e.message); enableBtn.disabled = false; }
+			});
+			cfg.appendChild(el('p', { class: 'vc-auth__hint', text: S('No handover configured. When enabled, missing your check-in starts a veto window; silence past it releases sealed packages to your trustees.') }));
+			cfg.appendChild(enableBtn);
+		} else {
+			cfg.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Schedule') }));
+			var checkinInput = el('input', { class: 'vc-input', id: 'vc-dms-checkin', type: 'number', min: '7', max: '365', value: String(dms.checkin_days || 30) });
+			var warnInput = el('input', { class: 'vc-input', id: 'vc-dms-warn', type: 'text', value: (dms.warn_days || []).join(','), placeholder: '14,7,1' });
+			var vetoInput = el('input', { class: 'vc-input', id: 'vc-dms-veto', type: 'number', min: '0', max: '365', value: String(dms.veto_window_days || 3) });
+			cfg.appendChild(el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-dms-checkin', text: S('Days between check-ins (7–365)') }), checkinInput
+			]));
+			cfg.appendChild(el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-dms-warn', text: S('Warn me these many days before (comma list)') }), warnInput
+			]));
+			cfg.appendChild(el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-dms-veto', text: S('Veto window in days after a missed check-in') }), vetoInput
+			]));
+			var saveBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Save schedule') });
+			saveBtn.addEventListener('click', async function () {
+				saveBtn.disabled = true;
+				try {
+					await proveUnlockChallenge();
+					await api('/dms', { method: 'PUT', json: {
+						checkin_days: parseInt(checkinInput.value, 10),
+						warn_days: warnInput.value,
+						veto_window_days: parseInt(vetoInput.value, 10)
+					} });
+					announce(S('Schedule saved.'));
+					renderDms(body);
+				} catch (e) { announce(e.message); saveBtn.disabled = false; }
+			});
+			cfg.appendChild(saveBtn);
+		}
+		body.appendChild(cfg);
+
+		// ── trustees ────────────────────────────────────────────────
+		if (dms.configured) {
+			body.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Trustees') }));
+			var tList = el('ul', { class: 'vc-list' });
+			var active = (dms.trustees || []).filter(function (t) { return t.state !== 'revoked'; });
+			if (!active.length) {
+				body.appendChild(el('p', { class: 'vc-auth__hint', text: S('No trustees yet. A trustee receives a sealed copy of your vault keys only if the switch releases.') }));
+			}
+			active.forEach(function (t) {
+				var bits = [t.peer_name + ' — ' + t.state];
+				if (t.rekey_required) bits.push(S('re-seal needed (a key rotated)'));
+				var li = el('li', { class: 'vc-list__item' });
+				var row = el('div', { class: 'vc-list__row' }, [el('span', { text: bits.join(' — ') })]);
+				var resealBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Re-seal') });
+				resealBtn.addEventListener('click', function () { dmsSealCeremony(body, t.trustee_uid, t.peer_name); });
+				var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Remove') });
+				removeBtn.addEventListener('click', async function () {
+					removeBtn.disabled = true;
+					try {
+						await proveUnlockChallenge();
+						await api('/dms/trustees/' + encodeURIComponent(t.handover_id), { method: 'DELETE' });
+						announce(S('Trustee removed.'));
+						renderDms(body);
+					} catch (e) { announce(e.message); removeBtn.disabled = false; }
+				});
+				row.appendChild(resealBtn);
+				row.appendChild(removeBtn);
+				li.appendChild(row);
+				tList.appendChild(li);
+			});
+			body.appendChild(tList);
+			var addBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Add trustee') });
+			addBtn.addEventListener('click', function () { dmsSealCeremony(body, null, null); });
+			body.appendChild(addBtn);
+		}
+
+		// ── incoming (trustee view) ──────────────────────────────────
+		var incoming = (dms.incoming || []).filter(function (h) { return h.state !== 'revoked'; });
+		if (incoming.length) {
+			body.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Handovers addressed to you') }));
+			var iList = el('ul', { class: 'vc-list' });
+			incoming.forEach(function (h) {
+				var li = el('li', { class: 'vc-list__item' });
+				var row = el('div', { class: 'vc-list__row' }, [el('span', { text: h.peer_name + ' — ' + h.state })]);
+				if (h.state === 'released' || h.state === 'claimed') {
+					var claimBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: h.state === 'claimed' ? S('Re-download package') : S('Claim handover') });
+					claimBtn.addEventListener('click', function () { dmsClaimFlow(body, h); });
+					row.appendChild(claimBtn);
+				}
+				li.appendChild(row);
+				iList.appendChild(li);
+			});
+			body.appendChild(iList);
+		}
+	}
+
+	/* Seal ceremony: pick trustee → enter recovery key → choose scoped
+	 * collections → client seals {vmk, recovery_key, cks} to the
+	 * trustee's pubkey. The server stores ciphertext only. */
+	function dmsSealCeremony(parentBody, presetUid, presetName) {
+		var trusteePicker = presetUid
+			? null
+			: pickerField('vc-dms-trustee', directorySearch('users'));
+		var recoveryInput = el('input', {
+			class: 'vc-input', id: 'vc-dms-recovery', type: 'password',
+			autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false'
+		});
+		var scopeBox = el('div', {});
+		var candidates = dmsSoleManagedCollections();
+		var chosen = {};
+		candidates.forEach(function (coll) {
+			var cb = el('input', { type: 'checkbox', id: 'vc-dms-scope-' + coll.id });
+			cb.addEventListener('change', function () { chosen[coll.id] = cb.checked; });
+			scopeBox.appendChild(el('label', { class: 'vc-field', 'for': 'vc-dms-scope-' + coll.id }, [
+				cb, document.createTextNode(' ' + (coll.name || '#' + coll.id))
+			]));
+		});
+		var err = el('p', { class: 'vc-field-error', role: 'alert', hidden: 'hidden' });
+		var parts = [];
+		if (presetUid) {
+			parts.push(el('p', { class: 'vc-auth__hint', text: Sf('Re-seal the package for %s — new keys are sealed to their current public key.', [presetName || presetUid]) }));
+		} else {
+			parts.push(trusteePicker.node);
+		}
+		parts.push(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-dms-recovery', text: S('Your recovery key (sealed into the package)') }), recoveryInput
+		]));
+		if (candidates.length) {
+			parts.push(el('p', { class: 'vc-label', text: S('Also hand over collections you manage alone:') }));
+			parts.push(scopeBox);
+		}
+		parts.push(err);
+		var inner = el('div', {}, parts);
+		VC.openDialog({
+			title: S('Seal trustee package'),
+			body: inner,
+			submitLabel: S('Seal and store'),
+			cancelLabel: S('Cancel'),
+			noDirtyGuard: true,
+			onOpen: function () { if (trusteePicker) trusteePicker.init(); },
+			onSubmit: async function () {
+				err.hidden = true;
+				var trustee = presetUid || (trusteePicker && trusteePicker._ids[0]) || '';
+				if (!trustee) {
+					err.textContent = S('Pick a trustee first.');
+					err.hidden = false;
+					return false;
+				}
+				var rk = await CR.normalizeRecoveryKey(recoveryInput.value);
+				if (!rk) {
+					err.textContent = errText('invalid_recovery_key');
+					err.hidden = false;
+					return false;
+				}
+				try {
+					var pubkey = await fetchPubkey(trustee);
+					var cks = {};
+					candidates.forEach(function (coll) { if (chosen[coll.id]) cks[String(coll.id)] = coll.ck; });
+					var sealed = await CR.buildHandoverPackage(
+						{ vmk: state.vmk, recoveryKey: rk, cks: cks }, pubkey);
+					await proveUnlockChallenge();
+					await api('/dms/trustees', { method: 'POST', json: {
+						trustee_uid: trustee,
+						sealed_package: sealed,
+						collections: Object.keys(cks).map(Number)
+					} });
+					announce(S('Trustee package sealed and stored.'));
+					renderDms(parentBody);
+				} catch (e) {
+					err.textContent = e.message;
+					err.hidden = false;
+					return false;
+				}
+			}
+		});
+	}
+
+	/* Trustee claim: unseal the package, then import the owner's item
+	 * ciphertexts into the trustee's own vault (re-encrypted to the
+	 * trustee VMK — personal-zone only, scoped collections skipped
+	 * when their CK is absent). */
+	function dmsClaimFlow(parentBody, handover) {
+		var inner = el('div', {});
+		inner.appendChild(el('p', { class: 'vc-auth__hint', text: Sf('%s released a handover to you. Claiming imports the released items into your own vault, re-encrypted to your key.', [handover.peer_name || handover.owner_uid]) }));
+		VC.openDialog({
+			title: S('Claim handover'),
+			body: inner,
+			submitLabel: S('Claim and import'),
+			cancelLabel: S('Cancel'),
+			noDirtyGuard: true,
+			onSubmit: async function () {
+				var res = await api('/dms/handovers/' + encodeURIComponent(handover.handover_id) + '/claim', { method: 'POST' });
+				var myPub = await myPubkeyBytes();
+				var pkg = await CR.openHandoverPackage(res.sealed_package, myPub, state.secretKey);
+				if (!pkg) fail('decrypt_failed');
+				var fetched = await api('/dms/handovers/' + encodeURIComponent(handover.handover_id) + '/items');
+				var imported = 0, skipped = 0;
+				for (var item of (fetched.items || [])) {
+					var zoneKey = item.collection_id ? pkg.cks[String(item.collection_id)] : pkg.vmk;
+					if (!zoneKey) { skipped++; continue; } // stale CK — owner must re-seal
+					try {
+						var plain = await CR.decryptItem(item.ciphertext, item.wrapped_cek, zoneKey, item.item_id, item.version);
+						var newId = await newItemId();
+						var enc = await CR.encryptItem(plain, state.vmk, newId, 1);
+						await api('/items', { method: 'POST', json: {
+							item_id: newId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek
+						} });
+						imported++;
+					} catch (e) { skipped++; }
+				}
+				announce(Sf('Imported %s item(s) — %s skipped.', [String(imported), String(skipped)]));
+				await loadItems();
+				renderDms(parentBody);
+			}
+		});
+	}
+
 	/* ---------- boot ---------- */
 	async function boot() {
 		bindStatic();
@@ -3074,356 +3424,6 @@
 			});
 		});
 		$('vc-empty-add').addEventListener('click', function () { openNewItem(); });
-		/* ---------- VC-19 dead man's switch (trusted handover) ---------- */
-		// Alive proofs are cryptographic only: unseal the op='alive'
-		// challenge, post the nonce. Ambient traffic never touches the
-		// timer — SEC-B11 polls only READ the server-known state.
-		var DMS_POLL_MS = 60000;
-		async function dmsCheckIn() {
-			if (!state.secretKey || !state.pubkeyB64) fail('unlock_challenge_failed');
-			var ch = await api('/vault/alive-challenge');
-			var sealed = (ch && ch.sealed) || null;
-			if (!sealed) fail('unlock_challenge_failed');
-			var pubBytes = await CR.fromB64(state.pubkeyB64);
-			var plain = await CR.unsealFromPubkey(sealed, pubBytes, state.secretKey);
-			var payload = null;
-			try { payload = JSON.parse(await CR.decodeUtf8(plain)); } catch (e) { payload = null; }
-			if (!payload || !payload.nonce || payload.op !== 'alive') {
-				fail('unlock_challenge_failed');
-			}
-			return api('/vault/alive', {
-				method: 'POST',
-				json: { op: 'alive', nonce_b64: payload.nonce }
-			});
-		}
-		function dmsSchedulePoll() {
-			if (state.dmsTimer) return;
-			state.dmsTimer = setInterval(dmsPoll, DMS_POLL_MS);
-			dmsPoll();
-		}
-		async function dmsPoll() {
-			if (!state.vmk) return;
-			try {
-				var fresh = await api('/dms');
-				var prev = state.dms;
-				state.dms = fresh;
-				// Hostile-server suppression is detectable because the
-				// server returns last_alive_at — a suppressed switch would
-				// show a stale timer the client itself refreshed.
-				if (fresh && fresh.state === 'pending_release'
-					&& (!prev || prev.state !== 'pending_release')) {
-					announce(S('Your vault check-in was missed — the handover veto window is now open.'));
-				}
-			} catch (e) { /* poll failures are silent; the dialog re-loads */ }
-		}
-		function dmsStateLabel(dms) {
-			if (!dms || !dms.configured) return S('Not configured');
-			switch (dms.state) {
-				case 'armed': return S('Armed — watching for check-ins');
-				case 'pending_release': return S('Check-in missed — veto window open');
-				case 'released': return S('Released — trustees can claim');
-				default: return dms.state;
-			}
-		}
-		function dmsSoleManagedCollections() {
-			// Candidates: collections the owner manages and holds the CK
-			// for. Sole-manager is enforced server-side; the client shows
-			// the candidate set only.
-			var out = [];
-			state.collections.forEach(function (coll) {
-				if (coll.role === 'manager' && coll.ck) out.push(coll);
-			});
-			return out;
-		}
-		function openDmsDialog() {
-			if (!state.vmk) { announce(errText('session_expired')); return; }
-			var body = el('div', {});
-			VC.openDialog({
-				title: S('Trusted handover'),
-				body: body,
-				submitLabel: S('Done'),
-				cancelLabel: S('Close'),
-				noDirtyGuard: true,
-				wide: true
-			});
-			renderDms(body);
-		}
-		async function renderDms(body) {
-			while (body.firstChild) body.removeChild(body.firstChild);
-			body.appendChild(el('p', { class: 'vc-auth__hint', text: S('Loading…') }));
-			var dms = null;
-			try {
-				dms = await api('/dms');
-				state.dms = dms;
-			} catch (e) {
-				while (body.firstChild) body.removeChild(body.firstChild);
-				body.appendChild(el('p', { class: 'vc-field-error', role: 'alert', text: e.message }));
-				return;
-			}
-			while (body.firstChild) body.removeChild(body.firstChild);
-
-			// Legal honesty — the switch cannot testify to death.
-			body.appendChild(el('p', { class: 'vc-callout vc-callout--info', text: S('The handover checks for silence, not for death. It releases when you stop checking in — illness, a lost account or a forgotten passphrase trigger it too. Choose an interval you can keep.') }));
-
-			// ── status ──────────────────────────────────────────────────
-			var statusBits = [dmsStateLabel(dms)];
-			if (dms.configured && dms.deadline_at) {
-				statusBits.push(Sf('next deadline %s', [String(dms.deadline_at).slice(0, 10)]));
-			}
-			if (dms.state === 'pending_release' && dms.veto_ends_at) {
-				statusBits.push(Sf('veto until %s', [String(dms.veto_ends_at).slice(0, 10)]));
-			}
-			body.appendChild(el('p', { class: 'vc-auth__hint', text: statusBits.join(' — ') }));
-
-			var actions = el('div', { class: 'vc-dialog__actions' });
-			if (dms.configured) {
-				var checkinBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Check in now') });
-				checkinBtn.addEventListener('click', async function () {
-					checkinBtn.disabled = true;
-					try { await dmsCheckIn(); announce(S('Checked in.')); renderDms(body); }
-					catch (e) { announce(e.message); checkinBtn.disabled = false; }
-				});
-				actions.appendChild(checkinBtn);
-			}
-			if (dms.state === 'pending_release') {
-				var vetoBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Veto the handover — I am here') });
-				vetoBtn.addEventListener('click', async function () {
-					vetoBtn.disabled = true;
-					try {
-						await proveUnlockChallenge();
-						await api('/dms/veto', { method: 'POST' });
-						announce(S('Handover vetoed — the switch is armed again.'));
-						renderDms(body);
-					} catch (e) { announce(e.message); vetoBtn.disabled = false; }
-				});
-				actions.appendChild(vetoBtn);
-			}
-			body.appendChild(actions);
-
-			// ── config form ─────────────────────────────────────────────
-			var cfg = el('div', {});
-			if (!dms.configured) {
-				var enableBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Enable trusted handover') });
-				enableBtn.addEventListener('click', async function () {
-					enableBtn.disabled = true;
-					try {
-						await proveUnlockChallenge();
-						await api('/dms', { method: 'PUT', json: {} });
-						announce(S('Handover armed. Name your trustees below.'));
-						renderDms(body);
-					} catch (e) { announce(e.message); enableBtn.disabled = false; }
-				});
-				cfg.appendChild(el('p', { class: 'vc-auth__hint', text: S('No handover configured. When enabled, missing your check-in starts a veto window; silence past it releases sealed packages to your trustees.') }));
-				cfg.appendChild(enableBtn);
-			} else {
-				cfg.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Schedule') }));
-				var checkinInput = el('input', { class: 'vc-input', id: 'vc-dms-checkin', type: 'number', min: '7', max: '365', value: String(dms.checkin_days || 30) });
-				var warnInput = el('input', { class: 'vc-input', id: 'vc-dms-warn', type: 'text', value: (dms.warn_days || []).join(','), placeholder: '14,7,1' });
-				var vetoInput = el('input', { class: 'vc-input', id: 'vc-dms-veto', type: 'number', min: '0', max: '365', value: String(dms.veto_window_days || 3) });
-				cfg.appendChild(el('div', { class: 'vc-field' }, [
-					el('label', { class: 'vc-label', 'for': 'vc-dms-checkin', text: S('Days between check-ins (7–365)') }), checkinInput
-				]));
-				cfg.appendChild(el('div', { class: 'vc-field' }, [
-					el('label', { class: 'vc-label', 'for': 'vc-dms-warn', text: S('Warn me these many days before (comma list)') }), warnInput
-				]));
-				cfg.appendChild(el('div', { class: 'vc-field' }, [
-					el('label', { class: 'vc-label', 'for': 'vc-dms-veto', text: S('Veto window in days after a missed check-in') }), vetoInput
-				]));
-				var saveBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Save schedule') });
-				saveBtn.addEventListener('click', async function () {
-					saveBtn.disabled = true;
-					try {
-						await proveUnlockChallenge();
-						await api('/dms', { method: 'PUT', json: {
-							checkin_days: parseInt(checkinInput.value, 10),
-							warn_days: warnInput.value,
-							veto_window_days: parseInt(vetoInput.value, 10)
-						} });
-						announce(S('Schedule saved.'));
-						renderDms(body);
-					} catch (e) { announce(e.message); saveBtn.disabled = false; }
-				});
-				cfg.appendChild(saveBtn);
-			}
-			body.appendChild(cfg);
-
-			// ── trustees ────────────────────────────────────────────────
-			if (dms.configured) {
-				body.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Trustees') }));
-				var tList = el('ul', { class: 'vc-list' });
-				var active = (dms.trustees || []).filter(function (t) { return t.state !== 'revoked'; });
-				if (!active.length) {
-					body.appendChild(el('p', { class: 'vc-auth__hint', text: S('No trustees yet. A trustee receives a sealed copy of your vault keys only if the switch releases.') }));
-				}
-				active.forEach(function (t) {
-					var bits = [t.peer_name + ' — ' + t.state];
-					if (t.rekey_required) bits.push(S('re-seal needed (a key rotated)'));
-					var li = el('li', { class: 'vc-list__item' });
-					var row = el('div', { class: 'vc-list__row' }, [el('span', { text: bits.join(' — ') })]);
-					var resealBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Re-seal') });
-					resealBtn.addEventListener('click', function () { dmsSealCeremony(body, t.trustee_uid, t.peer_name); });
-					var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Remove') });
-					removeBtn.addEventListener('click', async function () {
-						removeBtn.disabled = true;
-						try {
-							await proveUnlockChallenge();
-							await api('/dms/trustees/' + encodeURIComponent(t.handover_id), { method: 'DELETE' });
-							announce(S('Trustee removed.'));
-							renderDms(body);
-						} catch (e) { announce(e.message); removeBtn.disabled = false; }
-					});
-					row.appendChild(resealBtn);
-					row.appendChild(removeBtn);
-					li.appendChild(row);
-					tList.appendChild(li);
-				});
-				body.appendChild(tList);
-				var addBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Add trustee') });
-				addBtn.addEventListener('click', function () { dmsSealCeremony(body, null, null); });
-				body.appendChild(addBtn);
-			}
-
-			// ── incoming (trustee view) ──────────────────────────────────
-			var incoming = (dms.incoming || []).filter(function (h) { return h.state !== 'revoked'; });
-			if (incoming.length) {
-				body.appendChild(el('h3', { class: 'vc-dialog__subtitle', text: S('Handovers addressed to you') }));
-				var iList = el('ul', { class: 'vc-list' });
-				incoming.forEach(function (h) {
-					var li = el('li', { class: 'vc-list__item' });
-					var row = el('div', { class: 'vc-list__row' }, [el('span', { text: h.peer_name + ' — ' + h.state })]);
-					if (h.state === 'released' || h.state === 'claimed') {
-						var claimBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: h.state === 'claimed' ? S('Re-download package') : S('Claim handover') });
-						claimBtn.addEventListener('click', function () { dmsClaimFlow(body, h); });
-						row.appendChild(claimBtn);
-					}
-					li.appendChild(row);
-					iList.appendChild(li);
-				});
-				body.appendChild(iList);
-			}
-		}
-
-		/* Seal ceremony: pick trustee → enter recovery key → choose scoped
-		 * collections → client seals {vmk, recovery_key, cks} to the
-		 * trustee's pubkey. The server stores ciphertext only. */
-		function dmsSealCeremony(parentBody, presetUid, presetName) {
-			var trusteePicker = presetUid
-				? null
-				: pickerField('vc-dms-trustee', directorySearch('users'));
-			var recoveryInput = el('input', {
-				class: 'vc-input', id: 'vc-dms-recovery', type: 'password',
-				autocomplete: 'off', autocapitalize: 'characters', spellcheck: 'false'
-			});
-			var scopeBox = el('div', {});
-			var candidates = dmsSoleManagedCollections();
-			var chosen = {};
-			candidates.forEach(function (coll) {
-				var cb = el('input', { type: 'checkbox', id: 'vc-dms-scope-' + coll.id });
-				cb.addEventListener('change', function () { chosen[coll.id] = cb.checked; });
-				scopeBox.appendChild(el('label', { class: 'vc-field', 'for': 'vc-dms-scope-' + coll.id }, [
-					cb, document.createTextNode(' ' + (coll.name || '#' + coll.id))
-				]));
-			});
-			var err = el('p', { class: 'vc-field-error', role: 'alert', hidden: 'hidden' });
-			var parts = [];
-			if (presetUid) {
-				parts.push(el('p', { class: 'vc-auth__hint', text: Sf('Re-seal the package for %s — new keys are sealed to their current public key.', [presetName || presetUid]) }));
-			} else {
-				parts.push(trusteePicker.node);
-			}
-			parts.push(el('div', { class: 'vc-field' }, [
-				el('label', { class: 'vc-label', 'for': 'vc-dms-recovery', text: S('Your recovery key (sealed into the package)') }), recoveryInput
-			]));
-			if (candidates.length) {
-				parts.push(el('p', { class: 'vc-label', text: S('Also hand over collections you manage alone:') }));
-				parts.push(scopeBox);
-			}
-			parts.push(err);
-			var inner = el('div', {}, parts);
-			VC.openDialog({
-				title: S('Seal trustee package'),
-				body: inner,
-				submitLabel: S('Seal and store'),
-				cancelLabel: S('Cancel'),
-				noDirtyGuard: true,
-				onOpen: function () { if (trusteePicker) trusteePicker.init(); },
-				onSubmit: async function () {
-					err.hidden = true;
-					var trustee = presetUid || (trusteePicker && trusteePicker._ids[0]) || '';
-					if (!trustee) {
-						err.textContent = S('Pick a trustee first.');
-						err.hidden = false;
-						return false;
-					}
-					var rk = await CR.normalizeRecoveryKey(recoveryInput.value);
-					if (!rk) {
-						err.textContent = errText('invalid_recovery_key');
-						err.hidden = false;
-						return false;
-					}
-					try {
-						var pubkey = await fetchPubkey(trustee);
-						var cks = {};
-						candidates.forEach(function (coll) { if (chosen[coll.id]) cks[String(coll.id)] = coll.ck; });
-						var sealed = await CR.buildHandoverPackage(
-							{ vmk: state.vmk, recoveryKey: rk, cks: cks }, pubkey);
-						await proveUnlockChallenge();
-						await api('/dms/trustees', { method: 'POST', json: {
-							trustee_uid: trustee,
-							sealed_package: sealed,
-							collections: Object.keys(cks).map(Number)
-						} });
-						announce(S('Trustee package sealed and stored.'));
-						renderDms(parentBody);
-					} catch (e) {
-						err.textContent = e.message;
-						err.hidden = false;
-						return false;
-					}
-				}
-			});
-		}
-
-		/* Trustee claim: unseal the package, then import the owner's item
-		 * ciphertexts into the trustee's own vault (re-encrypted to the
-		 * trustee VMK — personal-zone only, scoped collections skipped
-		 * when their CK is absent). */
-		function dmsClaimFlow(parentBody, handover) {
-			var inner = el('div', {});
-			inner.appendChild(el('p', { class: 'vc-auth__hint', text: Sf('%s released a handover to you. Claiming imports the released items into your own vault, re-encrypted to your key.', [handover.peer_name || handover.owner_uid]) }));
-			VC.openDialog({
-				title: S('Claim handover'),
-				body: inner,
-				submitLabel: S('Claim and import'),
-				cancelLabel: S('Cancel'),
-				noDirtyGuard: true,
-				onSubmit: async function () {
-					var res = await api('/dms/handovers/' + encodeURIComponent(handover.handover_id) + '/claim', { method: 'POST' });
-					var myPub = await myPubkeyBytes();
-					var pkg = await CR.openHandoverPackage(res.sealed_package, myPub, state.secretKey);
-					if (!pkg) fail('decrypt_failed');
-					var fetched = await api('/dms/handovers/' + encodeURIComponent(handover.handover_id) + '/items');
-					var imported = 0, skipped = 0;
-					for (var item of (fetched.items || [])) {
-						var zoneKey = item.collection_id ? pkg.cks[String(item.collection_id)] : pkg.vmk;
-						if (!zoneKey) { skipped++; continue; } // stale CK — owner must re-seal
-						try {
-							var plain = await CR.decryptItem(item.ciphertext, item.wrapped_cek, zoneKey, item.item_id, item.version);
-							var newId = await newItemId();
-							var enc = await CR.encryptItem(plain, state.vmk, newId, 1);
-							await api('/items', { method: 'POST', json: {
-								item_id: newId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek
-							} });
-							imported++;
-						} catch (e) { skipped++; }
-					}
-					announce(Sf('Imported %s item(s) — %s skipped.', [String(imported), String(skipped)]));
-					await loadItems();
-					renderDms(parentBody);
-				}
-			});
-		}
-
 		/* Sidebar tool entries (family chrome) map to the vault dialogs via
 		 * their href sentinel; the in-pane duplicate buttons were removed so
 		 * each action has exactly one owner. */

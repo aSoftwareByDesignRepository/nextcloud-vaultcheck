@@ -27,9 +27,10 @@ function assert(cond, msg) {
 	}
 }
 
-// Isolate the DMS block (comment marker through the sidebar-tools marker).
+// Isolate the DMS block (comment marker through the boot marker — the
+// section sits at top level so completeUnlock can arm the poll).
 const start = SRC.indexOf('VC-19 dead man');
-const end = SRC.indexOf('Sidebar tool entries');
+const end = SRC.indexOf('---------- boot');
 assert(start > 0, 'DMS block marker found in vaultcheck-main.js');
 assert(end > start, 'DMS block ends before sidebar marker');
 const dms = SRC.slice(start, end);
