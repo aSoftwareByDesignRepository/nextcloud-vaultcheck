@@ -145,8 +145,7 @@
 		items: new Map(),
 		selectedId: null, lastRowEl: null,
 		revealed: new Set(),
-		filter: { q: '', folder: '', tag: '', type: '', favorite: false },
-		filterOpen: false,
+		filter: { q: '', folder: '', tag: '', type: '', favorite: false, sort: 'fav' },
 		editorApi: null, draft: null, editingId: null,
 		pendingInit: null, recoveryGroupIndex: 0,
 		totpTimer: null, lockTimer: null, clipboardTimer: null,
@@ -1236,13 +1235,55 @@
 	}
 	function sortedRecords() {
 		var arr = Array.from(state.items.values());
+		var mode = state.filter.sort || 'fav';
+		function titleOf(rec) {
+			var p = plainOf(rec) || {};
+			return String(p.title || rec.itemId || '');
+		}
+		function stampOf(rec) {
+			return Date.parse(rec.updatedAt || rec.createdAt || '') || 0;
+		}
 		arr.sort(function (a, b) {
 			var pa = plainOf(a) || {};
 			var pb = plainOf(b) || {};
-			if (!!pa.favorite !== !!pb.favorite) return pa.favorite ? -1 : 1;
-			return String(pa.title || a.itemId).localeCompare(String(pb.title || b.itemId), locale);
+			var c = 0;
+			if (mode === 'titleDesc') c = titleOf(b).localeCompare(titleOf(a), locale);
+			else if (mode === 'newest') c = stampOf(b) - stampOf(a);
+			else if (mode === 'oldest') c = stampOf(a) - stampOf(b);
+			else if (mode === 'titleAsc') c = titleOf(a).localeCompare(titleOf(b), locale);
+			else {
+				if (!!pa.favorite !== !!pb.favorite) return pa.favorite ? -1 : 1;
+				c = titleOf(a).localeCompare(titleOf(b), locale);
+			}
+			return c || titleOf(a).localeCompare(titleOf(b), locale);
 		});
 		return arr;
+	}
+	/* Split text into nodes with case-insensitive search hits wrapped in
+	   <mark> — the match is visible in the row, not just implied. */
+	function highlightMatch(text, q) {
+		var s = String(text == null ? '' : text);
+		if (!q) return [document.createTextNode(s)];
+		var out = [];
+		var hay = s.toLowerCase();
+		var needle = String(q).toLowerCase();
+		var pos = 0;
+		for (;;) {
+			var hit = hay.indexOf(needle, pos);
+			if (hit < 0) break;
+			if (hit > pos) out.push(document.createTextNode(s.slice(pos, hit)));
+			out.push(el('mark', { class: 'vc-match', text: s.slice(hit, hit + needle.length) }));
+			pos = hit + needle.length;
+		}
+		if (pos < s.length) out.push(document.createTextNode(s.slice(pos)));
+		return out.length ? out : [document.createTextNode(s)];
+	}
+	function rowIcon(type) {
+		var key = ['login', 'note', 'card', 'identity', 'sshkey', 'env'].indexOf(type) >= 0 ? type : 'login';
+		var wrap = el('span', { class: 'vc-item-row__icon', 'aria-hidden': 'true' });
+		var tpl = document.querySelector('template[data-vc-icon="' + key + '"]');
+		if (tpl && tpl.content) wrap.appendChild(tpl.content.cloneNode(true));
+		return wrap;
 	}
 	function rebuildSelect(selectEl, currentValue, entries) {
 		if (!selectEl) return '';
@@ -1275,6 +1316,10 @@
 		Array.from(tags).sort(function (a, b) { return a.localeCompare(b, locale); })
 			.forEach(function (t) { tagEntries.push({ value: t, label: t }); });
 		state.filter.tag = rebuildSelect($('vc-filter-tag'), state.filter.tag, tagEntries);
+		var folderField = $('vc-filter-folder-field');
+		if (folderField) folderField.hidden = folderEntries.length <= 1;
+		var tagField = $('vc-filter-tag-field');
+		if (tagField) tagField.hidden = tagEntries.length <= 1;
 	}
 	function renderList() {
 		var list = $('vc-item-list');
@@ -1284,27 +1329,31 @@
 		while (list.firstChild) list.removeChild(list.firstChild);
 		var all = sortedRecords();
 		var visible = all.filter(matchesFilter);
-		if (countEl) countEl.textContent = N('%n item', visible.length);
+		if (countEl) countEl.textContent = currentFilterHasValues()
+			? Sf('%1$s of %2$s items', [fmtNum(visible.length), fmtNum(all.length)])
+			: N('%n item', visible.length);
 		function appendRow(rec) {
 			var p = plainOf(rec);
 			var title = p ? String(p.title || '') : errText('decrypt_failed');
 			var collOfRec = rec.collectionId ? state.collections.get(rec.collectionId) : null;
 			var sub = p
 				? [typeLabel(p.type || 'login'), p.username || '', p.folder || '',
+					(p.tags || []).map(function (tg) { return '#' + tg; }).join(' '),
 					collOfRec ? (collOfRec.name || S('Shared collection')) : ''].filter(Boolean).join(' · ')
 				: errText('decrypt_failed');
+			var q = state.filter.q || '';
 			var label = el('span', { class: 'vc-item-row__main' }, [
-				el('span', { class: 'vc-item-row__title', text: title }),
-				el('span', { class: 'vc-item-row__sub', text: sub })
+				el('span', { class: 'vc-item-row__title' }, highlightMatch(title, q)),
+				el('span', { class: 'vc-item-row__sub' }, highlightMatch(sub, q))
 			]);
-			var children = [label];
+			var children = [rowIcon(p ? (p.type || 'login') : ''), label];
 			if (rec.untrusted) {
 				children.push(el('span', { class: 'vc-badge vc-badge--neutral' }, [
 					el('span', { class: 'vc-badge__label', text: S('Via link') })
 				]));
 			}
 			if (p && p.favorite) {
-				children.push(el('span', { class: 'vc-item-row__fav', 'aria-label': S('Favorite'), text: '★' }));
+				children.push(el('span', { class: 'vc-item-row__fav', role: 'img', 'aria-label': S('Favorite'), text: '★' }));
 			}
 			var btn = el('button', {
 				type: 'button',
@@ -1346,12 +1395,19 @@
 				$('vc-empty-text').textContent = isEmptyVault
 					? S('Add your first item to get started.')
 					: S('No items match your filters. Clear the filters or add a new item.');
+				// One primary exit, always the way out: first run adds an
+				// item; a filtered-out list clears the filters (the old
+				// always-"Add item" button was a dead end here).
+				var emptyBtn = $('vc-empty-add');
+				if (emptyBtn) emptyBtn.textContent = isEmptyVault ? S('Add item') : S('Clear filters');
 			}
 		}
-		// Recipe A (§3.6b): the panel is toggled by the page-header Filter
-		// button and hidden by default — an always-open card in the narrow
-		// list pane pushed the items below the fold. An empty vault has
-		// nothing to filter, so the panel (and its toggle) stays away.
+		var pillsWrap = $('vc-type-pills');
+		if (pillsWrap) pillsWrap.hidden = state.items.size === 0;
+		// Recipe A (§3.6b): panel is always visible when there is anything
+		// to filter (owner 2026-12-15: hidden behind a toggle read as
+		// "no filters"). Compact fields + collapsed folder/tag when empty
+		// keep the always-open cost near zero.
 		syncFilterPanel();
 		renderFilterSummary();
 		var detailPane = $('vc-detail');
@@ -3247,9 +3303,6 @@
 			// where "New item" matters most (no dead ends).
 			defs.push({ id: 'vc-page-new', label: S('New item'), primary: true, onClick: function () { openNewItem(); } });
 		}
-		if (unlocked && state.items.size > 0) {
-			defs.push({ id: 'vc-page-filter', label: S('Filter'), onClick: function () { toggleFilterPanel(); } });
-		}
 		if (unlocked) {
 			defs.push({ id: 'vc-page-lock', label: S('Lock vault'), onClick: function () { lockVault('manual'); } });
 		}
@@ -3257,20 +3310,25 @@
 		syncFilterPanel();
 	}
 
-	/* ---------- filter panel toggle + active-filter summary (Recipe A) ---------- */
+	/* ---------- filter panel + type pills + summary (Recipes A+B) ---------- */
+	var typePills = null;
+	function setTypeFilter(value) {
+		var val = value || '';
+		state.filter.type = val;
+		if (typePills) typePills.select(val);
+		if (state.vmk) renderList();
+	}
 	function syncFilterPanel() {
 		var panel = $('vc-filter-panel');
-		var show = !!state.filterOpen && !(state.items.size === 0 && !currentFilterHasValues());
+		var show = state.items.size > 0 || currentFilterHasValues();
 		if (panel) panel.hidden = !show;
-		var btn = $('vc-page-filter');
-		if (btn) {
-			btn.setAttribute('aria-expanded', show ? 'true' : 'false');
-			btn.classList.toggle('is-active', currentFilterHasValues());
-		}
+		var clearBtn = $('vc-filter-clear');
+		if (clearBtn) clearBtn.hidden = !currentFilterHasValues();
 	}
-	function toggleFilterPanel() {
-		state.filterOpen = !state.filterOpen;
-		syncFilterPanel();
+	function syncSearchClearBtn() {
+		var btn = $('vc-filter-q-clear');
+		var q = $('vc-filter-q');
+		if (btn && q) btn.hidden = !q.value;
 	}
 	function renderFilterSummary() {
 		var box = $('vc-filter-summary');
@@ -3307,7 +3365,7 @@
 			state.filter.q = '';
 			renderList();
 		}));
-		if (f.type) chips.push(chip(S('Type'), selectText('vc-filter-type', f.type), function () { clearSelect('vc-filter-type', 'type'); }));
+		if (f.type) chips.push(chip(S('Type'), typeLabel(f.type), function () { setTypeFilter(''); }));
 		if (f.folder) chips.push(chip(S('Folder'), selectText('vc-filter-folder', f.folder), function () { clearSelect('vc-filter-folder', 'folder'); }));
 		if (f.tag) chips.push(chip(S('Tag'), selectText('vc-filter-tag', f.tag), function () { clearSelect('vc-filter-tag', 'tag'); }));
 		if (f.favorite) chips.push(chip(S('Favorites only'), '', function () {
@@ -3341,6 +3399,12 @@
 		if (empty) empty.hidden = true;
 		var summary = $('vc-filter-summary');
 		if (summary) { summary.hidden = true; summary.innerHTML = ''; }
+		var sortSel = $('vc-filter-sort');
+		if (sortSel) sortSel.value = 'fav';
+		syncSearchClearBtn();
+		if (typePills) typePills.select('');
+		var emptyBtn = $('vc-empty-add');
+		if (emptyBtn) emptyBtn.textContent = S('Add item');
 		renderDetailPlaceholder();
 	}
 	function lockVault(reason) {
@@ -3356,8 +3420,7 @@
 		if (state.dmsTimer) { clearInterval(state.dmsTimer); state.dmsTimer = null; }
 		wipeKeys();
 		clearUnlockedDom();
-		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false };
-		state.filterOpen = false;
+		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false, sort: 'fav' };
 		refreshFilterOptions();
 		var passForm = $('vc-unlock-form');
 		var recForm = $('vc-unlock-recovery-form');
@@ -3679,18 +3742,22 @@
 	/* ---------- filter wiring (VC-16) ---------- */
 	function readFilterControls() {
 		state.filter.q = ($('vc-filter-q').value || '').trim();
-		state.filter.type = $('vc-filter-type').value || '';
 		state.filter.folder = $('vc-filter-folder').value || '';
 		state.filter.tag = $('vc-filter-tag').value || '';
 		state.filter.favorite = !!$('vc-filter-favorite').checked;
+		var sortSel = $('vc-filter-sort');
+		if (sortSel) state.filter.sort = sortSel.value || 'fav';
 	}
 	function clearFilterControls() {
 		$('vc-filter-q').value = '';
-		$('vc-filter-type').value = '';
 		$('vc-filter-folder').value = '';
 		$('vc-filter-tag').value = '';
 		$('vc-filter-favorite').checked = false;
-		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false };
+		var sortSel = $('vc-filter-sort');
+		if (sortSel) sortSel.value = 'fav';
+		syncSearchClearBtn();
+		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false, sort: 'fav' };
+		if (typePills) typePills.select('');
 		refreshFilterOptions();
 	}
 
@@ -4457,20 +4524,47 @@
 		}
 		var searchDebounce = null;
 		$('vc-filter-q').addEventListener('input', function () {
+			syncSearchClearBtn();
 			if (searchDebounce) clearTimeout(searchDebounce);
 			searchDebounce = setTimeout(function () {
 				state.filter.q = ($('vc-filter-q').value || '').trim();
 				renderList();
-			}, 300);
+			}, 150);
 		});
-		['vc-filter-type', 'vc-filter-folder', 'vc-filter-tag', 'vc-filter-favorite'].forEach(function (id) {
+		var searchClearBtn = $('vc-filter-q-clear');
+		if (searchClearBtn) searchClearBtn.addEventListener('click', function () {
+			var q = $('vc-filter-q');
+			if (q) { q.value = ''; q.focus(); }
+			syncSearchClearBtn();
+			state.filter.q = '';
+			renderList();
+		});
+		// Recipe B type pills via the shared pack (roving tabindex + arrows).
+		var typeBar = $('vc-filter-type-bar');
+		if (typeBar && window.CheckViewComponents && window.CheckViewComponents.pillGroup) {
+			typePills = window.CheckViewComponents.pillGroup(typeBar, function (v) {
+				if (state.filter.type !== v) {
+					state.filter.type = v;
+					if (state.vmk) renderList();
+				}
+			});
+		} else if (typeBar) {
+			typeBar.addEventListener('click', function (ev) {
+				var b = ev.target.closest ? ev.target.closest('button[data-value]') : null;
+				if (b) setTypeFilter(b.dataset.value);
+			});
+		}
+		['vc-filter-sort', 'vc-filter-folder', 'vc-filter-tag', 'vc-filter-favorite'].forEach(function (id) {
 			var node = $(id);
 			if (node) node.addEventListener('change', function () {
 				readFilterControls();
 				renderList();
 			});
 		});
-		$('vc-empty-add').addEventListener('click', function () { openNewItem(); });
+		$('vc-empty-add').addEventListener('click', function () {
+			if (state.items.size > 0) { clearFilterControls(); renderList(); }
+			else openNewItem();
+		});
 		/* Sidebar tool entries (family chrome) map to the vault dialogs via
 		 * their href sentinel; the in-pane duplicate buttons were removed so
 		 * each action has exactly one owner. */
@@ -4506,6 +4600,15 @@
 		});
 		document.addEventListener('keydown', function (ev) {
 			onActivity();
+			var tag = (document.activeElement && document.activeElement.tagName) || '';
+			var typing = /^(INPUT|TEXTAREA|SELECT)$/.test(tag)
+				|| (document.activeElement && document.activeElement.isContentEditable);
+			if (ev.key === '/' && !typing && state.vmk
+				&& !document.querySelector('dialog[open]')) {
+				ev.preventDefault();
+				var q = $('vc-filter-q');
+				if (q) q.focus();
+			}
 			if (ev.key === 'Escape' && state.selectedId
 				&& !document.querySelector('dialog[open]')) {
 				closeDetail(true);

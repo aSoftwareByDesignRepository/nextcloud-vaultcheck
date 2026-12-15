@@ -194,6 +194,7 @@
 }
 
 .vc-list-head__count {
+	font-weight: 600;
 	color: var(--vc-muted-on-tint);
 	font-variant-numeric: var(--vc-tab-num);
 }
@@ -205,10 +206,91 @@
 	padding: 0 0 var(--vc-space-3);
 }
 
-/* Page-header Filter toggle: active-facet state (Recipe A). */
-#vc-page-filter.is-active {
-	border-color: var(--vc-primary);
+/* Overview filter panel (pass-24): Recipe A always visible, compact.
+   Search owns the wide first track; sort/folder/tag share the rest;
+   favorites is the auto tail. Folder/tag fields hide (hidden attr)
+   when there is nothing to choose. */
+#vc-vault .vc-filter-panel {
+	margin-block-end: var(--vc-space-5);
+}
+#app-content.vc-app .vc-filter-grid--overview {
+	grid-template-columns: 1fr;
+}
+@media (min-width: 768px) {
+	#app-content.vc-app .vc-filter-grid--overview {
+		grid-template-columns: minmax(16rem, 2fr) minmax(10rem, 1fr) minmax(10rem, 1fr);
+	}
+}
+@media (min-width: 1024px) {
+	#app-content.vc-app .vc-filter-grid--overview {
+		grid-template-columns: minmax(18rem, 2.4fr) repeat(3, minmax(10rem, 1fr)) auto;
+	}
+}
+.vc-filter-field[hidden],
+.vc-quick-filters[hidden],
+.vc-filter-search-clear[hidden] {
+	display: none !important;
+}
+.vc-filter-field--search .vc-input {
+	min-height: var(--vc-touch-lg, 48px);
+}
+.vc-filter-search-clear {
+	flex: 0 0 auto;
+	min-width: var(--vc-touch);
+	min-height: var(--vc-touch-lg, 48px);
+	margin-inline-start: var(--vc-space-2);
+	padding-inline: var(--vc-space-3);
+}
+.vc-item-row__icon {
+	flex: 0 0 auto;
+	width: var(--vc-touch);
+	height: var(--vc-touch);
+	display: grid;
+	place-items: center;
+	border-radius: var(--vc-radius-md);
 	background: var(--vc-bg-soft);
+	color: var(--vc-primary);
+}
+.vc-item-row__icon svg {
+	width: var(--vc-space-5);
+	height: var(--vc-space-5);
+	display: block;
+}
+.vc-match {
+	background: var(--vc-tint-info);
+	color: inherit;
+	font-weight: 700;
+	text-decoration: underline;
+	text-decoration-color: var(--vc-primary);
+	text-underline-offset: 2px;
+	border-radius: var(--vc-radius-sm);
+}
+/* Search control: pack stacks controls vertically — the clear button
+   must sit inline beside the input instead. Native search-cancel is
+   hidden so there is exactly one ×, ours, 48px tall. */
+#app-content.vc-app .vc-filter-field--search .vc-filter-field__control {
+	flex-direction: row;
+	align-items: stretch;
+}
+#app-content.vc-app .vc-filter-field--search .vc-input {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+.vc-filter-field--search input[type='search']::-webkit-search-cancel-button {
+	display: none;
+}
+/* Active type pill must read as selected at a glance (pack tint alone
+   was invisible against the card). Same language as selected rows. */
+#vc-type-pills .vc-filter[aria-pressed='true'] {
+	background: var(--vc-bg-soft);
+	border-color: var(--vc-primary);
+	color: var(--vc-text);
+	font-weight: 700;
+}
+/* NC core #app-content button specificity was shrinking rows to their
+   content instead of the list-pane width. */
+#vc-item-list .vc-item-row {
+	width: 100%;
 }
 
 /* ---------- item rows ---------- */
@@ -563,6 +645,9 @@
 
 	.vc-item-row.is-selected {
 		outline: 2px solid Highlight;
+	}
+	.vc-match {
+		outline: 1px solid Highlight;
 	}
 
 	.vc-recovery__group.is-requested {

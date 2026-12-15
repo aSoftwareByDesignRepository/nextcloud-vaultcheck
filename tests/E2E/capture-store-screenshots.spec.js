@@ -103,9 +103,7 @@ test.describe('App Store screenshots', () => {
 		await expect(page.locator('#vc-vault')).toBeVisible()
 		await expect(page.getByRole('button', { name: L.lock })).toBeVisible()
 		await expect(page.locator('#vc-item-list [data-vc-id], #vc-item-list .vc-item-row').first()).toBeVisible({ timeout: 20_000 })
-		// The filter panel is closed by default (Recipe A) — open it so
-		// the shot shows the full-width panel above the list.
-		await page.getByRole('button', { name: 'Filter', exact: true }).click()
+		// Pass-24: the filter panel is visible by default above the list.
 		await expect(page.locator('#vc-filter-panel')).toBeVisible()
 		await page.locator('#vc-item-list').scrollIntoViewIfNeeded()
 		await page.waitForTimeout(800)

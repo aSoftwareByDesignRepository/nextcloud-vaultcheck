@@ -86,6 +86,8 @@ require __DIR__ . '/common/page-start.php';
 		'Lock vault', 'My Vault', 'Search items', 'Search by title, username, tag or folder',
 		'Folder', 'All folders', 'No folder', 'Tag',
 		'All tags', 'Type', 'All types', 'Favorites only',
+		'Sort by', 'Favorites first', 'Name (A to Z)', 'Name (Z to A)', 'Newest first', 'Oldest first',
+		'Clear search', 'Clear filters', '%1$s of %2$s items',
 		'Apply', 'Clear', 'Filter', 'No items found', 'No items match your filters. Clear the filters or add a new item.',
 		'Your vault is empty.', 'Add your first item to get started.', 'New item', 'Add item',
 		'Login', 'Secure note', 'Card', 'Identity',
@@ -480,30 +482,30 @@ $vcStringsJson = json_encode(
 			</header>
 			<div class="vc-filter-panel__body">
 				<form class="vc-filter-panel__form" id="vc-filter-form" role="search" aria-label="<?php p($l->t('Filter')); ?>" novalidate>
-					<div class="vc-filter-grid vc-filter-grid--search">
-						<div class="vc-filter-field">
+					<div class="vc-filter-grid vc-filter-grid--overview">
+						<div class="vc-filter-field vc-filter-field--search">
 							<label class="vc-filter-field__label" for="vc-filter-q"><?php p($l->t('Search items')); ?></label>
 							<div class="vc-filter-field__control">
 								<input class="vc-input" id="vc-filter-q" name="q" type="search"
 									placeholder="<?php p($l->t('Search by title, username, tag or folder')); ?>"
 									autocomplete="off" />
+								<button type="button" class="vc-btn vc-btn--secondary vc-filter-search-clear" id="vc-filter-q-clear"
+									aria-label="<?php p($l->t('Clear search')); ?>" hidden>&times;</button>
 							</div>
 						</div>
 						<div class="vc-filter-field">
-							<label class="vc-filter-field__label" for="vc-filter-type"><?php p($l->t('Type')); ?></label>
+							<label class="vc-filter-field__label" for="vc-filter-sort"><?php p($l->t('Sort by')); ?></label>
 							<div class="vc-filter-field__control">
-								<select class="vc-select" id="vc-filter-type" name="type">
-									<option value=""><?php p($l->t('All types')); ?></option>
-									<option value="login"><?php p($l->t('Login')); ?></option>
-									<option value="note"><?php p($l->t('Secure note')); ?></option>
-									<option value="card"><?php p($l->t('Card')); ?></option>
-									<option value="identity"><?php p($l->t('Identity')); ?></option>
-									<option value="sshkey"><?php p($l->t('SSH key')); ?></option>
-									<option value="env"><?php p($l->t('Environment variables')); ?></option>
+								<select class="vc-select" id="vc-filter-sort" name="sort">
+									<option value="fav" selected><?php p($l->t('Favorites first')); ?></option>
+									<option value="titleAsc"><?php p($l->t('Name (A to Z)')); ?></option>
+									<option value="titleDesc"><?php p($l->t('Name (Z to A)')); ?></option>
+									<option value="newest"><?php p($l->t('Newest first')); ?></option>
+									<option value="oldest"><?php p($l->t('Oldest first')); ?></option>
 								</select>
 							</div>
 						</div>
-						<div class="vc-filter-field">
+						<div class="vc-filter-field" id="vc-filter-folder-field">
 							<label class="vc-filter-field__label" for="vc-filter-folder"><?php p($l->t('Folder')); ?></label>
 							<div class="vc-filter-field__control">
 								<select class="vc-select" id="vc-filter-folder" name="folder">
@@ -511,7 +513,7 @@ $vcStringsJson = json_encode(
 								</select>
 							</div>
 						</div>
-						<div class="vc-filter-field">
+						<div class="vc-filter-field" id="vc-filter-tag-field">
 							<label class="vc-filter-field__label" for="vc-filter-tag"><?php p($l->t('Tag')); ?></label>
 							<div class="vc-filter-field__control">
 								<select class="vc-select" id="vc-filter-tag" name="tag">
@@ -530,10 +532,7 @@ $vcStringsJson = json_encode(
 						</div>
 					</div>
 					<div class="vc-filter-panel__actions">
-						<button type="submit" class="vc-btn vc-btn--primary" id="vc-filter-apply">
-							<?php p($l->t('Apply')); ?>
-						</button>
-						<button type="reset" class="vc-btn vc-btn--secondary" data-filter-clear id="vc-filter-clear">
+						<button type="button" class="vc-btn vc-btn--secondary" id="vc-filter-clear" hidden>
 							<?php p($l->t('Clear')); ?>
 						</button>
 					</div>
@@ -541,11 +540,24 @@ $vcStringsJson = json_encode(
 			</div>
 		</section>
 
+		<!-- Recipe B (§3.6c): type quick pills, own labeled bar below the panel -->
+		<div class="vc-quick-filters" id="vc-type-pills">
+			<span class="vc-quick-filters__label" id="vc-type-pills-label"><?php p($l->t('Type')); ?></span>
+			<div class="vc-filter-bar" id="vc-filter-type-bar" role="radiogroup" aria-labelledby="vc-type-pills-label">
+				<button type="button" class="vc-filter" data-value="" aria-pressed="true"><?php p($l->t('All types')); ?></button>
+				<button type="button" class="vc-filter" data-value="login" aria-pressed="false"><?php p($l->t('Logins')); ?></button>
+				<button type="button" class="vc-filter" data-value="note" aria-pressed="false"><?php p($l->t('Secure notes')); ?></button>
+				<button type="button" class="vc-filter" data-value="card" aria-pressed="false"><?php p($l->t('Cards')); ?></button>
+				<button type="button" class="vc-filter" data-value="identity" aria-pressed="false"><?php p($l->t('Identities')); ?></button>
+				<button type="button" class="vc-filter" data-value="sshkey" aria-pressed="false"><?php p($l->t('SSH keys')); ?></button>
+				<button type="button" class="vc-filter" data-value="env" aria-pressed="false"><?php p($l->t('Environment')); ?></button>
+			</div>
+		</div>
 		<div class="vc-workspace">
 			<div class="vc-list-pane">
 				<div class="vc-list-head">
 					<h2 class="vc-sr-only" id="vc-list-title"><?php p($l->t('My Vault')); ?></h2>
-					<span class="vc-list-head__count" id="vc-list-count"></span>
+					<span class="vc-list-head__count" id="vc-list-count" aria-live="polite"></span>
 					<span class="vc-badge vc-badge--neutral" id="vc-lock-badge" hidden>
 						<span class="vc-badge__label"><?php p($l->t('Vault locked. Unlock to continue.')); ?></span>
 					</span>

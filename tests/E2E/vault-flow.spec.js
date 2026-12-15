@@ -93,14 +93,19 @@ test.describe.serial('vault lifecycle', () => {
 
 	test('client-side search filter (VC-16)', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
-		// Recipe A: panel hidden until the page-header Filter toggle opens it.
-		await expect(page.locator('#vc-filter-panel')).toBeHidden()
-		await page.getByRole('button', { name: 'Filter', exact: true }).click()
+		// Pass-24 (owner): Recipe A panel + search are visible by default —
+		// no toggle hunt. Filtering is live; there is no Apply step.
 		await expect(page.locator('#vc-filter-panel')).toBeVisible()
-		await page.getByLabel('Search items').fill('edited')
+		await expect(page.getByLabel('Search items', { exact: true })).toBeVisible()
+		await page.getByLabel('Search items', { exact: true }).fill('edited')
 		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
-		await page.getByLabel('Search items').fill('no-such-item-zzz')
+		await page.getByLabel('Search items', { exact: true }).fill('no-such-item-zzz')
 		await expect(page.getByText('No items match your filters. Clear the filters or add a new item.')).toBeVisible()
+		// The empty state's one primary exit now clears the filters
+		// (was always "Add item" — a dead end when filtering).
+		await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await page.getByLabel('Search items', { exact: true }).fill('edited')
 		await page.getByRole('button', { name: 'Clear', exact: true }).click()
 		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
 	})
@@ -128,5 +133,55 @@ test.describe.serial('vault lifecycle', () => {
 		await expect(page.getByRole('dialog', { name: 'Delete this item?' })).toBeVisible()
 		await page.getByRole('button', { name: 'Delete item' }).click()
 		await expect(page.getByText('Your vault is empty.')).toBeVisible()
+	})
+
+	test('overview: sort select, type pills, search highlight + shortcut (pass-24)', async ({ page }) => {
+		await unlockWithPassphrase(page, passphrase)
+		async function addLogin(title, username) {
+			await page.getByRole('button', { name: 'New item', exact: true }).click()
+			await page.getByRole('button', { name: 'Login', exact: true }).click()
+			const dialog = page.getByRole('dialog', { name: 'New item' })
+			await expect(dialog).toBeVisible()
+			await dialog.getByLabel('Title').fill(title)
+			await dialog.getByLabel('Username').fill(username)
+			await dialog.getByRole('button', { name: 'Generate password' }).click()
+			await dialog.getByRole('button', { name: 'Save item' }).click()
+			await expect(page.getByRole('heading', { name: title })).toBeVisible()
+		}
+		await addLogin('Zebra Bank', 'zoe@bank.example')
+		await addLogin('Aardvark Mail', 'alice@mail.example')
+		const rows = page.locator('#vc-item-list .vc-item-row')
+		// Default sort (favorites, then name): Aardvark before Zebra.
+		await expect(rows).toHaveCount(2)
+		await expect(rows.first()).toContainText('Aardvark Mail')
+		await expect(rows.last()).toContainText('Zebra Bank')
+		await expect(page.locator('#vc-list-count')).toContainText('2 items')
+		// Sort select flips the order live.
+		await page.getByLabel('Sort by').selectOption('titleDesc')
+		await expect(rows.first()).toContainText('Zebra Bank')
+		await page.getByLabel('Sort by').selectOption('titleAsc')
+		await expect(rows.first()).toContainText('Aardvark Mail')
+		await page.getByLabel('Sort by').selectOption('newest')
+		await expect(rows).toHaveCount(2)
+		await page.getByLabel('Sort by').selectOption('fav')
+		// Type pills (Recipe B): a type with no items empties the list,
+		// the count says "0 of 2", and Clear filters is the way back.
+		await page.getByRole('button', { name: 'Secure notes', exact: true }).click()
+		await expect(page.locator('#vc-list-count')).toContainText('0 of 2 items')
+		await expect(page.getByText('No items match your filters. Clear the filters or add a new item.')).toBeVisible()
+		await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+		await expect(rows).toHaveCount(2)
+		// Live search highlights the match in the row and counts results.
+		await page.getByLabel('Search items', { exact: true }).fill('aardvark')
+		await expect(rows).toHaveCount(1)
+		await expect(page.locator('#vc-list-count')).toContainText('1 of 2 items')
+		await expect(page.locator('#vc-item-list mark.vc-match')).toContainText('Aardvark')
+		// The × clears the search without a dialog or page reload.
+		await page.getByRole('button', { name: 'Clear search' }).click()
+		await expect(rows).toHaveCount(2)
+		// '/' anywhere (outside a field) focuses search.
+		await page.locator('#vc-list-count').click()
+		await page.keyboard.press('/')
+		await expect(page.getByLabel('Search items', { exact: true })).toBeFocused()
 	})
 })

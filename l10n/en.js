@@ -247,6 +247,7 @@
 	"Enter the 32-character recovery key you saved when creating your vault." : "Enter the 32-character recovery key you saved when creating your vault.",
 	"Enter the secret below. It is encrypted on this device before it is sent — the server never sees it." : "Enter the secret below. It is encrypted on this device before it is sent — the server never sees it.",
 	"Enter your vault passphrase to unlock your items." : "Enter your vault passphrase to unlock your items.",
+	"Environment" : "Environment",
 	"Environment variables" : "Environment variables",
 	"Expired or invalid" : "Expired or invalid",
 	"Expires" : "Expires",

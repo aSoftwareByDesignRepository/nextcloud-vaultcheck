@@ -247,6 +247,7 @@
 	"Enter the 32-character recovery key you saved when creating your vault." : "Geben Sie den 32-stelligen Wiederherstellungs-Schlüssel ein, den Sie bei der Erstellung Ihres Tresors gespeichert haben.",
 	"Enter the secret below. It is encrypted on this device before it is sent — the server never sees it." : "Gib das Geheimnis unten ein. Es wird auf diesem Gerät verschlüsselt, bevor es gesendet wird — der Server sieht es nie.",
 	"Enter your vault passphrase to unlock your items." : "Geben Sie Ihre Tresor-Passphrase ein, um Ihre Einträge zu entsperren.",
+	"Environment" : "Umgebung",
 	"Environment variables" : "Umgebungsvariablen",
 	"Expired or invalid" : "Abgelaufen oder ungültig",
 	"Expires" : "Läuft ab",
