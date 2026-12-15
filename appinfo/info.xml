@@ -8,6 +8,7 @@
 	<name>VaultCheck</name>
 	<name lang="de">VaultCheck</name>
 	<summary>Zero-knowledge credential vault: client-side encrypted passwords, TOTP and notes</summary>
+	<summary lang="pt">Cofre de credenciais com conhecimento zero: palavras-passe cifradas no cliente, TOTP e notas.</summary>
 	<summary lang="fr">Coffre d’identifiants zéro connaissance : mots de passe, TOTP et notes chiffrés côté client.</summary>
 	<summary lang="da">Nul videns boks til logins med klientkrypterede adgangskoder, TOTP koder og noter</summary>
 	<summary lang="de">Zero-Knowledge-Tresor für Zugangsdaten mit clientseitig verschlüsselten Passwörtern, TOTP-Codes und Notizen</summary>
@@ -38,6 +39,24 @@ VaultCheck stores credentials (logins, TOTP secrets, secure notes) as **client-s
 ## Requirements
 
 - Nextcloud 32–35 · PHP 8.2–8.5 with the sodium extension
+	]]></description>
+	<description lang="pt"><![CDATA[
+# VaultCheck: cofre de credenciais de conhecimento zero para Nextcloud
+
+O VaultCheck guarda credenciais (dados de acesso, segredos TOTP e notas seguras) apenas como **texto cifrado do lado do cliente**. O servidor nunca vê uma chave mestra, uma frase-passe ou um item em texto claro.
+
+**Aplicação web AGPL gratuita.** A cifragem do lado do cliente corre com libsodium (Argon2id mais XChaCha20-Poly1305). O servidor guarda envelopes de chave do cofre, itens e um registo de auditoria com pepper. Nunca guarda nada que permita derivar a chave mestra do cofre.
+
+## Destaques
+
+- Cofre pessoal de verdadeiro conhecimento zero: frase-passe mais chave mestra embrulhada na chave de recuperação
+- Modo de bloqueio com desbloqueio verificado por prova (desafio de nonce selado)
+- Sincronização idempotente de itens com cursores assinados por HMAC e versões CAS
+- Registo de auditoria com pepper e salt (retenção de 90 dias), sem nunca registar conteúdo
+
+## Requisitos
+
+- Nextcloud 32–35 · PHP 8.2–8.5 com a extensão sodium
 	]]></description>
 	<description lang="fr"><![CDATA[
 # VaultCheck : coffre d’identifiants zéro connaissance pour Nextcloud
