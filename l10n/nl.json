@@ -832,6 +832,13 @@
 		"warn_days must not be empty": "warn_days mag niet leeg zijn",
 		"wrapped_cek is required when moving zones": "wrapped_cek is vereist bij het wisselen van zone",
 		"wraps and item_wraps objects are required": "de objecten wraps en item_wraps zijn vereist",
-		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "“%s” is via een aanvraaglink binnengekomen. Het blijft gemarkeerd als via link ontvangen totdat je het vertrouwt."
+		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "“%s” is via een aanvraaglink binnengekomen. Het blijft gemarkeerd als via link ontvangen totdat je het vertrouwt.",
+		"Shared items need a licence seat": "Gedeelde items vereisen een licentieplek",
+		"Shared items hidden": "Gedeelde items verborgen",
+		"Shared items stay visible until %s — afterwards they are hidden.": "Gedeelde items blijven zichtbaar tot %s — daarna worden ze verborgen.",
+		"%s shared item(s) are withheld — a licence seat restores them.": "%s gedeelde item(s) worden ingehouden — een licentieplek herstelt ze.",
+		"Open licence page": "Licentiepagina openen",
+		"A VaultCheck licence seat is required to use shared items.": "Een VaultCheck-licentieplek is vereist om gedeelde items te gebruiken.",
+		"A licence seat is required for shared items.": "Een licentieplek is vereist voor gedeelde items."
 	}
 }

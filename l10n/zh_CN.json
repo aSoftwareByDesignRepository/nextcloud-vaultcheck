@@ -825,6 +825,13 @@
 		"warn_days must not be empty": "warn_days 不能为空",
 		"wrapped_cek is required when moving zones": "跨区移动时需要 wrapped_cek",
 		"wraps and item_wraps objects are required": "需要 wraps 和 item_wraps 对象",
-		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "“%s”通过请求链接到达。在您将其标记为可信之前，它将保持标记为通过链接接收。"
+		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "“%s”通过请求链接到达。在您将其标记为可信之前，它将保持标记为通过链接接收。",
+		"Shared items need a licence seat": "共享条目需要许可席位",
+		"Shared items hidden": "已隐藏共享条目",
+		"Shared items stay visible until %s — afterwards they are hidden.": "共享条目在 %s 前保持可见 — 之后将被隐藏。",
+		"%s shared item(s) are withheld — a licence seat restores them.": "%s 个共享条目被保留 — 许可席位可恢复它们。",
+		"Open licence page": "打开许可页面",
+		"A VaultCheck licence seat is required to use shared items.": "使用共享条目需要 VaultCheck 许可席位。",
+		"A licence seat is required for shared items.": "共享条目需要许可席位。"
 	}
 }

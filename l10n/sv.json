@@ -832,6 +832,13 @@
 		"warn_days must not be empty": "warn_days får inte vara tom",
 		"wrapped_cek is required when moving zones": "wrapped_cek krävs vid zonbyte",
 		"wraps and item_wraps objects are required": "objekten wraps och item_wraps krävs",
-		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "”%s” kom via en begäranslänk. Det förblir markerat som mottaget via länk tills du markerar det som betrott."
+		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "”%s” kom via en begäranslänk. Det förblir markerat som mottaget via länk tills du markerar det som betrott.",
+		"Shared items need a licence seat": "Delade objekt kräver en licensplats",
+		"Shared items hidden": "Delade objekt dolda",
+		"Shared items stay visible until %s — afterwards they are hidden.": "Delade objekt förblir synliga till %s — därefter döljs de.",
+		"%s shared item(s) are withheld — a licence seat restores them.": "%s delade objekt hålls tillbaka — en licensplats återställer dem.",
+		"Open licence page": "Öppna licenssidan",
+		"A VaultCheck licence seat is required to use shared items.": "En VaultCheck-licensplats krävs för att använda delade objekt.",
+		"A licence seat is required for shared items.": "En licensplats krävs för delade objekt."
 	}
 }

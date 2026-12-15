@@ -832,6 +832,13 @@
 		"warn_days must not be empty": "warn_days must not be empty",
 		"wrapped_cek is required when moving zones": "wrapped_cek is required when moving zones",
 		"wraps and item_wraps objects are required": "wraps and item_wraps objects are required",
-		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "“%s” arrived through a request link. It will stay marked as received via link until you trust it."
+		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "“%s” arrived through a request link. It will stay marked as received via link until you trust it.",
+		"Shared items need a licence seat": "Shared items need a licence seat",
+		"Shared items hidden": "Shared items hidden",
+		"Shared items stay visible until %s — afterwards they are hidden.": "Shared items stay visible until %s — afterwards they are hidden.",
+		"%s shared item(s) are withheld — a licence seat restores them.": "%s shared item(s) are withheld — a licence seat restores them.",
+		"Open licence page": "Open licence page",
+		"A VaultCheck licence seat is required to use shared items.": "A VaultCheck licence seat is required to use shared items.",
+		"A licence seat is required for shared items.": "A licence seat is required for shared items."
 	}
 }

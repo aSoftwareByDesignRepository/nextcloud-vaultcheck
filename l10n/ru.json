@@ -839,6 +839,13 @@
 		"warn_days must not be empty": "warn_days не должен быть пустым",
 		"wrapped_cek is required when moving zones": "wrapped_cek обязателен при смене зоны",
 		"wraps and item_wraps objects are required": "объекты wraps и item_wraps обязательны",
-		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "«%s» поступил по ссылке запроса. Он останется помеченным как полученный по ссылке, пока Вы не отметите его как надёжный."
+		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "«%s» поступил по ссылке запроса. Он останется помеченным как полученный по ссылке, пока Вы не отметите его как надёжный.",
+		"Shared items need a licence seat": "Для общих элементов требуется лицензионное место",
+		"Shared items hidden": "Общие элементы скрыты",
+		"Shared items stay visible until %s — afterwards they are hidden.": "Общие элементы остаются видимыми до %s — после этого они скрываются.",
+		"%s shared item(s) are withheld — a licence seat restores them.": "%s общих элементов удерживается — лицензионное место восстановит их.",
+		"Open licence page": "Открыть страницу лицензии",
+		"A VaultCheck licence seat is required to use shared items.": "Для использования общих элементов требуется лицензионное место VaultCheck.",
+		"A licence seat is required for shared items.": "Для общих элементов требуется лицензионное место."
 	}
 }

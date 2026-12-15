@@ -825,6 +825,13 @@
 		"warn_days must not be empty": "warn_days boş olmamalıdır",
 		"wrapped_cek is required when moving zones": "Bölge değiştirirken wrapped_cek gereklidir",
 		"wraps and item_wraps objects are required": "wraps ve item_wraps nesneleri gereklidir",
-		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "«%s» bir istek bağlantısıyla geldi. Güvenilir olarak işaretleyene kadar bağlantı yoluyla alındı olarak işaretli kalacak."
+		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "«%s» bir istek bağlantısıyla geldi. Güvenilir olarak işaretleyene kadar bağlantı yoluyla alındı olarak işaretli kalacak.",
+		"Shared items need a licence seat": "Paylaşılan öğeler bir lisans koltuğu gerektirir",
+		"Shared items hidden": "Paylaşılan öğeler gizlendi",
+		"Shared items stay visible until %s — afterwards they are hidden.": "Paylaşılan öğeler %s tarihine kadar görünür kalır — sonrasında gizlenir.",
+		"%s shared item(s) are withheld — a licence seat restores them.": "%s paylaşılan öğe alıkonuldu — bir lisans koltuğu bunları geri yükler.",
+		"Open licence page": "Lisans sayfasını aç",
+		"A VaultCheck licence seat is required to use shared items.": "Paylaşılan öğeleri kullanmak için bir VaultCheck lisans koltuğu gereklidir.",
+		"A licence seat is required for shared items.": "Paylaşılan öğeler için bir lisans koltuğu gereklidir."
 	}
 }

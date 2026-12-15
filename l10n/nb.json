@@ -832,6 +832,13 @@
 		"warn_days must not be empty": "warn_days kan ikke være tom",
 		"wrapped_cek is required when moving zones": "wrapped_cek kreves ved soneskifte",
 		"wraps and item_wraps objects are required": "objektene wraps og item_wraps er påkrevd",
-		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "«%s» kom via en forespørselslenke. Det forblir merket som mottatt via lenke til du merker det som pålitelig."
+		"“%s” arrived through a request link. It will stay marked as received via link until you trust it.": "«%s» kom via en forespørselslenke. Det forblir merket som mottatt via lenke til du merker det som pålitelig.",
+		"Shared items need a licence seat": "Delte elementer krever en lisensplass",
+		"Shared items hidden": "Delte elementer skjult",
+		"Shared items stay visible until %s — afterwards they are hidden.": "Delte elementer forblir synlige til %s — deretter skjules de.",
+		"%s shared item(s) are withheld — a licence seat restores them.": "%s delte elementer holdes tilbake — en lisensplass gjenoppretter dem.",
+		"Open licence page": "Åpne lisenside",
+		"A VaultCheck licence seat is required to use shared items.": "En VaultCheck-lisensplass kreves for å bruke delte elementer.",
+		"A licence seat is required for shared items.": "En lisensplass kreves for delte elementer."
 	}
 }
