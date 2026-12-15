@@ -198,6 +198,19 @@
 	font-variant-numeric: var(--vc-tab-num);
 }
 
+/* Active-filter summary sits in the list pane (not a panel footer), so
+   drop the panel-footer chrome from surfaces.css. */
+#vc-filter-summary {
+	border-top: none;
+	padding: 0 0 var(--vc-space-3);
+}
+
+/* Page-header Filter toggle: active-facet state (Recipe A). */
+#vc-page-filter.is-active {
+	border-color: var(--vc-primary);
+	background: var(--vc-bg-soft);
+}
+
 /* ---------- item rows ---------- */
 
 .vc-item-list {
@@ -274,6 +287,14 @@
 	padding: var(--vc-space-5);
 }
 
+/* Nothing selected yet: quiet centered hint, not a bare line in a card. */
+.vc-detail__placeholder {
+	margin: 0;
+	padding: var(--vc-space-7) var(--vc-space-4);
+	text-align: center;
+	color: var(--vc-muted-on-tint);
+}
+
 .vc-detail__head {
 	display: flex;
 	align-items: flex-start;
@@ -296,12 +317,13 @@
 	flex-wrap: wrap;
 }
 
-.vc-back-btn {
+/* ID-scoped: the shared .vc-btn display rule out-specifies a bare class. */
+#app-content.vc-app #vc-detail .vc-back-btn {
 	display: none;
 }
 
 @media (max-width: 767.98px) {
-	.vc-back-btn {
+	#app-content.vc-app #vc-detail .vc-back-btn {
 		display: inline-flex;
 	}
 

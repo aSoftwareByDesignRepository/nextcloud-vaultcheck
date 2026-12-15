@@ -101,7 +101,7 @@ test.describe.serial('new-item picker + unlock forgiveness', () => {
 		await page.getByRole('button', { name: 'Hide passphrase' }).click()
 		await expect(input).toHaveAttribute('type', 'password')
 		await page.getByRole('button', { name: 'Unlock', exact: true }).click()
-		await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
 	})
 
 	test('unlock: recovery key tidies itself (case, dashes, spaces)', async ({ page }) => {

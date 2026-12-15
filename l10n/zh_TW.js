@@ -241,6 +241,7 @@
 	"Favorites only" : "僅收藏",
 	"File" : "檔案",
 	"File (up to 2 MB)" : "檔案（最大 2 MB）",
+	"Filter" : "篩選",
 	"Fingerprint" : "指紋",
 	"Folder" : "資料夾",
 	"Format: %1$s followed by a signed payload. One key per organisation." : "格式：%1$s 後接簽章酬載。每個組織一個金鑰。",

@@ -241,6 +241,7 @@
 	"Favorites only" : "Nur Favoriten",
 	"File" : "Datei",
 	"File (up to 2 MB)" : "Datei (bis 2 MB)",
+	"Filter" : "Filtern",
 	"Fingerprint" : "Fingerabdruck",
 	"Folder" : "Ordner",
 	"Format: %1$s followed by a signed payload. One key per organisation." : "Format: %1$s gefolgt von einer signierten Payload. Ein Schlüssel pro Organisation.",

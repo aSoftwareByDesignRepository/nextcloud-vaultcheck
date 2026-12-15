@@ -24,8 +24,8 @@ test.describe.serial('SEC-B03 visibility lock', () => {
 
 	test('hidden >60s locks on visible; quick hide does not', async ({ page }) => {
 		await initVault(page, passphrase)
-		const vaultHeading = page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })
-		await expect(vaultHeading).toBeVisible()
+		const lockBtn = page.getByRole('button', { name: 'Lock vault' })
+		await expect(lockBtn).toBeVisible()
 
 		// quick hide/show: stays unlocked
 		await page.evaluate(() => {
@@ -34,7 +34,7 @@ test.describe.serial('SEC-B03 visibility lock', () => {
 			Object.defineProperty(document, 'hidden', { value: false, configurable: true })
 			document.dispatchEvent(new Event('visibilitychange'))
 		})
-		await expect(vaultHeading).toBeVisible()
+		await expect(lockBtn).toBeVisible()
 
 		// hidden with clock advanced 61s: locks on visible
 		await page.evaluate(() => {

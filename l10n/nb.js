@@ -241,6 +241,7 @@
 	"Favorites only" : "Kun favoritter",
 	"File" : "Fil",
 	"File (up to 2 MB)" : "Fil (opptil 2 MB)",
+	"Filter" : "Filtrer",
 	"Fingerprint" : "Fingeravtrykk",
 	"Folder" : "Mappe",
 	"Format: %1$s followed by a signed payload. One key per organisation." : "Format: %1$s etterfulgt av en signert nyttelast. Én nøkkel per organisasjon.",

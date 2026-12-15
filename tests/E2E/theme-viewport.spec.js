@@ -49,7 +49,7 @@ test.describe.serial('width + theme matrix', () => {
 			if (width < 768) {
 				// Single-column: the list (heading + first item) is the
 				// visible surface after unlock; detail placeholder below it.
-				await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+				await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
 				await expect(page.getByRole('button', { name: /Matrix item/ })).toBeVisible()
 				await expect(page.locator('#vc-detail')).toBeVisible()
 			} else {

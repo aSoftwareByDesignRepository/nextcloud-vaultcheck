@@ -86,7 +86,7 @@ require __DIR__ . '/common/page-start.php';
 		'Lock vault', 'My Vault', 'Search items', 'Search by title, username, tag or folder',
 		'Folder', 'All folders', 'No folder', 'Tag',
 		'All tags', 'Type', 'All types', 'Favorites only',
-		'Apply', 'Clear', 'No items found', 'No items match your filters. Clear the filters or add a new item.',
+		'Apply', 'Clear', 'Filter', 'No items found', 'No items match your filters. Clear the filters or add a new item.',
 		'Your vault is empty.', 'Add your first item to get started.', 'New item', 'Add item',
 		'Login', 'Secure note', 'Card', 'Identity',
 		'SSH key', 'Environment variables', 'Favorite', 'Open item %s',
@@ -473,15 +473,83 @@ $vcStringsJson = json_encode(
 
 	<!-- Unlocked state: two-pane workspace (VIS-03) -->
 	<section id="vc-vault" hidden aria-label="<?php p($l->t('My Vault')); ?>">
+		<section class="vc-card vc-filter-panel" id="vc-filter-panel" aria-labelledby="vc-filter-title">
+			<header class="vc-filter-panel__head">
+				<h2 id="vc-filter-title"><?php p($l->t('Filter')); ?></h2>
+			</header>
+			<div class="vc-filter-panel__body">
+				<form class="vc-filter-panel__form" id="vc-filter-form" role="search" aria-label="<?php p($l->t('Filter')); ?>" novalidate>
+					<div class="vc-filter-grid vc-filter-grid--search">
+						<div class="vc-filter-field">
+							<label class="vc-filter-field__label" for="vc-filter-q"><?php p($l->t('Search items')); ?></label>
+							<div class="vc-filter-field__control">
+								<input class="vc-input" id="vc-filter-q" name="q" type="search"
+									placeholder="<?php p($l->t('Search by title, username, tag or folder')); ?>"
+									autocomplete="off" />
+							</div>
+						</div>
+						<div class="vc-filter-field">
+							<label class="vc-filter-field__label" for="vc-filter-type"><?php p($l->t('Type')); ?></label>
+							<div class="vc-filter-field__control">
+								<select class="vc-select" id="vc-filter-type" name="type">
+									<option value=""><?php p($l->t('All types')); ?></option>
+									<option value="login"><?php p($l->t('Login')); ?></option>
+									<option value="note"><?php p($l->t('Secure note')); ?></option>
+									<option value="card"><?php p($l->t('Card')); ?></option>
+									<option value="identity"><?php p($l->t('Identity')); ?></option>
+									<option value="sshkey"><?php p($l->t('SSH key')); ?></option>
+									<option value="env"><?php p($l->t('Environment variables')); ?></option>
+								</select>
+							</div>
+						</div>
+						<div class="vc-filter-field">
+							<label class="vc-filter-field__label" for="vc-filter-folder"><?php p($l->t('Folder')); ?></label>
+							<div class="vc-filter-field__control">
+								<select class="vc-select" id="vc-filter-folder" name="folder">
+									<option value=""><?php p($l->t('All folders')); ?></option>
+								</select>
+							</div>
+						</div>
+						<div class="vc-filter-field">
+							<label class="vc-filter-field__label" for="vc-filter-tag"><?php p($l->t('Tag')); ?></label>
+							<div class="vc-filter-field__control">
+								<select class="vc-select" id="vc-filter-tag" name="tag">
+									<option value=""><?php p($l->t('All tags')); ?></option>
+								</select>
+							</div>
+						</div>
+						<div class="vc-filter-field vc-filter-field--actions">
+							<span class="vc-filter-field__label" aria-hidden="true"></span>
+							<div class="vc-filter-field__control vc-switch-field">
+								<label for="vc-filter-favorite">
+									<input type="checkbox" id="vc-filter-favorite" name="favorite" value="1" />
+									<?php p($l->t('Favorites only')); ?>
+								</label>
+							</div>
+						</div>
+					</div>
+					<div class="vc-filter-panel__actions">
+						<button type="submit" class="vc-btn vc-btn--primary" id="vc-filter-apply">
+							<?php p($l->t('Apply')); ?>
+						</button>
+						<button type="reset" class="vc-btn vc-btn--secondary" data-filter-clear id="vc-filter-clear">
+							<?php p($l->t('Clear')); ?>
+						</button>
+					</div>
+				</form>
+			</div>
+		</section>
+
 		<div class="vc-workspace">
 			<div class="vc-list-pane">
 				<div class="vc-list-head">
-					<h2 class="vc-list-head__title" id="vc-list-title"><?php p($l->t('My Vault')); ?></h2>
+					<h2 class="vc-sr-only" id="vc-list-title"><?php p($l->t('My Vault')); ?></h2>
 					<span class="vc-list-head__count" id="vc-list-count"></span>
 					<span class="vc-badge vc-badge--neutral" id="vc-lock-badge" hidden>
 						<span class="vc-badge__label"><?php p($l->t('Vault locked. Unlock to continue.')); ?></span>
 					</span>
 				</div>
+				<div class="vc-filter-summary" id="vc-filter-summary" data-filter-summary hidden></div>
 
 				<?php
 				$vcLicenseUrl = '#';
@@ -501,74 +569,7 @@ $vcStringsJson = json_encode(
 					</a>
 				</div>
 
-				<section class="vc-card vc-filter-panel" id="vc-filter-panel" aria-labelledby="vc-filter-title">
-					<header class="vc-filter-panel__head">
-						<h2 id="vc-filter-title"><?php p($l->t('Search and filter')); ?></h2>
-						<p class="vc-filter-panel__intro"><?php p($l->t('Narrow the list, then click Apply.')); ?></p>
-					</header>
-					<div class="vc-filter-panel__body">
-						<form class="vc-filter-panel__form" id="vc-filter-form" role="search" aria-label="<?php p($l->t('Search and filter')); ?>" novalidate>
-							<div class="vc-filter-grid vc-filter-grid--search">
-								<div class="vc-filter-field">
-									<label class="vc-filter-field__label" for="vc-filter-q"><?php p($l->t('Search items')); ?></label>
-									<div class="vc-filter-field__control">
-										<input class="vc-input" id="vc-filter-q" name="q" type="search"
-											placeholder="<?php p($l->t('Search by title, username, tag or folder')); ?>"
-											autocomplete="off" />
-									</div>
-								</div>
-								<div class="vc-filter-field">
-									<label class="vc-filter-field__label" for="vc-filter-type"><?php p($l->t('Type')); ?></label>
-									<div class="vc-filter-field__control">
-										<select class="vc-select" id="vc-filter-type" name="type">
-											<option value=""><?php p($l->t('All types')); ?></option>
-											<option value="login"><?php p($l->t('Login')); ?></option>
-											<option value="note"><?php p($l->t('Secure note')); ?></option>
-											<option value="card"><?php p($l->t('Card')); ?></option>
-											<option value="identity"><?php p($l->t('Identity')); ?></option>
-											<option value="sshkey"><?php p($l->t('SSH key')); ?></option>
-											<option value="env"><?php p($l->t('Environment variables')); ?></option>
-										</select>
-									</div>
-								</div>
-								<div class="vc-filter-field">
-									<label class="vc-filter-field__label" for="vc-filter-folder"><?php p($l->t('Folder')); ?></label>
-									<div class="vc-filter-field__control">
-										<select class="vc-select" id="vc-filter-folder" name="folder">
-											<option value=""><?php p($l->t('All folders')); ?></option>
-										</select>
-									</div>
-								</div>
-								<div class="vc-filter-field">
-									<label class="vc-filter-field__label" for="vc-filter-tag"><?php p($l->t('Tag')); ?></label>
-									<div class="vc-filter-field__control">
-										<select class="vc-select" id="vc-filter-tag" name="tag">
-											<option value=""><?php p($l->t('All tags')); ?></option>
-										</select>
-									</div>
-								</div>
-								<div class="vc-filter-field vc-filter-field--actions">
-									<span class="vc-filter-field__label" aria-hidden="true"></span>
-									<div class="vc-filter-field__control vc-switch-field">
-										<label for="vc-filter-favorite">
-											<input type="checkbox" id="vc-filter-favorite" name="favorite" value="1" />
-											<?php p($l->t('Favorites only')); ?>
-										</label>
-									</div>
-								</div>
-							</div>
-							<div class="vc-filter-panel__actions">
-								<button type="submit" class="vc-btn vc-btn--primary" id="vc-filter-apply">
-									<?php p($l->t('Apply')); ?>
-								</button>
-								<button type="reset" class="vc-btn vc-btn--secondary" data-filter-clear id="vc-filter-clear">
-									<?php p($l->t('Clear')); ?>
-								</button>
-							</div>
-							<div data-filter-summary id="vc-filter-summary" hidden></div>
-						</form>
-					</div>
-				</section>
+
 
 				<ul class="vc-item-list" id="vc-item-list"></ul>
 

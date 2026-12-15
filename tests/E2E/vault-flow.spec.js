@@ -87,12 +87,16 @@ test.describe.serial('vault lifecycle', () => {
 		await page.getByRole('button', { name: 'Use recovery key instead' }).click()
 		await page.getByRole('textbox', { name: 'Recovery key' }).fill(recoveryDisplay)
 		await page.getByRole('button', { name: 'Unlock with recovery key' }).click()
-		await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
 		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
 	})
 
 	test('client-side search filter (VC-16)', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
+		// Recipe A: panel hidden until the page-header Filter toggle opens it.
+		await expect(page.locator('#vc-filter-panel')).toBeHidden()
+		await page.getByRole('button', { name: 'Filter', exact: true }).click()
+		await expect(page.locator('#vc-filter-panel')).toBeVisible()
 		await page.getByLabel('Search items').fill('edited')
 		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
 		await page.getByLabel('Search items').fill('no-such-item-zzz')

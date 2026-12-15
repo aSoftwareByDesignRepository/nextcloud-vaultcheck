@@ -69,6 +69,6 @@ test.describe.serial('recovery-key confirm points at its box', () => {
 		// Right group, lower-case (forgiving input) completes the ceremony.
 		await input.fill(groups[n - 1].toLowerCase())
 		await page.getByRole('button', { name: 'I have saved my recovery key' }).click()
-		await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
 	})
 })

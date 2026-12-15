@@ -146,6 +146,7 @@
 		selectedId: null, lastRowEl: null,
 		revealed: new Set(),
 		filter: { q: '', folder: '', tag: '', type: '', favorite: false },
+		filterOpen: false,
 		editorApi: null, draft: null, editingId: null,
 		pendingInit: null, recoveryGroupIndex: 0,
 		totpTimer: null, lockTimer: null, clipboardTimer: null,
@@ -1236,12 +1237,12 @@
 					: S('No items match your filters. Clear the filters or add a new item.');
 			}
 		}
-		// An empty vault has nothing to filter — surface the empty state and
-		// its CTA instead of a 600px filter card above it.
-		var filterPanel = $('vc-filter-panel');
-		if (filterPanel) {
-			filterPanel.hidden = state.items.size === 0 && !currentFilterHasValues();
-		}
+		// Recipe A (§3.6b): the panel is toggled by the page-header Filter
+		// button and hidden by default — an always-open card in the narrow
+		// list pane pushed the items below the fold. An empty vault has
+		// nothing to filter, so the panel (and its toggle) stays away.
+		syncFilterPanel();
+		renderFilterSummary();
 		var detailPane = $('vc-detail');
 		if (detailPane) {
 			detailPane.hidden = state.items.size === 0;
@@ -3135,11 +3136,89 @@
 			// where "New item" matters most (no dead ends).
 			defs.push({ id: 'vc-page-new', label: S('New item'), primary: true, onClick: function () { openNewItem(); } });
 		}
+		if (unlocked && state.items.size > 0) {
+			defs.push({ id: 'vc-page-filter', label: S('Filter'), onClick: function () { toggleFilterPanel(); } });
+		}
 		if (unlocked) {
 			defs.push({ id: 'vc-page-lock', label: S('Lock vault'), onClick: function () { lockVault('manual'); } });
 		}
 		VC.pageActions(defs);
+		syncFilterPanel();
 	}
+
+	/* ---------- filter panel toggle + active-filter summary (Recipe A) ---------- */
+	function syncFilterPanel() {
+		var panel = $('vc-filter-panel');
+		var show = !!state.filterOpen && !(state.items.size === 0 && !currentFilterHasValues());
+		if (panel) panel.hidden = !show;
+		var btn = $('vc-page-filter');
+		if (btn) {
+			btn.setAttribute('aria-expanded', show ? 'true' : 'false');
+			btn.classList.toggle('is-active', currentFilterHasValues());
+		}
+	}
+	function toggleFilterPanel() {
+		state.filterOpen = !state.filterOpen;
+		syncFilterPanel();
+	}
+	function renderFilterSummary() {
+		var box = $('vc-filter-summary');
+		if (!box) return;
+		box.innerHTML = '';
+		var f = state.filter;
+		function chip(label, value, onRemove) {
+			var text = value ? label + ': ' + value : label;
+			var btn = el('button', {
+				type: 'button', class: 'vc-chip vc-chip--filter',
+				'aria-label': S('Remove filter') + ' ' + text, text: text + ' \u00d7'
+			});
+			btn.addEventListener('click', onRemove);
+			return btn;
+		}
+		function selectText(id, value) {
+			var s = $(id);
+			if (!s) return value;
+			for (var i = 0; i < s.options.length; i++) {
+				if (s.options[i].value === value) return s.options[i].textContent.trim();
+			}
+			return value;
+		}
+		function clearSelect(id, key) {
+			var s = $(id);
+			if (s) s.value = '';
+			state.filter[key] = '';
+			renderList();
+		}
+		var chips = [];
+		if (f.q) chips.push(chip(S('Search items'), f.q, function () {
+			var q = $('vc-filter-q');
+			if (q) q.value = '';
+			state.filter.q = '';
+			renderList();
+		}));
+		if (f.type) chips.push(chip(S('Type'), selectText('vc-filter-type', f.type), function () { clearSelect('vc-filter-type', 'type'); }));
+		if (f.folder) chips.push(chip(S('Folder'), selectText('vc-filter-folder', f.folder), function () { clearSelect('vc-filter-folder', 'folder'); }));
+		if (f.tag) chips.push(chip(S('Tag'), selectText('vc-filter-tag', f.tag), function () { clearSelect('vc-filter-tag', 'tag'); }));
+		if (f.favorite) chips.push(chip(S('Favorites only'), '', function () {
+			var c = $('vc-filter-favorite');
+			if (c) c.checked = false;
+			state.filter.favorite = false;
+			renderList();
+		}));
+		box.hidden = chips.length === 0;
+		if (!chips.length) return;
+		box.appendChild(el('span', { class: 'vc-filter-summary__label', text: S('Active filters') + ':' }));
+		chips.forEach(function (c) { box.appendChild(c); });
+		var clearAll = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--ghost vc-btn--small', text: S('Clear all')
+		});
+		clearAll.addEventListener('click', function () {
+			clearFilterControls();
+			renderList();
+		});
+		box.appendChild(clearAll);
+	}
+
 	function clearUnlockedDom() {
 		var list = $('vc-item-list');
 		if (list) while (list.firstChild) list.removeChild(list.firstChild);
@@ -3149,6 +3228,8 @@
 		if (count) count.textContent = '';
 		var empty = $('vc-empty');
 		if (empty) empty.hidden = true;
+		var summary = $('vc-filter-summary');
+		if (summary) { summary.hidden = true; summary.innerHTML = ''; }
 		renderDetailPlaceholder();
 	}
 	function lockVault(reason) {
@@ -3164,6 +3245,7 @@
 		wipeKeys();
 		clearUnlockedDom();
 		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false };
+		state.filterOpen = false;
 		refreshFilterOptions();
 		var passForm = $('vc-unlock-form');
 		var recForm = $('vc-unlock-recovery-form');

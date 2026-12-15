@@ -241,6 +241,7 @@
 	"Favorites only" : "Только избранное",
 	"File" : "Файл",
 	"File (up to 2 MB)" : "Файл (до 2 МБ)",
+	"Filter" : "фильтр",
 	"Fingerprint" : "Отпечаток",
 	"Folder" : "Папка",
 	"Format: %1$s followed by a signed payload. One key per organisation." : "Формат: %1$s, за которым следует подписанная полезная нагрузка. Один ключ на организацию.",

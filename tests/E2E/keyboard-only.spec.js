@@ -38,7 +38,7 @@ test.describe.serial('keyboard-only flow', () => {
 		await passInput.click()
 		await page.keyboard.type(passphrase)
 		await page.keyboard.press('Enter')
-		await expect(page.locator('#vc-vault').getByRole('heading', { name: 'My Vault' })).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
 
 		// Tab until an item row holds focus.
 		let focusedId = ''

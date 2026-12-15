@@ -241,6 +241,7 @@
 	"Favorites only" : "Solo preferiti",
 	"File" : "File",
 	"File (up to 2 MB)" : "File (fino a 2 MB)",
+	"Filter" : "Filtra",
 	"Fingerprint" : "Impronta digitale",
 	"Folder" : "Cartella",
 	"Format: %1$s followed by a signed payload. One key per organisation." : "Formato: %1$s seguito da un payload firmato. Una chiave per organizzazione.",

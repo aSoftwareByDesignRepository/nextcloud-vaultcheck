@@ -166,7 +166,8 @@ async function initVault(page, passphrase, lang = 'en') {
 	// Scope to #vc-vault: the sidebar nav also has a "My Vault" heading
 	// (always visible), which would satisfy an unscoped locator before
 	// the unlock/init actually completes.
-	await expect(page.locator('#vc-vault').getByRole('heading', { name: L.vaultHeading })).toBeVisible()
+	await expect(page.locator('#vc-vault')).toBeVisible()
+	await expect(page.getByRole('button', { name: L.lock })).toBeVisible()
 	return groups.join('-')
 }
 
@@ -182,7 +183,8 @@ async function unlockWithPassphrase(page, passphrase, lang = 'en') {
 	await page.getByRole('button', { name: L.unlock, exact: true }).click()
 	// Scope to #vc-vault (see initVault): unscoped "My Vault" matches the
 	// sidebar nav heading and returns while the KDF unlock is still running.
-	await expect(page.locator('#vc-vault').getByRole('heading', { name: L.vaultHeading })).toBeVisible()
+	await expect(page.locator('#vc-vault')).toBeVisible()
+	await expect(page.getByRole('button', { name: L.lock })).toBeVisible()
 }
 
 /** Lock via the page-actions button (visible only while unlocked). */
