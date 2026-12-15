@@ -1863,7 +1863,14 @@
 					terr.code = 'invalid_payload';
 					throw terr;
 				}
-				var plain = { schema: 1, type: type, title: title };
+				/* Edits must not drop ciphertext keys owned by other clients
+				   (extension `website_match`, claim metadata, future fields):
+				   carry everything forward, then overwrite what this form owns. */
+				var plain = {};
+				Object.keys(p).forEach(function (k) { plain[k] = p[k]; });
+				plain.schema = 1;
+				plain.type = type;
+				plain.title = title;
 				function val(name) { return fields[name] ? fields[name].input.value.trim() : ''; }
 				if (type === 'login') {
 					plain.username = val('username');
@@ -1874,6 +1881,8 @@
 					if (totpSecret) {
 						var dflt = CR.totpDefault ? CR.totpDefault() : { algo: 'sha256', digits: 6, period: 30 };
 						plain.totp = { secret: totpSecret.toUpperCase().replace(/[\s-]/g, ''), algo: 'sha256', digits: dflt.digits, period: dflt.period };
+					} else {
+						delete plain.totp;
 					}
 				} else if (type === 'note') {
 					plain.body = fields.body.input.value;
