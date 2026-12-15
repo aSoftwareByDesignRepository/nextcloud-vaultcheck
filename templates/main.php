@@ -200,6 +200,10 @@ require __DIR__ . '/common/page-start.php';
 		'Turn on breach checking first — it is off by default to protect your privacy.',
 		'This password appears in %s breach(es) — change it everywhere it is used.',
 		'No breached passwords found.', 'Breach check complete.', 'Try again',
+		'Shared items need a licence seat', 'Shared items hidden',
+		'Shared items stay visible until %s — afterwards they are hidden.',
+		'%s shared item(s) are withheld — a licence seat restores them.',
+		'Open licence page',
 	];
 	$vcErrorSentences = [
 		'vault_exists' => 'A vault already exists for your account.',
@@ -254,6 +258,7 @@ require __DIR__ . '/common/page-start.php';
 		'agent_token_limit' => 'All free agent slots are in use. Further agent tokens need a VaultCheck licence.',
 		'license_invalid' => 'That licence key could not be verified. Check it and try again.',
 		'seat_limit_exceeded' => 'All licensed mobile seats are assigned. Remove a seat or upgrade the licence.',
+		'seat_required' => 'A VaultCheck licence seat is required to use shared items.',
 		'seat_assign_failed' => 'The seat could not be assigned. Please try again.',
 		'seat_not_found' => 'That seat assignment was not found.',
 	];
@@ -476,6 +481,24 @@ $vcStringsJson = json_encode(
 					<span class="vc-badge vc-badge--neutral" id="vc-lock-badge" hidden>
 						<span class="vc-badge__label"><?php p($l->t('Vault locked. Unlock to continue.')); ?></span>
 					</span>
+				</div>
+
+				<?php
+				$vcLicenseUrl = '#';
+				if (!empty($_['urlGenerator'])) {
+					try {
+						$vcLicenseUrl = $_['urlGenerator']->linkToRoute('vaultcheck.page.license');
+					} catch (\Throwable $e) {
+						$vcLicenseUrl = '#';
+					}
+				}
+				?>
+				<div class="vc-callout vc-callout--warning" id="vc-seat-banner" role="status" hidden>
+					<strong id="vc-seat-banner-title"></strong>
+					<span id="vc-seat-banner-body"></span>
+					<a class="vc-btn vc-btn--ghost" id="vc-seat-banner-link" href="<?php p($vcLicenseUrl); ?>">
+						<?php p($l->t('Open licence page')); ?>
+					</a>
 				</div>
 
 				<section class="vc-card vc-filter-panel" id="vc-filter-panel" aria-labelledby="vc-filter-title">

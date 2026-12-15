@@ -12,6 +12,7 @@ namespace OCA\VaultCheck\Repair;
 use OCA\VaultCheck\BackgroundJob\RetentionPurgeJob;
 use OCP\BackgroundJob\IJobList;
 use OCP\IConfig;
+use OCP\IDBConnection;
 use OCP\Migration\IOutput;
 use OCP\Migration\IRepairStep;
 
@@ -28,6 +29,7 @@ class EnsureVaultCheckDefaults implements IRepairStep
 	public function __construct(
 		private readonly IConfig $config,
 		private readonly IJobList $jobs,
+		private readonly IDBConnection $db,
 	) {
 	}
 
@@ -59,5 +61,30 @@ class EnsureVaultCheckDefaults implements IRepairStep
 		// VC-19: hourly dead man's switch transitions (warn → pending → release).
 		$this->jobs->add(\OCA\VaultCheck\BackgroundJob\DmsTransitionJob::class);
 		$output->info('VaultCheck: DMS transition job scheduled');
+
+		// VC-20.1 collection seat gate — one-time activation. Upgrades on
+		// instances already using collections get a 90-day soft-read grace;
+		// installs without collections gate immediately. Set-once: an
+		// operator override is never overwritten. 7776000 = 90 d in seconds,
+		// inlined (upgrade-path code must not reference new class members).
+		if ($this->config->getAppValue('vaultcheck', 'coll_gate_grace_until', '') === '') {
+			$hasCollections = false;
+			try {
+				$qb = $this->db->getQueryBuilder();
+				$qb->select('id')->from('vc_collection')
+					->where($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
+					->setMaxResults(1);
+				$hasCollections = $qb->executeQuery()->fetch() !== false;
+			} catch (\Throwable) {
+				// Table missing (broken install) → gate immediately rather
+				// than stall the repair.
+				$hasCollections = false;
+			}
+			$until = $hasCollections ? time() + 7776000 : 0;
+			$this->config->setAppValue('vaultcheck', 'coll_gate_grace_until', (string)$until);
+			$output->info($until === 0
+				? 'VaultCheck: collection seat gate active (no grace window)'
+				: 'VaultCheck: collection seat gate grace until ' . gmdate('Y-m-d', $until));
+		}
 	}
 }

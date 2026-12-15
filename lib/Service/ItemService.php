@@ -41,6 +41,7 @@ class ItemService
 		private readonly ?VaultKeyService $vaultKeys = null,
 		private readonly ?CollectionService $collections = null,
 		private readonly ?ItemRevMapper $revisions = null,
+		private readonly ?CollectionSeatGate $seatGate = null,
 	) {
 	}
 
@@ -86,6 +87,11 @@ class ItemService
 					if ($role === null || CollectionService::roleRank($role) < CollectionService::roleRank($minRole)) {
 						throw new VaultException('insufficient_role', 'Insufficient role for this collection', 403);
 					}
+				}
+				// VC-20.1 seat gate: unseated members see the uniform 404 —
+				// a withheld item is indistinguishable from an absent one.
+				if ($this->seatGate !== null && !$this->seatGate->access($uid)['allowed']) {
+					throw new VaultException('not_found', 'Item not found', 404);
 				}
 				return $item;
 			}
@@ -142,6 +148,8 @@ class ItemService
 			$collectionId = $collRaw;
 			// Non-members get the uniform 404; viewers 403 (VC-02 AC).
 			$this->collections->assertActiveRole($uid, $collectionId, 'editor');
+			// VC-20.1: writes into shared zones need a seat (or grace).
+			$this->seatGate?->assertWriteAllowed($uid);
 		}
 
 		// ADV-17a: existing-check + quota count + insert run inside one
@@ -230,6 +238,8 @@ class ItemService
 				throw new VaultException('validation_failed', 'Item already belongs to a collection', 422);
 			}
 			$this->collections->assertActiveRole($uid, $moveTo, 'editor');
+			// VC-20.1: moving into a shared zone needs a seat (or grace).
+			$this->seatGate?->assertWriteAllowed($uid);
 			[$hasWrap] = VaultKeyService::pickParam($params, 'wrapped_cek', 'wrappedCek');
 			if (!$hasWrap) {
 				throw new VaultException('validation_failed', 'wrapped_cek is required when moving zones', 422);
@@ -399,28 +409,43 @@ class ItemService
 	public function list(string $uid, ?string $since): array
 	{
 		$collIds = $this->activeCollectionIds($uid);
+		$access = $this->seatGate?->access($uid) ?? ['has_seat' => true, 'grace_until' => null, 'allowed' => true];
+		$syncReset = false;
 		if ($since === null || $since === '') {
 			$items = $this->items->findAllVisible($uid, $collIds);
-			return [
-				'items' => $items,
-				'next_cursor' => $this->nextCursor($uid, $items, null),
-				'sync_reset' => false,
-			];
+		} else {
+			$payload = $this->cursor->decode($since, $uid);
+			if ($payload === null) {
+				$items = $this->items->findAllVisible($uid, $collIds);
+				$syncReset = true;
+			} else {
+				$items = $this->items->findVisibleSince($uid, $collIds, $payload['seq']);
+			}
 		}
-		$payload = $this->cursor->decode($since, $uid);
-		if ($payload === null) {
-			$items = $this->items->findAllVisible($uid, $collIds);
-			return [
-				'items' => $items,
-				'next_cursor' => $this->nextCursor($uid, $items, null),
-				'sync_reset' => true,
-			];
+		// The cursor is a watermark over the FETCHED set — withheld rows are
+		// consumed by it (they re-deliver on the post-grant sync_reset, not
+		// by pinning the cursor back).
+		$nextCursor = $this->nextCursor($uid, $items, $since === '' ? null : $since);
+		$withheld = 0;
+		if (!$access['allowed']) {
+			$visible = [];
+			foreach ($items as $item) {
+				if ($item->getCollectionId() === null) {
+					$visible[] = $item;
+				} else {
+					$withheld++;
+				}
+			}
+			$items = $visible;
 		}
-		$items = $this->items->findVisibleSince($uid, $collIds, $payload['seq']);
+		if ($this->seatGate !== null && $this->seatGate->flipToAllowed($uid, $access['allowed'])) {
+			$syncReset = true;
+		}
 		return [
 			'items' => $items,
-			'next_cursor' => $this->nextCursor($uid, $items, $since),
-			'sync_reset' => false,
+			'next_cursor' => $nextCursor,
+			'sync_reset' => $syncReset,
+			'seat' => $this->seatGate?->seatBlock($uid, $collIds, $withheld),
 		];
 	}
 

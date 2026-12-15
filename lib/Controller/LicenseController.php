@@ -11,11 +11,14 @@ namespace OCA\VaultCheck\Controller;
 
 use OCA\VaultCheck\Exception\VaultException;
 use OCA\VaultCheck\Service\AccessControlService;
+use OCA\VaultCheck\Service\CollectionSeatGate;
+use OCA\VaultCheck\Service\CollectionService;
 use OCA\VaultCheck\Service\LicenseService;
 use OCP\AppFramework\Controller;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
+use OCP\IURLGenerator;
 use OCP\IUserSession;
 
 /**
@@ -31,6 +34,9 @@ class LicenseController extends Controller
 		private readonly IUserSession $userSession,
 		private readonly LicenseService $license,
 		private readonly AccessControlService $access,
+		private readonly CollectionSeatGate $seatGate,
+		private readonly CollectionService $collections,
+		private readonly IURLGenerator $url,
 	) {
 		parent::__construct($appName, $request);
 	}
@@ -39,6 +45,25 @@ class LicenseController extends Controller
 	public function show(): JSONResponse
 	{
 		return $this->respond(fn (): array => $this->license->status());
+	}
+
+	/**
+	 * VC-20.1 self-service seat state — NOT admin-gated: any authenticated
+	 * user may learn whether the team-data gate applies to them and where
+	 * the license portal lives (the banner CTA target on every client).
+	 */
+	#[NoAdminRequired]
+	public function seatStatus(): JSONResponse
+	{
+		try {
+			$uid = $this->uid();
+			return new JSONResponse([
+				'seat' => $this->seatGate->seatBlock($uid, $this->collections->activeCollectionIds($uid), 0),
+				'portal_url' => $this->url->linkToRouteAbsolute('vaultcheck.page.license'),
+			]);
+		} catch (VaultException $e) {
+			return new JSONResponse(['error' => $e->getErrorCode()], $e->getStatus());
+		}
 	}
 
 	#[NoAdminRequired]

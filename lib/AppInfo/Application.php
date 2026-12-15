@@ -53,6 +53,7 @@ use OCA\VaultCheck\Service\AccessControlService;
 use OCA\VaultCheck\Service\AgentService;
 use OCA\VaultCheck\Service\AuditService;
 use OCA\VaultCheck\Service\ClaimService;
+use OCA\VaultCheck\Service\CollectionSeatGate;
 use OCA\VaultCheck\Service\CollectionService;
 use OCA\VaultCheck\Service\CompanionTokenService;
 use OCA\VaultCheck\Service\CursorService;
@@ -109,6 +110,7 @@ class Application extends App implements IBootstrap
 			return new EnsureVaultCheckDefaults(
 				$c->get(IConfig::class),
 				$c->get(\OCP\BackgroundJob\IJobList::class),
+				$c->get(IDBConnection::class),
 			);
 		});
 		$context->registerService(UninstallDropTables::class, function ($c): UninstallDropTables {
@@ -166,6 +168,13 @@ class Application extends App implements IBootstrap
 				static fn (int $collectionId) => $c->get(DmsService::class)->flagRekeyRequired($collectionId),
 			);
 		});
+		$context->registerService(CollectionSeatGate::class, function ($c): CollectionSeatGate {
+			return new CollectionSeatGate(
+				$c->get(LicenseService::class),
+				$c->get(IConfig::class),
+				$c->get(ITimeFactory::class),
+			);
+		});
 		$context->registerService(ItemService::class, function ($c): ItemService {
 			$db = $c->get(IDBConnection::class);
 			return new ItemService(
@@ -175,6 +184,7 @@ class Application extends App implements IBootstrap
 				$c->get(VaultKeyService::class),
 				$c->get(CollectionService::class),
 				new ItemRevMapper($db),
+				$c->get(CollectionSeatGate::class),
 			);
 		});
 		$context->registerService(RetentionPurgeJob::class, function ($c): RetentionPurgeJob {
@@ -229,6 +239,7 @@ class Application extends App implements IBootstrap
 				$c->get(CollectionService::class),
 				$c->get(AuditService::class),
 				$c->get(IRootFolder::class),
+				$c->get(CollectionSeatGate::class),
 			);
 		});
 		// VC-19 dead man's switch.
@@ -414,6 +425,9 @@ class Application extends App implements IBootstrap
 				$c->get(IUserSession::class),
 				$c->get(LicenseService::class),
 				$c->get(AccessControlService::class),
+				$c->get(CollectionSeatGate::class),
+				$c->get(CollectionService::class),
+				$c->get(IURLGenerator::class),
 			);
 		});
 		$context->registerService(AppAccessMiddleware::class, function ($c): AppAccessMiddleware {

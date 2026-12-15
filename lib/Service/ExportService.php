@@ -45,6 +45,7 @@ class ExportService
 		private readonly CollectionService $collectionService,
 		private readonly AuditService $audit,
 		private readonly IRootFolder $rootFolder,
+		private readonly ?CollectionSeatGate $seatGate = null,
 	) {
 	}
 
@@ -56,9 +57,17 @@ class ExportService
 		$vault = $this->vaultKeys->requireVault($uid);
 		$collIds = $this->collectionService->activeCollectionIds($uid);
 
+		// VC-20.1 seat gate: authored collection rows leave the server only
+		// for a user allowed to read team data — the export is a read.
+		$allowed = $this->seatGate?->access($uid)['allowed'] ?? true;
 		$items = [];
+		$withheld = 0;
 		foreach ($this->items->findAuthoredByUid($uid, $collIds) as $item) {
 			if ((int)$item->getTombstone() === 1) {
+				continue;
+			}
+			if (!$allowed && $item->getCollectionId() !== null) {
+				$withheld++;
 				continue;
 			}
 			$items[] = ItemService::serialize($item);
@@ -100,6 +109,7 @@ class ExportService
 			'vault' => VaultKeyService::serialize($vault),
 			'items' => $items,
 			'collections' => $collections,
+			'seat' => $this->seatGate?->seatBlock($uid, $collIds, $withheld),
 		];
 	}
 

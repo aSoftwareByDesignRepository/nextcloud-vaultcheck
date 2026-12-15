@@ -47,6 +47,7 @@ class ItemController extends Controller
 				),
 				'next_cursor' => $result['next_cursor'],
 				'sync_reset' => $result['sync_reset'],
+				'seat' => $result['seat'],
 			];
 		});
 	}

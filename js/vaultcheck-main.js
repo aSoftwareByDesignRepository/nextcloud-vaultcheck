@@ -1059,9 +1059,31 @@
 		}
 		return rec;
 	}
+	function renderSeatBanner(seat) {
+		var region = document.getElementById('vc-seat-banner');
+		if (!region) return;
+		var gated = !!(seat && seat.requires_seat && !seat.has_seat);
+		region.hidden = !gated;
+		if (!gated) return;
+		var titleEl = document.getElementById('vc-seat-banner-title');
+		var bodyEl = document.getElementById('vc-seat-banner-body');
+		if (seat.grace_until) {
+			var when;
+			try {
+				when = new Intl.DateTimeFormat(locale, { dateStyle: 'medium' }).format(new Date(seat.grace_until * 1000));
+			} catch (e) { when = String(seat.grace_until); }
+			titleEl.textContent = S('Shared items need a licence seat');
+			bodyEl.textContent = Sf('Shared items stay visible until %s — afterwards they are hidden.', [when]);
+		} else {
+			titleEl.textContent = S('Shared items hidden');
+			bodyEl.textContent = Sf('%s shared item(s) are withheld — a licence seat restores them.', [fmtNum(seat.withheld || 0)]);
+		}
+	}
+
 	async function loadItems() {
 		await loadCollections();
 		var data = await api('/items');
+		renderSeatBanner(data && data.seat);
 		var rows = (data && data.items) || [];
 		state.items = new Map();
 		for (var i = 0; i < rows.length; i++) {

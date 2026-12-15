@@ -90,6 +90,7 @@ return [
 		// ── VC-06: companion bootstrap + license admin ──────────────────
 		['name' => 'companion#bootstrap', 'url' => '/api/v1/companion/bootstrap', 'verb' => 'GET'],
 		['name' => 'license#show', 'url' => '/api/v1/license', 'verb' => 'GET'],
+		['name' => 'license#seatStatus', 'url' => '/api/v1/license/status', 'verb' => 'GET'],
 		['name' => 'license#apply', 'url' => '/api/v1/license', 'verb' => 'POST'],
 		['name' => 'license#remove', 'url' => '/api/v1/license', 'verb' => 'DELETE'],
 		['name' => 'license#seats', 'url' => '/api/v1/license/seats', 'verb' => 'GET'],

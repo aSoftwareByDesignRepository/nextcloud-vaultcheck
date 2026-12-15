@@ -7,11 +7,16 @@ namespace OCA\VaultCheck\Tests\Unit\Service;
 use OCA\VaultCheck\Db\ItemEntity;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Db\VaultEntity;
+use OCA\VaultCheck\Exception\MobileGateException;
 use OCA\VaultCheck\Exception\VaultException;
 use OCA\VaultCheck\Service\AuditService;
+use OCA\VaultCheck\Service\CollectionSeatGate;
+use OCA\VaultCheck\Service\CollectionService;
 use OCA\VaultCheck\Service\CursorService;
 use OCA\VaultCheck\Service\ItemService;
+use OCA\VaultCheck\Service\LicenseService;
 use OCA\VaultCheck\Service\VaultKeyService;
+use OCP\AppFramework\Utility\ITimeFactory;
 use OCP\IConfig;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
@@ -391,5 +396,197 @@ final class ItemServiceTest extends TestCase
 		$this->items->method('countActiveByUid')->willReturn(0);
 		$result = $svc->create('alice', $this->createParams(), null, 'sess-1');
 		$this->assertFalse($result['replayed']);
+	}
+
+	// ── VC-20.1 collection seat gate ────────────────────────────────────
+
+	/**
+	 * Real gate over mocked license/config/time so these tests exercise
+	 * the actual wire contract, not a stubbed twin of it.
+	 *
+	 * @param array<string,string> $initialUserValues
+	 */
+	private function seatGate(bool $seated, int $graceUntil = 0, array $initialUserValues = []): CollectionSeatGate
+	{
+		$license = $this->createMock(LicenseService::class);
+		if (!$seated) {
+			$license->method('assertMobileAccess')->willThrowException(
+				new MobileGateException('seat_required'),
+			);
+		}
+		$config = $this->createMock(IConfig::class);
+		$config->method('getAppValue')->willReturnCallback(
+			static fn (string $app, string $key, string $default = ''): string => $key === 'coll_gate_grace_until' ? (string)$graceUntil : $default,
+		);
+		$config->method('getUserValue')->willReturnCallback(
+			static fn (string $uid, string $app, string $key, string $default = ''): string => $initialUserValues[$key] ?? $default,
+		);
+		$time = $this->createMock(ITimeFactory::class);
+		$time->method('getTime')->willReturn(1_800_000_000);
+		return new CollectionSeatGate($license, $config, $time);
+	}
+
+	private function memberCollections(): CollectionService&MockObject
+	{
+		$collections = $this->createMock(CollectionService::class);
+		$collections->method('activeCollectionIds')->willReturn([5]);
+		return $collections;
+	}
+
+	private function cursorService(): CursorService
+	{
+		$config = $this->createMock(IConfig::class);
+		$config->method('getSystemValueString')->willReturnCallback(
+			static fn (string $key, string $default = ''): string => $key === 'secret' ? 'test-secret' : $default,
+		);
+		return new CursorService($config);
+	}
+
+	public function testListWithholdsCollectionRowsForUnseatedMember(): void
+	{
+		$personal = $this->itemEntity();
+		$personal->setSyncSeq(3);
+		$shared = $this->itemEntity('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+		$shared->setCollectionId(5);
+		$shared->setSyncSeq(9);
+		$this->items->method('findAllVisible')->willReturn([$personal, $shared]);
+		$svc = new ItemService(
+			$this->items,
+			$this->createMock(AuditService::class),
+			$this->cursorService(),
+			null,
+			$this->memberCollections(),
+			null,
+			$this->seatGate(false),
+		);
+		$result = $svc->list('alice', null);
+		$this->assertCount(1, $result['items']);
+		$this->assertSame(self::ITEM_ID, $result['items'][0]->getItemId());
+		$this->assertSame(1, $result['seat']['withheld']);
+		$this->assertFalse($result['seat']['has_seat']);
+		$this->assertTrue($result['seat']['requires_seat']);
+		// The watermark anchors past the withheld row (seq 9 > 3): withheld
+		// rows are consumed by the cursor, not re-fetched every delta.
+		$decoded = $this->cursorService()->decode($result['next_cursor'], 'alice');
+		$this->assertSame(9, $decoded['seq']);
+	}
+
+	public function testListServesCollectionRowsWhenSeated(): void
+	{
+		$shared = $this->itemEntity('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa');
+		$shared->setCollectionId(5);
+		$shared->setSyncSeq(9);
+		$this->items->method('findAllVisible')->willReturn([$this->itemEntity(), $shared]);
+		$svc = new ItemService(
+			$this->items,
+			$this->createMock(AuditService::class),
+			$this->cursorService(),
+			null,
+			$this->memberCollections(),
+			null,
+			$this->seatGate(true),
+		);
+		$result = $svc->list('alice', null);
+		$this->assertCount(2, $result['items']);
+		$this->assertSame(0, $result['seat']['withheld']);
+		$this->assertTrue($result['seat']['has_seat']);
+	}
+
+	public function testListSeatGrantForcesSyncReset(): void
+	{
+		// Previously observed gated ('0'), now seated → one forced reset so
+		// clients repull the rows the watermark silently consumed before.
+		$this->items->method('findAllVisible')->willReturn([]);
+		$svc = new ItemService(
+			$this->items,
+			$this->createMock(AuditService::class),
+			$this->cursorService(),
+			null,
+			$this->memberCollections(),
+			null,
+			$this->seatGate(true, 0, ['coll_gate_allowed' => '0']),
+		);
+		$result = $svc->list('alice', null);
+		$this->assertTrue($result['sync_reset']);
+	}
+
+	public function testCreateIntoCollectionWithoutSeatRejected(): void
+	{
+		$collections = $this->memberCollections();
+		$collections->method('assertActiveRole')->willReturn(['collection' => null, 'member' => null, 'role' => 'editor']);
+		$svc = new ItemService(
+			$this->items,
+			$this->createMock(AuditService::class),
+			$this->cursorService(),
+			null,
+			$collections,
+			null,
+			$this->seatGate(false),
+		);
+		$this->assertVaultError(
+			fn () => $svc->create('bob', [
+				'item_id' => self::ITEM_ID,
+				'ciphertext' => $this->envelope(),
+				'wrapped_cek' => $this->envelope('cek'),
+				'collection_id' => 7,
+			], null),
+			'seat_required',
+			403,
+		);
+	}
+
+	public function testMoveIntoCollectionWithoutSeatRejected(): void
+	{
+		$this->items->method('findByUidAndItemId')->willReturn($this->itemEntity(version: 2));
+		$collections = $this->memberCollections();
+		$collections->method('assertActiveRole')->willReturn(['collection' => null, 'member' => null, 'role' => 'editor']);
+		$svc = new ItemService(
+			$this->items,
+			$this->createMock(AuditService::class),
+			$this->cursorService(),
+			null,
+			$collections,
+			null,
+			$this->seatGate(false),
+		);
+		$this->assertVaultError(
+			fn () => $svc->update('alice', self::ITEM_ID, [
+				'base_version' => 2,
+				'collection_id' => 7,
+				'wrapped_cek' => $this->envelope('cek'),
+			], null),
+			'seat_required',
+			403,
+		);
+	}
+
+	public function testCollectionItemResolveUnseatedIsUniform404(): void
+	{
+		// An unseated member touching a shared row (update, delete,
+		// revisions) gets the same not_found as a non-member — the gate
+		// must not become an existence oracle.
+		$shared = $this->itemEntity(version: 2);
+		$shared->setCollectionId(5);
+		$this->items->method('findByUidAndItemId')->willReturn(null);
+		$this->items->method('findByCollectionAndItemId')->willReturn($shared);
+		$collections = $this->memberCollections();
+		$collections->method('effectiveRole')->willReturn('editor');
+		$svc = new ItemService(
+			$this->items,
+			$this->createMock(AuditService::class),
+			$this->cursorService(),
+			null,
+			$collections,
+			null,
+			$this->seatGate(false),
+		);
+		$this->assertVaultError(
+			fn () => $svc->update('alice', self::ITEM_ID, [
+				'base_version' => 2,
+				'ciphertext' => $this->envelope('new'),
+			], null),
+			'not_found',
+			404,
+		);
 	}
 }
