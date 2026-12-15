@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\Tests\Unit\AppInfo;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 
@@ -44,6 +45,7 @@ final class ServiceContainerDiRegistrationTest extends TestCase
 	}
 
 	/** @dataProvider registeredAppServices */
+	#[DataProvider('registeredAppServices')]
 	public function testFactoryPassesEnoughConstructorArguments(string $fqcn, int $argsPassed): void
 	{
 		$this->assertTrue(class_exists($fqcn), $fqcn . ' is registered but cannot be autoloaded');

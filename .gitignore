@@ -1,3 +1,4 @@
 .phpunit.result.cache
 node_modules/
 tests/E2E/test-results/
+tests/e2e/test-results/

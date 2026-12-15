@@ -11,7 +11,7 @@ foreach ([
 	'common/tokens', 'common/shell-chrome', 'common/app-layout', 'common/navigation',
 	'common/mobile-nav', 'common/form-controls', 'common/page-patterns',
 	'common/notification-surfaces', 'common/dialogs', 'common/switch-field',
-	'common/badges', 'common/surfaces', 'common/view-components', 'common/field-errors', 'vaultcheck-main', 'vaultcheck-claim',
+	'common/badges', 'common/surfaces', 'common/view-components', 'common/field-errors', 'vaultcheck-main', 'vaultcheck-claim', 'app',
 ] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }

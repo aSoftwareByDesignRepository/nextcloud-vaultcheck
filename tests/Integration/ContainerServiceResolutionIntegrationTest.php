@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\Tests\Integration;
 
+use PHPUnit\Framework\Attributes\DataProvider;
 use Test\TestCase;
 
 /**
@@ -64,6 +65,7 @@ class ContainerServiceResolutionIntegrationTest extends TestCase
 	}
 
 	/** @dataProvider registeredServices */
+	#[DataProvider('registeredServices')]
 	public function testServiceResolvesFromContainer(string $fqcn): void
 	{
 		$service = \OC::$server->get($fqcn);

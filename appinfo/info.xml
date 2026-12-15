@@ -295,15 +295,9 @@ VaultCheck kimlik bilgilerini (girişler, TOTP sırları, güvenli notlar) **yal
 		<keyword>zero-knowledge</keyword>
 		<keyword>totp</keyword>
 	</keywords>
-	<navigations>
-		<navigation>
-			<name>VaultCheck</name>
-			<route>vaultcheck.page.index</route>
-			<icon>app.svg</icon>
-			<order>12</order>
-			<type>link</type>
-		</navigation>
-	</navigations>
+	<!-- No <navigation> here: the menu entry is registered conditionally via
+	     NavGate — a static entry would advertise the app to users the
+	     configurable access door denies. -->
 	<repair-steps>
 		<install>
 			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>

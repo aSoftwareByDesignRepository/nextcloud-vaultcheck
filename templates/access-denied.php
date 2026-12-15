@@ -11,7 +11,7 @@
 \OCP\Util::addTranslations('vaultcheck');
 foreach ([
 	'common/tokens', 'common/shell-chrome', 'common/app-layout',
-	'common/form-controls', 'common/page-patterns', 'common/surfaces', 'vaultcheck-main',
+	'common/form-controls', 'common/page-patterns', 'common/surfaces', 'vaultcheck-main', 'app',
 ] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }

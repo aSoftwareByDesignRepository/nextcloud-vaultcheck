@@ -952,7 +952,7 @@ dialog.vc-dialog button.vc-dialog__close,
 	width: auto !important;
 	margin: 0 !important;
 	padding: 0 !important;
-	border: 1px solid var(--vc-border) !important;
+	border: 1px solid var(--vc-form-border, var(--color-border-maxcontrast)) !important;
 	border-radius: var(--vc-radius-pill);
 	background: var(--vc-bg-soft);
 	color: var(--vc-text);

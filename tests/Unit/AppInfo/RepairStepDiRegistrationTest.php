@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\VaultCheck\Tests\Unit\AppInfo;
 
 use OCP\IConfig;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\TestCase;
 use ReflectionClass;
 use ReflectionNamedType;
@@ -34,9 +35,8 @@ final class RepairStepDiRegistrationTest extends TestCase
 		return array_combine($unique, array_map(static fn (string $class): array => [$class], $unique));
 	}
 
-	/**
-	 * @dataProvider repairStepClassesFromInfoXml
-	 */
+	/** @dataProvider repairStepClassesFromInfoXml */
+	#[DataProvider('repairStepClassesFromInfoXml')]
 	public function testRepairStepIsRegisteredInApplication(string $class): void
 	{
 		$source = file_get_contents(dirname(__DIR__, 3) . '/lib/AppInfo/Application.php');
@@ -50,9 +50,8 @@ final class RepairStepDiRegistrationTest extends TestCase
 		);
 	}
 
-	/**
-	 * @dataProvider repairStepClassesFromInfoXml
-	 */
+	/** @dataProvider repairStepClassesFromInfoXml */
+	#[DataProvider('repairStepClassesFromInfoXml')]
 	public function testRepairStepFactoryPassesEnoughConstructorArguments(string $class): void
 	{
 		$source = file_get_contents(dirname(__DIR__, 3) . '/lib/AppInfo/Application.php');

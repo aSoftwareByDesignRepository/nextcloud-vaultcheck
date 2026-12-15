@@ -28,7 +28,7 @@ $licenseStatus = is_array($_['licenseStatus'] ?? null) ? $_['licenseStatus'] : n
 $licenseState = is_array($licenseStatus['state'] ?? null) ? $licenseStatus['state'] : null;
 $licenseSeatsCounts = is_array($licenseStatus['seats'] ?? null) ? $licenseStatus['seats'] : ['assigned' => 0, 'limit' => 0];
 
-$licenseSeatsPayload = is_array($_['licenseSeatsList'] ?? null) ? $_['licenseSeatsList'] : ($_['licenseSeats'] ?? []);
+$licenseSeatsPayload = is_array($_['licenseSeatsList'] ?? null) ? $_['licenseSeatsList'] : [];
 $seatRowsRaw = is_array($licenseSeatsPayload['data'] ?? null) ? $licenseSeatsPayload['data'] : [];
 
 $seatRows = [];

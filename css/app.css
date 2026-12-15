@@ -1,0 +1,49 @@
+/**
+ * VaultCheck app-local control armour.
+ *
+ * The shared form-controls pack establishes the control border token. This
+ * sheet is intentionally loaded last on app shells: Nextcloud core repaints
+ * disabled/native controls with very specific selectors, so the app canvas
+ * re-pins the visible border colour for vault-owned controls and portaled
+ * dialogs. Layout, sizing, and focus behaviour stay in the shared packs.
+ */
+
+#app-content.vc-app input[type="text"],
+#app-content.vc-app input[type="email"],
+#app-content.vc-app input[type="password"],
+#app-content.vc-app input[type="search"],
+#app-content.vc-app input[type="url"],
+#app-content.vc-app input[type="number"],
+#app-content.vc-app select,
+#app-content.vc-app textarea,
+dialog.vc-dialog input[type="text"],
+dialog.vc-dialog input[type="password"],
+dialog.vc-dialog input[type="search"],
+dialog.vc-dialog select,
+dialog.vc-dialog textarea,
+.vc-dialog input[type="text"],
+.vc-dialog input[type="password"],
+.vc-dialog input[type="search"],
+.vc-dialog select,
+.vc-dialog textarea {
+	border-color: var(--vc-form-border, var(--color-border-maxcontrast));
+}
+
+#app-content.vc-app input:disabled,
+#app-content.vc-app select:disabled,
+#app-content.vc-app textarea:disabled,
+dialog.vc-dialog input:disabled,
+dialog.vc-dialog select:disabled,
+dialog.vc-dialog textarea:disabled,
+.vc-dialog input:disabled,
+.vc-dialog select:disabled,
+.vc-dialog textarea:disabled {
+	border-color: var(--vc-form-border, var(--color-border-maxcontrast));
+	opacity: 1;
+}
+
+#app-content.vc-app .vc-btn--secondary,
+dialog.vc-dialog .vc-btn--secondary,
+.vc-dialog .vc-btn--secondary {
+	border-color: var(--vc-form-border, var(--color-border-maxcontrast));
+}

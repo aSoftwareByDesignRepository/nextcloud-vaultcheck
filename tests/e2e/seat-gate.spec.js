@@ -2,7 +2,7 @@
 'use strict'
 const { test, expect } = require('@playwright/test')
 const { execFileSync } = require('node:child_process')
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, occ } = require('./helpers/vault')
 
 /**
  * VC-20.1 persona cell: the unseated collection member.
@@ -98,18 +98,33 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 	let bob
 	let collId = 0
 	let sharedItemId = ''
+	let priorGraceUntil = ''
 
 	test.beforeAll(() => {
 		alice = provisionUser('en')
 		bob = provisionUser('en')
 		revokeSeat(bob.uid) // clean slate — no stale row from a killed run
 		grantSeat(alice.uid) // owner/manager needs a seat for her own collection writes
+		// Hermetic gate state: the upgrade grace window is a global product
+		// feature, not noise. Disarm it for this persona cell and restore the
+		// instance value afterwards. Reading it through the seated owner is
+		// vacuous (a seated user never reports grace), which is why the earlier
+		// precondition passed while unseated Bob was still legally in-grace.
+		try {
+			priorGraceUntil = occ(['config:app:get', 'vaultcheck', 'coll_gate_grace_until']).trim()
+		} catch {
+			priorGraceUntil = ''
+		}
+		occ(['config:app:set', 'vaultcheck', 'coll_gate_grace_until', '--value=0'])
 	})
 	test.afterAll(() => {
 		revokeSeat(alice && alice.uid)
 		revokeSeat(bob && bob.uid)
 		deprovisionUser(alice && alice.uid)
 		deprovisionUser(bob && bob.uid)
+		try {
+			occ(['config:app:set', 'vaultcheck', 'coll_gate_grace_until', `--value=${priorGraceUntil === '' ? '0' : priorGraceUntil}`])
+		} catch { /* cleanup must never mask the test result */ }
 	})
 
 	test('setup: both vaults, collection + bob as editor, shared item', async ({ page }) => {

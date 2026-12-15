@@ -2,9 +2,9 @@
 const { defineConfig, devices } = require('@playwright/test')
 
 /**
- * VaultCheck slice-1 E2E. Config lives in the owned tests/E2E tree;
+ * VaultCheck slice-1 E2E. Config lives in the owned tests/e2e tree;
  * invoke from the app dir:
- *   npx playwright test -c tests/E2E/playwright.config.js
+ *   npx playwright test -c tests/e2e/playwright.config.js
  * @playwright/test resolves from a sibling app's node_modules when this
  * app has none yet (NODE_PATH) — see the slice report.
  */

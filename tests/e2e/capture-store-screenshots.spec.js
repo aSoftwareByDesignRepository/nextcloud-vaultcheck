@@ -19,7 +19,7 @@ const { provisionUser, deprovisionUser, login, initVault, LABELS } = require('./
  *   06 Item editor (login form)
  *
  * Run from the app dir:
- *   npx playwright test -c tests/E2E/playwright.config.js --project=chromium-store tests/E2E/capture-store-screenshots.spec.js
+ *   npx playwright test -c tests/e2e/playwright.config.js --project=chromium-store tests/e2e/capture-store-screenshots.spec.js
  */
 
 const PASS = 'correct horse battery staple 42!'

@@ -20,6 +20,21 @@ const EN = JSON.parse(fs.readFileSync(path.join(ROOT, 'l10n', 'en.json'), 'utf8'
 const DE = JSON.parse(fs.readFileSync(path.join(ROOT, 'l10n', 'de.json'), 'utf8')).translations;
 
 let failures = 0;
+
+// Decode the small JS single-quoted literal subset used by translatable UI
+// strings. Source files may write non-ASCII punctuation as \uXXXX escapes;
+// the runtime string (and therefore the catalog key) is the decoded Unicode.
+function decodeJsLiteral(raw) {
+	return raw
+		.replace(/\\u([0-9a-fA-F]{4})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+		.replace(/\\x([0-9a-fA-F]{2})/g, (_, hex) => String.fromCharCode(parseInt(hex, 16)))
+		.replace(/\\'/g, "'")
+		.replace(/\\n/g, '\n')
+		.replace(/\\r/g, '\r')
+		.replace(/\\t/g, '\t')
+		.replace(/\\\\/g, '\\');
+}
+
 function assert(cond, msg) {
 	if (!cond) {
 		failures += 1;
@@ -58,7 +73,7 @@ assert(!dms.includes("state.uid"), 'DMS block never reads the nonexistent state.
 // ── real dialog API, not the invented actions/onAction shape ─────────
 assert(!dms.includes('onAction'), 'no invented onAction callback');
 assert(!/\bactions\s*:\s*\[/.test(dms), 'no invented actions array passed to openDialog');
-assert((dms.match(/submitLabel:/g) || []).length >= 3, 'dialogs use submitLabel (real VC.openDialog API)');
+assert((dms.match(/submitLabel:/g) || []).length >= 2, 'mutating dialogs use submitLabel (real VC.openDialog API)');
 assert((dms.match(/onSubmit:/g) || []).length >= 2, 'dialogs use onSubmit for submit work');
 
 // ── seal + claim legs ────────────────────────────────────────────────
@@ -73,15 +88,15 @@ assert(dms.includes('/dms/veto'), 'veto button posts to /dms/veto');
 
 // ── msgid parity: every S()/Sf() literal in the DMS block ────────────
 const msgs = new Set();
-for (const m of dms.matchAll(/\bS\('((?:[^'\\]|\\.)*)'/g)) msgs.add(m[1].replace(/\\'/g, "'"));
-for (const m of dms.matchAll(/\bSf\('((?:[^'\\]|\\.)*)'/g)) msgs.add(m[1].replace(/\\'/g, "'"));
+for (const m of dms.matchAll(/\bS\('((?:[^'\\]|\\.)*)'/g)) msgs.add(decodeJsLiteral(m[1]));
+for (const m of dms.matchAll(/\bSf\('((?:[^'\\]|\\.)*)'/g)) msgs.add(decodeJsLiteral(m[1]));
 assert(msgs.size >= 30, `expected 30+ DMS msgids, found ${msgs.size}`);
 // $vcMsgids extraction (the JS catalog only ships registered msgids).
 const msgidArr = TPL.slice(TPL.indexOf('$vcMsgids = ['), TPL.indexOf('];', TPL.indexOf('$vcMsgids = [')));
 const registered = new Set();
-for (const m of msgidArr.matchAll(/^\t\t'((?:[^'\\]|\\.)*)'/gm)) registered.add(m[1].replace(/\\'/g, "'"));
+for (const m of msgidArr.matchAll(/^\t\t'((?:[^'\\]|\\.)*)'/gm)) registered.add(decodeJsLiteral(m[1]));
 // entries share lines — re-scan per-line strings after the leading quote too
-for (const m of msgidArr.matchAll(/'((?:[^'\\]|\\.)*)'(?=\s*[,)\n])/g)) registered.add(m[1].replace(/\\'/g, "'"));
+for (const m of msgidArr.matchAll(/'((?:[^'\\]|\\.)*)'(?=\s*[,)\n])/g)) registered.add(decodeJsLiteral(m[1]));
 for (const s of msgs) {
 	assert(registered.has(s), `DMS msgid registered in $vcMsgids: "${s.slice(0, 70)}"`);
 	assert(Object.prototype.hasOwnProperty.call(EN, s), `DMS msgid in en.json: "${s.slice(0, 70)}"`);

@@ -246,7 +246,7 @@ class CompanionLicenseMiddleware extends Middleware
 	private function normalizeApiPath(string $pathInfo): string
 	{
 		$path = $pathInfo;
-		foreach (['/index.php/apps/vaultcheck', '/apps/vaultcheck'] as $prefix) {
+		foreach (['/index.php/apps/vaultcheck', '/apps/vaultcheck'] as $prefix) { // urlgate:ok — path-prefix normalization input, not URL emission
 			if ($path === $prefix) {
 				return '/';
 			}

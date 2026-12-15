@@ -17,7 +17,7 @@ foreach ([
 	// vaultcheck-main carries the nav-footer (Help popover) styles —
 	// page-start renders the footer on every shell page, so omitting it
 	// here left Help unstyled (36px) and dead (20261215).
-	'common/badges', 'common/surfaces', 'vaultcheck-main', 'common/license-page', 'vc',
+	'common/badges', 'common/surfaces', 'vaultcheck-main', 'common/license-page', 'vc', 'app',
 ] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }

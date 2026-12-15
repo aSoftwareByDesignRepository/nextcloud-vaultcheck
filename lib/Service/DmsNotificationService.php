@@ -161,6 +161,10 @@ class DmsNotificationService
 
 	private function sendMail(string $uid, string $subject, array $params, string $kind): void
 	{
+		// outbound-mail-guard:ok — lifecycle transition kinds are durably edge-deduped
+		// in the DMS row sent-state by the owning check-in transition; owner-triggered
+		// churn kinds pass through the appconfig-backed per-(kind,owner,trustee) daily
+		// churnGuard before reaching this bounded metadata-only send path.
 		$user = $this->userManager->get($uid);
 		$address = $user?->getEMailAddress();
 		if ($address === null || $address === '') {

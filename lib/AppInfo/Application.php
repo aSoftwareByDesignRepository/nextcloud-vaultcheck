@@ -63,6 +63,7 @@ use OCA\VaultCheck\Service\DmsService;
 use OCA\VaultCheck\Service\ExportService;
 use OCA\VaultCheck\Service\ItemService;
 use OCA\VaultCheck\Service\VaultKeyService;
+use OCA\VaultCheck\Support\NavGate;
 use OCP\AppFramework\App;
 use OCP\AppFramework\Bootstrap\IBootContext;
 use OCP\AppFramework\Bootstrap\IBootstrap;
@@ -488,7 +489,17 @@ class Application extends App implements IBootstrap
 
 	public function boot(IBootContext $context): void
 	{
-		// The app-menu entry is static in info.xml <navigation> — VaultCheck is
-		// member-scoped (every user owns their vault), so no NavGate is needed.
+		$app = $context->getAppContainer();
+		// Menu entry only for users with app access — VaultCheck is member-shaped
+		// but has a configurable whole-app access door, so a static entry would
+		// advertise a dead/403 door to excluded users.
+		NavGate::register(
+			$app,
+			'vaultcheck.page.index',
+			'app.svg',
+			'VaultCheck',
+			12,
+			static fn(string $uid): bool => $app->get(AccessControlService::class)->canAccessApp($uid),
+		);
 	}
 }

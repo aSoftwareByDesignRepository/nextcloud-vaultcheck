@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace OCA\VaultCheck\Tests\Integration;
 
 use OCP\Migration\IOutput;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Test\TestCase;
 
 /**
@@ -48,9 +49,8 @@ final class UpgradeRepairIntegrationTest extends TestCase
 		return $out;
 	}
 
-	/**
-	 * @dataProvider repairStepClassesFromInfoXml
-	 */
+	/** @dataProvider repairStepClassesFromInfoXml */
+	#[DataProvider('repairStepClassesFromInfoXml')]
 	public function testRepairStepResolvesFromContainer(string $class): void
 	{
 		$step = \OCP\Server::get($class);
@@ -61,9 +61,9 @@ final class UpgradeRepairIntegrationTest extends TestCase
 	 * Ensure* steps are the idempotent schema repairs run on install and
 	 * post-migration — running them for real catches fatals the container
 	 * resolution alone cannot see.
-	 *
-	 * @dataProvider ensureStepClassesFromInfoXml
 	 */
+	/** @dataProvider ensureStepClassesFromInfoXml */
+	#[DataProvider('ensureStepClassesFromInfoXml')]
 	public function testEnsureStepRunsWithoutFatal(string $class): void
 	{
 		$step = \OCP\Server::get($class);

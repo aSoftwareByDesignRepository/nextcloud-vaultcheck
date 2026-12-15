@@ -4,5 +4,7 @@
   "vc-radio": "radio label row styled by the form-controls label:has(> input[type=radio]) recipe",
   "vc-workspace-root": "workspace section mount hook (data-vc-root); layout via vc-workspace children",
   "vc-recovery__group-value": "recovery group value span; typography inherited from styled .vc-recovery__group",
-  "vc-health-jump": "health finding jump button; all styling from .vc-btn--secondary, row layout from .vc-health-row"
+  "vc-health-jump": "health finding jump button; all styling from .vc-btn--secondary, row layout from .vc-health-row",
+  "vc-vault-nav__new": "shared-vault creation action hook; button styling and layout come from .vc-nav__link",
+  "vc-list-section__title": "vault list section heading hook; typography comes from .vc-item-row__title and section spacing from .vc-list-section"
 }

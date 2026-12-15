@@ -12,7 +12,7 @@ $vcL = $_['l10nOverride'] ?? $l;
 
 \OCP\Util::addScript('vaultcheck', 'common/l10n-boot');
 \OCP\Util::addTranslations('vaultcheck');
-foreach (['common/tokens', 'common/form-controls', 'common/notification-surfaces', 'common/badges', 'common/surfaces', 'vaultcheck-claim'] as $vcStyle) {
+foreach (['common/tokens', 'common/form-controls', 'common/notification-surfaces', 'common/badges', 'common/surfaces', 'vaultcheck-claim', 'app'] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }
 foreach (['vendor/libsodium-sumo', 'vendor/libsodium-wrappers', 'vendor/vaultcrypto', 'vaultcheck-claim-page'] as $vcScript) {
