@@ -28,6 +28,7 @@ final class CompanionControllerTest extends TestCase
 	{
 		$request = $this->createMock(IRequest::class);
 		$request->method('getHeader')->willReturn($marker ?? '');
+		$request->method('getRemoteAddress')->willReturn('203.0.113.7');
 
 		$user = $this->createMock(IUser::class);
 		$user->method('getUID')->willReturn('alice');
@@ -112,6 +113,134 @@ final class CompanionControllerTest extends TestCase
 			'signatureB64' => null,
 		])->bootstrap());
 		$this->assertArrayNotHasKey('payloadB64', $licensing);
+		$this->assertArrayNotHasKey('envelope', $licensing);
+	}
+
+	/** @return array<string,mixed> gratis, unseated gate state */
+	private function gratisGate(bool $seated): array
+	{
+		return [
+			'hasLicense' => false,
+			'licenseValid' => false,
+			'seatAssigned' => $seated,
+			'seatWithinLimit' => $seated,
+			'planActive' => true,
+			'gratis' => true,
+			'expiresAt' => null,
+			'agentsUsed' => 0,
+			'agentsLimit' => LicenseService::FREE_AGENT_SLOTS,
+			'payloadB64' => null,
+			'signatureB64' => null,
+		];
+	}
+
+	public function testGratisBootstrapClaimsSeatAndShipsStrictGratisShape(): void
+	{
+		// First-run gratis (VC-06 BQ-2): bootstrap claims the seat under
+		// the lock, then ships gratis=true + budget + consistent seat
+		// state and NO envelope material of any kind.
+		$request = $this->createMock(IRequest::class);
+		$request->method('getHeader')->willReturn('1');
+		$request->method('getRemoteAddress')->willReturn('203.0.113.7');
+
+		$user = $this->createMock(IUser::class);
+		$user->method('getUID')->willReturn('alice');
+		$user->method('getDisplayName')->willReturn('Alice');
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('getUser')->willReturn($user);
+
+		$session = $this->createMock(ISession::class);
+		$session->method('get')->willReturn(null);
+
+		$license = $this->createMock(LicenseService::class);
+		$license->method('gateState')->willReturnOnConsecutiveCalls(
+			$this->gratisGate(false),
+			$this->gratisGate(true),
+		);
+		$license->method('status')->willReturn([
+			'state' => null,
+			'seats' => ['assigned' => 1],
+		]);
+		$license->method('gratisSeats')->willReturn(3);
+		$license->expects($this->once())->method('trySelfAssignGratisSeat')
+			->with('alice', '203.0.113.7')->willReturn(true);
+
+		$vaults = $this->createMock(VaultKeyService::class);
+		$vaults->method('getVault')->willReturn(null);
+		$dms = $this->createMock(DmsMapper::class);
+		$dms->method('findByOwner')->willReturn(null);
+		$appManager = $this->createMock(IAppManager::class);
+		$appManager->method('getAppVersion')->willReturn('9.9.9');
+
+		$controller = new CompanionController(
+			'vaultcheck', $request, $userSession, $session,
+			$license, $vaults, $dms, $appManager,
+		);
+		$response = $controller->bootstrap();
+		$data = $response->getData();
+		$licensing = $this->licensing($response);
+
+		$this->assertTrue($licensing['gratis']);
+		$this->assertSame(3, $licensing['gratisSeats']);
+		$this->assertTrue($licensing['enabledForUser']);
+		$this->assertSame(0, $licensing['mobileSeats']);
+		$this->assertSame(0, $licensing['agentTokens']);
+		$this->assertNull($licensing['expiresAt']);
+		$this->assertArrayNotHasKey('payloadB64', $licensing);
+		$this->assertArrayNotHasKey('signatureB64', $licensing);
+		$this->assertArrayNotHasKey('envelope', $licensing);
+		$this->assertArrayNotHasKey('vendorPublicKeyB64', $licensing);
+		$this->assertTrue($data['seatAssigned']);
+		$this->assertTrue($data['seatWithinLimit']);
+		$this->assertSame('ok', $data['licenseAccess']);
+	}
+
+	public function testGratisBootstrapWithExhaustedBudgetStaysUnseated(): void
+	{
+		// Budget full: the claim fails closed (false), bootstrap still
+		// renders — unseated, enabledForUser false, no_license.
+		$request = $this->createMock(IRequest::class);
+		$request->method('getHeader')->willReturn('1');
+		$request->method('getRemoteAddress')->willReturn('203.0.113.7');
+
+		$user = $this->createMock(IUser::class);
+		$user->method('getUID')->willReturn('alice');
+		$user->method('getDisplayName')->willReturn('Alice');
+		$userSession = $this->createMock(IUserSession::class);
+		$userSession->method('getUser')->willReturn($user);
+
+		$session = $this->createMock(ISession::class);
+		$session->method('get')->willReturn(null);
+
+		$license = $this->createMock(LicenseService::class);
+		$license->method('gateState')->willReturn($this->gratisGate(false));
+		$license->method('status')->willReturn([
+			'state' => null,
+			'seats' => ['assigned' => 3],
+		]);
+		$license->method('gratisSeats')->willReturn(3);
+		$license->expects($this->once())->method('trySelfAssignGratisSeat')
+			->willReturn(false);
+
+		$vaults = $this->createMock(VaultKeyService::class);
+		$vaults->method('getVault')->willReturn(null);
+		$dms = $this->createMock(DmsMapper::class);
+		$dms->method('findByOwner')->willReturn(null);
+		$appManager = $this->createMock(IAppManager::class);
+		$appManager->method('getAppVersion')->willReturn('9.9.9');
+
+		$controller = new CompanionController(
+			'vaultcheck', $request, $userSession, $session,
+			$license, $vaults, $dms, $appManager,
+		);
+		$response = $controller->bootstrap();
+		$data = $response->getData();
+		$licensing = $this->licensing($response);
+
+		$this->assertTrue($licensing['gratis']);
+		$this->assertFalse($licensing['enabledForUser']);
+		$this->assertFalse($data['seatAssigned']);
+		$this->assertSame('no_license', $data['licenseAccess']);
 		$this->assertArrayNotHasKey('envelope', $licensing);
 	}
 }

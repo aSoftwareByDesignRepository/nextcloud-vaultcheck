@@ -56,6 +56,18 @@ class CompanionController extends Controller
 		}
 		$uid = $user->getUID();
 		$state = $this->license->gateState($uid);
+		if (($state['gratis'] ?? false) && !($state['seatAssigned'] ?? false)) {
+			// Gratis first-run (VC-06 BQ-2): bootstrap is the one endpoint
+			// the seat gate must not block, and a gratis server has no
+			// signed envelope for the companion to verify — so claim the
+			// gratis seat here (lock-serialized, audited; a full budget
+			// or a concurrently applied licence simply leaves the user
+			// unseated and the wall renders). Every other companion API
+			// still re-checks the seat server-side before serving.
+			$ip = trim((string)$this->request->getRemoteAddress());
+			$this->license->trySelfAssignGratisSeat($uid, $ip !== '' ? $ip : null);
+			$state = $this->license->gateState($uid);
+		}
 		$status = $this->license->status();
 		$enabledForUser = $state['seatAssigned'] && $state['seatWithinLimit'] && $state['planActive'];
 		$expiresAt = is_array($status['state'] ?? null) ? ($status['state']['validUntil'] ?? null) : null;
@@ -72,6 +84,13 @@ class CompanionController extends Controller
 			'agentsFreeLimit' => LicenseService::FREE_AGENT_SLOTS,
 			'enabledForUser' => $enabledForUser,
 			'expiresAt' => is_string($expiresAt) ? $expiresAt : null,
+			// Gratis claim (VC-06 BQ-2) — strict shape only: the
+			// companion honours it solely when no envelope material is
+			// present, the key has no licence counters/expiry, and the
+			// seat fields below are fully consistent. Counters only;
+			// no admin-scope envelope data (BL-5 unchanged).
+			'gratis' => (bool)($state['gratis'] ?? false),
+			'gratisSeats' => $this->license->gratisSeats(),
 		];
 		// BL-5: the signed license envelope (customerId, validity, seat
 		// counters, vendor pubkey) is admin-scope data — the same fields

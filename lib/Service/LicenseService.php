@@ -32,6 +32,11 @@ use OCP\Lock\LockedException;
  * hook (VC-06 BQ-2). 0 = hard seat gate; >0 = that many self-assigned
  * companion seats work without any license. Seats assigned under gratis
  * count against the gratis budget only while no license is applied.
+ * The companion bootstrap claims a gratis seat via
+ * {@see trySelfAssignGratisSeat()} so first-run mobile (which verifies
+ * the strict gratis shape in its bootstrap licensing block) can pass
+ * the seat gate without ever presenting a signed envelope; every
+ * gated API re-checks the seat server-side regardless.
  */
 class LicenseService
 {
@@ -246,14 +251,47 @@ class LicenseService
 	/**
 	 * @throws MobileGateException
 	 */
-	private function selfAssignGratisSeat(string $uid): void
+	/**
+	 * Bootstrap claim (VC-06 gratis first-run): seat the user under the
+	 * gratis budget when eligible, without throwing — the bootstrap
+	 * endpoint must render its gate state, never 402. Returns true when
+	 * the user holds a seat row after the call (pre-existing or newly
+	 * claimed); false when gratis is ineligible (licence stored,
+	 * budget exhausted/zero). Eligibility is re-validated inside the
+	 * seat lock so a licence applied concurrently cannot be raced by a
+	 * gratis insert.
+	 */
+	public function trySelfAssignGratisSeat(string $uid, ?string $ip = null): bool
+	{
+		$state = $this->gateState($uid);
+		if ($state['seatAssigned']) {
+			return true;
+		}
+		if (!$state['gratis']) {
+			return false;
+		}
+		try {
+			$this->selfAssignGratisSeat($uid, $ip);
+		} catch (MobileGateException) {
+			return false;
+		}
+		return $this->isUserSeated($uid);
+	}
+
+	private function selfAssignGratisSeat(string $uid, ?string $ip = null): void
 	{
 		$this->withExclusiveLock(
 			self::SEAT_LOCK,
 			'seat_limit_exceeded',
-			function () use ($uid): void {
+			function () use ($uid, $ip): void {
 				if ($this->seats->findByUid($uid) !== null) {
 					return;
+				}
+				// Re-validate inside the lock: gratis exists only while
+				// no licence is stored and the budget is still open.
+				// A racing licence apply (or budget cut) must win.
+				if ($this->licenseState->findSingleton() !== null || $this->gratisSeats() < 1) {
+					throw new MobileGateException('seat_limit_exceeded');
 				}
 				if ($this->seats->countAll() >= $this->gratisSeats()) {
 					throw new MobileGateException('seat_limit_exceeded');
@@ -263,6 +301,7 @@ class LicenseService
 				$seat->setAssignedAt($this->timeFactory->getTime());
 				$seat->setAssignedBy('gratis');
 				$this->seats->insert($seat);
+				$this->audit->record($uid, 'seat_assign', $uid, $ip);
 			},
 		);
 	}
