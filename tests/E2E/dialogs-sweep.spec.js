@@ -177,13 +177,13 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 
 	test('collections stack: shared → manage → activity, one exit each', async ({ page }) => {
 		await unlock(page, user)
-		await page.getByRole('link', { name: 'Shared collections' }).first().click()
-		const list = page.getByRole('dialog', { name: 'Shared collections' })
+		await page.getByRole('button', { name: /New shared vault/ }).click()
+		const list = page.getByRole('dialog', { name: 'Shared vaults' })
 		await expect(list).toBeVisible()
 		await expectSingleExit(list)
 		await axeTop(page)
-		await list.getByLabel('New collection name').fill('SweepColl')
-		await list.getByRole('button', { name: 'Create collection' }).click()
+		await list.getByLabel('New vault name').fill('SweepColl')
+		await list.getByRole('button', { name: 'Create vault' }).click()
 		const manage = page.getByRole('dialog', { name: 'Manage collection' })
 		await expect(manage).toBeVisible()
 		await page.waitForTimeout(800)

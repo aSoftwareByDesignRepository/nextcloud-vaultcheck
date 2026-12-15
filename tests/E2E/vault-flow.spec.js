@@ -106,7 +106,9 @@ test.describe.serial('vault lifecycle', () => {
 		await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
 		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
 		await page.getByLabel('Search items', { exact: true }).fill('edited')
-		await page.getByRole('button', { name: 'Clear', exact: true }).click()
+		// Vaults-first slice: the chips' "Clear all" is the single
+		// clear-everything owner (panel Clear button deleted).
+		await page.getByRole('button', { name: 'Clear all', exact: true }).click()
 		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
 	})
 
@@ -135,7 +137,7 @@ test.describe.serial('vault lifecycle', () => {
 		await expect(page.getByText('Your vault is empty.')).toBeVisible()
 	})
 
-	test('overview: sort select, type pills, search highlight + shortcut (pass-24)', async ({ page }) => {
+	test('overview: sort select, type pills, search highlight + shortcut (pass-24, vaults-first)', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
 		async function addLogin(title, username) {
 			await page.getByRole('button', { name: 'New item', exact: true }).click()
@@ -150,6 +152,17 @@ test.describe.serial('vault lifecycle', () => {
 		}
 		await addLogin('Zebra Bank', 'zoe@bank.example')
 		await addLogin('Aardvark Mail', 'alice@mail.example')
+		// Vaults-first AC-3.1/3.3: Back dismisses the detail — the pane
+		// stops existing (no placeholder card, no reserved column).
+		await page.getByRole('button', { name: 'Back to list' }).click()
+		await expect(page.locator('#vc-detail')).toBeHidden()
+		await expect(page.locator('#vc-vault')).not.toContainText('Select an item to view its details')
+		await expect(page.locator('.vc-workspace')).not.toHaveClass(/vc-workspace--has-detail/)
+		// AC-2.1: exactly one filter band — the type pills live INSIDE
+		// the Recipe A panel now, and Sort sits in the list head.
+		await expect(page.locator('#vc-filter-panel #vc-type-pills')).toBeVisible()
+		await expect(page.locator('.vc-list-head #vc-filter-sort')).toBeVisible()
+		await expect(page.locator('#vc-filter-clear')).toHaveCount(0)
 		const rows = page.locator('#vc-item-list .vc-item-row')
 		// Default sort (favorites, then name): Aardvark before Zebra.
 		await expect(rows).toHaveCount(2)
@@ -171,6 +184,13 @@ test.describe.serial('vault lifecycle', () => {
 		await expect(page.getByText('No items match your filters. Clear the filters or add a new item.')).toBeVisible()
 		await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
 		await expect(rows).toHaveCount(2)
+		// AC-2.3: Sort is not a filter — clearing filters keeps it.
+		await page.getByLabel('Sort by').selectOption('titleDesc')
+		await page.getByRole('button', { name: 'Secure notes', exact: true }).click()
+		await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
+		await expect(page.getByLabel('Sort by')).toHaveValue('titleDesc')
+		await expect(rows.first()).toContainText('Zebra Bank')
+		await page.getByLabel('Sort by').selectOption('fav')
 		// Live search highlights the match in the row and counts results.
 		await page.getByLabel('Search items', { exact: true }).fill('aardvark')
 		await expect(rows).toHaveCount(1)

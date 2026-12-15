@@ -146,6 +146,9 @@
 		selectedId: null, lastRowEl: null,
 		revealed: new Set(),
 		filter: { q: '', folder: '', tag: '', type: '', favorite: false, sort: 'fav' },
+		/* Vault scope (vaults-first slice 2026-12-15): 'all' | 'mine' |
+		   collectionId. Presentation only — server authz unchanged. */
+		vaultScope: 'all',
 		editorApi: null, draft: null, editingId: null,
 		pendingInit: null, recoveryGroupIndex: 0,
 		totpTimer: null, lockTimer: null, clipboardTimer: null,
@@ -416,6 +419,8 @@
 		showState('loading');
 		setBusy(true);
 		await loadItems();
+		renderVaultNav();
+		dispatchNavHash();
 		showState('vault');
 		setBusy(false);
 		refreshPageActions();
@@ -1214,8 +1219,168 @@
 	}
 
 	/* ---------- items: filter + list (VC-16) ---------- */
+	/* Vault scope (vaults-first slice): which vault's items the list
+	   shows. 'all' = everything grouped, 'mine' = personal only,
+	   number = that shared vault only. */
+	function scopeMatches(rec) {
+		if (state.vaultScope === 'mine') return !rec.collectionId;
+		if (typeof state.vaultScope === 'number') return rec.collectionId === state.vaultScope;
+		return true;
+	}
+	function vaultScopeTitle() {
+		if (state.vaultScope === 'mine') return S('My Vault');
+		if (typeof state.vaultScope === 'number') {
+			var c = state.collections.get(state.vaultScope);
+			return (c && c.name) || S('Shared vault');
+		}
+		return S('All items');
+	}
+	function focusUnlockPassphrase() {
+		announce(S('Vault locked. Unlock to continue.'));
+		var pw = $('vc-unlock-passphrase');
+		if (pw) pw.focus();
+	}
+	function syncVaultHead() {
+		var title = $('vc-list-title');
+		if (title) title.textContent = vaultScopeTitle();
+		var badge = $('vc-vault-role-badge');
+		var badgeLabel = $('vc-vault-role-label');
+		var peopleBtn = $('vc-vault-people');
+		var coll = typeof state.vaultScope === 'number' ? state.collections.get(state.vaultScope) : null;
+		if (badge && badgeLabel) {
+			if (coll) { badgeLabel.textContent = roleLabelTop(coll.role); badge.hidden = false; }
+			else badge.hidden = true;
+		}
+		if (peopleBtn) {
+			var canManage = !!coll && coll.status === 'active' && roleRank(coll.role) >= 3;
+			peopleBtn.hidden = !canManage;
+			if (canManage && !peopleBtn.dataset.vcBound) {
+				peopleBtn.dataset.vcBound = '1';
+				peopleBtn.addEventListener('click', function () {
+					if (typeof state.vaultScope === 'number') openManageDialog(state.vaultScope);
+				});
+			}
+		}
+	}
+	function setVaultScope(scope) {
+		if (typeof scope === 'number') {
+			var c = state.collections.get(scope);
+			if (!c || c.status !== 'active') scope = 'all';
+		}
+		if (scope !== 'all' && scope !== 'mine' && typeof scope !== 'number') scope = 'all';
+		state.vaultScope = scope;
+		try {
+			var h = scope === 'all' ? '#vault-all' : scope === 'mine' ? '#vault-mine' : '#vault-' + scope;
+			if (location.hash !== h) history.replaceState(null, '', h);
+		} catch (e) { /* hash is a hint, never fatal */ }
+		if (state.selectedId) {
+			var rec = state.items.get(state.selectedId);
+			if (!rec || !scopeMatches(rec)) renderDetailPlaceholder();
+		}
+		syncVaultNavActive();
+		syncVaultHead();
+		renderList();
+	}
+	/* Sidebar "Shared vaults" places: injected by app JS into the
+	   synced check-shell body (template stays untouched). */
+	var VAULT_USERS_ICON = '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>';
+	function renderVaultNav() {
+		var navBody = document.querySelector('.vc-nav__body');
+		if (!navBody) return;
+		var sec = $('vc-vault-nav-section');
+		if (!sec) {
+			sec = el('section', { class: 'vc-nav__group', id: 'vc-vault-nav-section', 'aria-labelledby': 'vc-vault-nav-title' });
+			sec.appendChild(el('h3', { class: 'vc-nav__group-label', id: 'vc-vault-nav-title', text: S('Shared vaults') }));
+			sec.appendChild(el('ul', { class: 'vc-nav__list', id: 'vc-vault-nav-list' }));
+			var newBtn = el('button', { type: 'button', class: 'vc-nav__link vc-vault-nav__new', text: '+ ' + S('New shared vault') });
+			newBtn.addEventListener('click', function () {
+				if (!state.vmk) { focusUnlockPassphrase(); return; }
+				openCollectionsDialog();
+			});
+			sec.appendChild(newBtn);
+		}
+		var firstGroup = navBody.querySelector('.vc-nav__group');
+		if (firstGroup && sec.previousElementSibling !== firstGroup) {
+			navBody.insertBefore(sec, firstGroup.nextSibling);
+		}
+		var list = $('vc-vault-nav-list');
+		if (!list) return;
+		while (list.firstChild) list.removeChild(list.firstChild);
+		state.collections.forEach(function (coll) {
+			if (coll.status !== 'active') return;
+			var iconWrap = el('span', { class: 'vc-nav__icon', 'aria-hidden': 'true' });
+			var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+			svg.setAttribute('viewBox', '0 0 24 24');
+			svg.setAttribute('fill', 'none');
+			svg.setAttribute('stroke', 'currentColor');
+			svg.setAttribute('stroke-width', '2');
+			svg.setAttribute('aria-hidden', 'true');
+			svg.setAttribute('focusable', 'false');
+			svg.innerHTML = VAULT_USERS_ICON;
+			iconWrap.appendChild(svg);
+			var label = el('span', { class: 'vc-nav__label' }, [
+				el('span', { class: 'vc-nav__name', text: coll.name || S('Shared vault') }),
+				el('span', { class: 'vc-nav__hint', text: roleLabelTop(coll.role) })
+			]);
+			var a = el('a', { class: 'vc-nav__link', href: '#vault-' + coll.id, 'data-vault-scope': String(coll.id) }, [iconWrap, label]);
+			a.addEventListener('click', function (ev) {
+				ev.preventDefault();
+				if (!state.vmk) { focusUnlockPassphrase(); return; }
+				setVaultScope(coll.id);
+			});
+			list.appendChild(el('li', { class: 'vc-nav__item' }, [a]));
+		});
+		syncVaultNavActive();
+	}
+	function syncVaultNavActive() {
+		document.querySelectorAll('#app-navigation a.vc-nav__link').forEach(function (a) {
+			var href = a.getAttribute('href') || '';
+			var active;
+			if (href.indexOf('#vault-all') >= 0) active = state.vaultScope === 'all';
+			else if (href.indexOf('#vault-mine') >= 0) active = state.vaultScope === 'mine';
+			else if (a.dataset && a.dataset.vaultScope) active = String(state.vaultScope) === a.dataset.vaultScope;
+			else return;
+			a.classList.toggle('is-active', active);
+			var li = a.closest ? a.closest('li') : null;
+			if (li) li.classList.toggle('is-active', active);
+			if (active) a.setAttribute('aria-current', 'page');
+			else a.removeAttribute('aria-current');
+		});
+	}
+	/* One hash dispatcher for sidebar clicks, initial load and
+	   hashchange (deep links). Scope hashes switch vaults; tool
+	   hashes open their dialogs. #access needs no unlock. */
+	function navHashAction(hash) {
+		if (hash === '#vault-all') return function () { setVaultScope('all'); };
+		if (hash === '#vault-mine') return function () { setVaultScope('mine'); };
+		var m = /^#vault-(\d+)$/.exec(hash || '');
+		if (m) {
+			var id = Number(m[1]);
+			return function () { setVaultScope(id); };
+		}
+		var map = {
+			'#collections': openCollectionsDialog,
+			'#links': openLinksDialog,
+			'#export': openExportDialog,
+			'#passphrase': openChangePassphrase,
+			'#freeze': freezeVault,
+			'#handover': openDmsDialog,
+			'#health': openHealthDialog,
+			'#access': openAccessDialog
+		};
+		return map[hash] || null;
+	}
+	function dispatchNavHash() {
+		var hash = location.hash || '';
+		if (!hash || hash === '#') return;
+		var action = navHashAction(hash);
+		if (!action) return;
+		if (hash !== '#access' && !state.vmk) { focusUnlockPassphrase(); return; }
+		action();
+	}
 	function matchesFilter(rec) {
 		var f = state.filter;
+		if (!scopeMatches(rec)) return false;
 		var p = plainOf(rec);
 		if (!p) return !f.q && !f.type && !f.folder && !f.tag && !f.favorite;
 		if (f.type && p.type !== f.type) return false;
@@ -1226,8 +1391,10 @@
 		}
 		if (f.tag && (p.tags || []).indexOf(f.tag) < 0) return false;
 		if (f.q) {
+			var collName = rec.collectionId
+				? (((state.collections.get(rec.collectionId) || {}).name) || '') : '';
 			var hay = [p.title || '', p.username || '', p.folder || '',
-				(p.tags || []).join(' '), typeLabel(p.type || 'login')]
+				(p.tags || []).join(' '), typeLabel(p.type || 'login'), collName]
 				.join(' ').toLowerCase();
 			if (hay.indexOf(f.q.toLowerCase()) < 0) return false;
 		}
@@ -1328,9 +1495,10 @@
 		if (!list) return;
 		while (list.firstChild) list.removeChild(list.firstChild);
 		var all = sortedRecords();
+		var scopedAll = all.filter(scopeMatches);
 		var visible = all.filter(matchesFilter);
 		if (countEl) countEl.textContent = currentFilterHasValues()
-			? Sf('%1$s of %2$s items', [fmtNum(visible.length), fmtNum(all.length)])
+			? Sf('%1$s of %2$s items', [fmtNum(visible.length), fmtNum(scopedAll.length)])
 			: N('%n item', visible.length);
 		function appendRow(rec) {
 			var p = plainOf(rec);
@@ -1339,7 +1507,8 @@
 			var sub = p
 				? [typeLabel(p.type || 'login'), p.username || '', p.folder || '',
 					(p.tags || []).map(function (tg) { return '#' + tg; }).join(' '),
-					collOfRec ? (collOfRec.name || S('Shared collection')) : ''].filter(Boolean).join(' · ')
+					(state.vaultScope === 'all' && collOfRec)
+						? (collOfRec.name || S('Shared vault')) : ''].filter(Boolean).join(' · ')
 				: errText('decrypt_failed');
 			var q = state.filter.q || '';
 			var label = el('span', { class: 'vc-item-row__main' }, [
@@ -1373,33 +1542,47 @@
 					el('span', { class: 'vc-badge__label', text: badgeText })
 				]));
 			}
-			return el('li', { class: 'vc-list-section', 'aria-hidden': 'true' }, [
-				el('span', { class: 'vc-item-row__main' }, kids)
+			return el('li', { class: 'vc-list-section' }, [
+				el('h3', { class: 'vc-item-row__title vc-list-section__title' }, kids)
 			]);
 		}
-		var personal = visible.filter(function (r) { return !r.collectionId; });
-		if (hasCollections && personal.length) list.appendChild(sectionHeading(S('My Vault')));
-		personal.forEach(appendRow);
-		state.collections.forEach(function (coll) {
-			if (coll.status !== 'active') return;
-			var recs = visible.filter(function (r) { return r.collectionId === coll.id; });
-			if (!recs.length) return;
-			list.appendChild(sectionHeading(coll.name || S('Shared collection'), roleLabelTop(coll.role)));
-			recs.forEach(appendRow);
-		});
+		var grouped = state.vaultScope === 'all' && hasCollections;
+		if (grouped) {
+			var personal = visible.filter(function (r) { return !r.collectionId; });
+			if (personal.length) list.appendChild(sectionHeading(S('My Vault')));
+			personal.forEach(appendRow);
+			state.collections.forEach(function (coll) {
+				if (coll.status !== 'active') return;
+				var recs = visible.filter(function (r) { return r.collectionId === coll.id; });
+				if (!recs.length) return;
+				list.appendChild(sectionHeading(coll.name || S('Shared vault'), roleLabelTop(coll.role)));
+				recs.forEach(appendRow);
+			});
+		} else {
+			visible.forEach(appendRow);
+		}
 		if (empty) {
 			var isEmptyVault = state.items.size === 0;
+			var scopedEmpty = scopedAll.length === 0;
 			empty.hidden = visible.length > 0;
 			if (!empty.hidden) {
-				$('vc-empty-title').textContent = isEmptyVault ? S('Your vault is empty.') : S('No items found');
-				$('vc-empty-text').textContent = isEmptyVault
-					? S('Add your first item to get started.')
-					: S('No items match your filters. Clear the filters or add a new item.');
-				// One primary exit, always the way out: first run adds an
-				// item; a filtered-out list clears the filters (the old
-				// always-"Add item" button was a dead end here).
+				// One primary exit, always the way out: nothing (yet) in
+				// this vault -> add an item; items exist but filters hid
+				// them -> clear the filters (mode rides on the button).
 				var emptyBtn = $('vc-empty-add');
-				if (emptyBtn) emptyBtn.textContent = isEmptyVault ? S('Add item') : S('Clear filters');
+				if (isEmptyVault) {
+					$('vc-empty-title').textContent = S('Your vault is empty.');
+					$('vc-empty-text').textContent = S('Add your first item to get started.');
+					if (emptyBtn) { emptyBtn.textContent = S('Add item'); emptyBtn.dataset.vcMode = 'add'; }
+				} else if (scopedEmpty) {
+					$('vc-empty-title').textContent = S('No items in this vault yet.');
+					$('vc-empty-text').textContent = S('Add the first item to this vault.');
+					if (emptyBtn) { emptyBtn.textContent = S('Add item'); emptyBtn.dataset.vcMode = 'add'; }
+				} else {
+					$('vc-empty-title').textContent = S('No items found');
+					$('vc-empty-text').textContent = S('No items match your filters. Clear the filters or add a new item.');
+					if (emptyBtn) { emptyBtn.textContent = S('Clear filters'); emptyBtn.dataset.vcMode = 'clear'; }
+				}
 			}
 		}
 		var pillsWrap = $('vc-type-pills');
@@ -1410,10 +1593,13 @@
 		// keep the always-open cost near zero.
 		syncFilterPanel();
 		renderFilterSummary();
+		// Detail exists only while an item is selected: no placeholder
+		// card, full-width list otherwise (vaults-first slice).
 		var detailPane = $('vc-detail');
-		if (detailPane) {
-			detailPane.hidden = state.items.size === 0;
-		}
+		if (detailPane) detailPane.hidden = !state.selectedId;
+		var workspace = document.querySelector('.vc-workspace');
+		if (workspace) workspace.classList.toggle('vc-workspace--has-detail', !!state.selectedId);
+		syncVaultHead();
 		refreshPageActions();
 	}
 	function currentFilterHasValues() {
@@ -1566,15 +1752,19 @@
 		state.totpTimer = window.setInterval(tick, 1000);
 		return fieldNode(S('One-time code'), wrap);
 	}
+	/* No selection = no detail pane at all (vaults-first slice):
+	   clears the body and hides the pane; the list pane takes the
+	   full width again. Kept the historic name — every close/delete/
+	   lock path funnels through here. */
 	function renderDetailPlaceholder() {
 		stopTotp();
 		state.selectedId = null;
 		var body = $('vc-detail-body');
-		if (!body) return;
-		while (body.firstChild) body.removeChild(body.firstChild);
-		body.appendChild(el('p', { class: 'vc-detail__placeholder', text: S('Select an item to view its details.') }));
+		if (body) while (body.firstChild) body.removeChild(body.firstChild);
 		var pane = $('vc-detail');
-		if (pane) pane.classList.remove('is-open');
+		if (pane) { pane.classList.remove('is-open'); pane.hidden = true; }
+		var workspace = document.querySelector('.vc-workspace');
+		if (workspace) workspace.classList.remove('vc-workspace--has-detail');
 	}
 	function closeDetail(returnFocus) {
 		var id = state.selectedId;
@@ -1597,7 +1787,9 @@
 		renderList();
 		state.lastRowEl = rowForItem(itemId) || rowEl || null;
 		var pane = $('vc-detail');
-		if (pane) pane.classList.add('is-open');
+		if (pane) { pane.hidden = false; pane.classList.add('is-open'); }
+		var workspace = document.querySelector('.vc-workspace');
+		if (workspace) workspace.classList.add('vc-workspace--has-detail');
 		var heading = $('vc-detail-title');
 		if (heading) heading.focus();
 	}
@@ -1681,7 +1873,7 @@
 		if (p.folder) metaBits.push(S('Folder') + ': ' + p.folder);
 		if (p.tags && p.tags.length) metaBits.push(S('Tag') + ': ' + p.tags.join(', '));
 		if (p.favorite) metaBits.push(S('Favorite'));
-		if (coll) metaBits.push(S('Collection') + ': ' + (coll.name || S('Shared collection')));
+		if (coll) metaBits.push(S('Collection') + ': ' + (coll.name || S('Shared vault')));
 		body.appendChild(el('p', { class: 'vc-detail__meta', text: metaBits.join(' · ') }));
 		if (rec.untrusted) {
 			body.appendChild(el('p', {
@@ -2140,9 +2332,15 @@
 				zoneSelect.appendChild(el('option', { value: '', text: S('My Vault') }));
 				writable.forEach(function (c) {
 					zoneSelect.appendChild(el('option', {
-						value: String(c.id), text: c.name || S('Shared collection')
+						value: String(c.id), text: c.name || S('Shared vault')
 					}));
 				});
+				/* Scoped to a shared vault? New items land there by
+				   default (still only offered when role >= Editor). */
+				if (typeof state.vaultScope === 'number'
+					&& writable.some(function (c) { return c.id === state.vaultScope; })) {
+					zoneSelect.value = String(state.vaultScope);
+				}
 				var zoneField = el('div', { class: 'vc-field' }, [
 					el('label', { class: 'vc-label', 'for': 'vc-ed-zone', text: S('Save to') }),
 					zoneSelect
@@ -2460,6 +2658,17 @@
 				catch (e) { /* manual ceremony stays available in the UI */ }
 			}
 		}
+		/* Sidebar places + scope title follow membership changes
+		   (create/rename/delete/leave) without a reload. */
+		renderVaultNav();
+		if (typeof state.vaultScope === 'number' && !state.collections.has(state.vaultScope)) {
+			state.vaultScope = 'all';
+			syncVaultNavActive();
+			syncVaultHead();
+			renderList();
+		} else {
+			syncVaultHead();
+		}
 	}
 	async function rotateCollection(collectionId) {
 		var coll = state.collections.get(collectionId);
@@ -2691,7 +2900,7 @@
 		function renderRows() {
 			while (listBox.firstChild) listBox.removeChild(listBox.firstChild);
 			if (!state.collections.size) {
-				listBox.appendChild(el('p', { class: 'vc-auth__hint', text: S('You do not belong to any shared collection yet.') }));
+				listBox.appendChild(el('p', { class: 'vc-auth__hint', text: S('You do not belong to any shared vault yet.') }));
 				return;
 			}
 			state.collections.forEach(function (coll) {
@@ -2700,7 +2909,7 @@
 				if (coll.rotationPending) bits.push(S('Key rotation needed'));
 				var row = el('div', { class: 'vc-env-row' }, [
 					el('span', { class: 'vc-item-row__main' }, [
-						el('span', { class: 'vc-item-row__title', text: coll.name || S('Shared collection') }),
+						el('span', { class: 'vc-item-row__title', text: coll.name || S('Shared vault') }),
 						el('span', { class: 'vc-item-row__sub', text: bits.join(' · ') })
 					])
 				]);
@@ -2721,7 +2930,7 @@
 		}
 		renderRows();
 		var nameF = textField('vc-coll-new-name', S('Collection name'), '');
-		var createBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: S('Create collection') });
+		var createBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: S('Create vault') });
 		createBtn.addEventListener('click', function () {
 			var name = nameF.input.value.trim();
 			if (!name) { if (VC.markFieldError) VC.markFieldError(nameF.input, S('Item title is required.')); return; }
@@ -2729,18 +2938,18 @@
 			createCollectionFlow(name).then(function (coll) {
 				nameF.input.value = '';
 				renderRows();
-				announce(S('Collection created.'));
+				announce(S('Shared vault created.'));
 				openManageDialog(coll.id);
 			}).catch(function (e) { reportError(e); }).then(function () { createBtn.disabled = false; });
 		});
 		body.appendChild(listBox);
 		body.appendChild(el('div', { class: 'vc-field' }, [
-			el('label', { class: 'vc-label', 'for': 'vc-coll-new-name', text: S('New collection name') }),
+			el('label', { class: 'vc-label', 'for': 'vc-coll-new-name', text: S('New vault name') }),
 			nameF.input
 		]));
 		body.appendChild(el('div', { class: 'vc-gen-row' }, [createBtn]));
 		VC.openDialog({
-			title: S('Shared collections'), body: body,
+			title: S('Shared vaults'), body: body,
 			hideSubmit: true, cancelLabel: S('Done'), noDirtyGuard: true
 		});
 	}
@@ -3095,7 +3304,7 @@
 		state.collections.forEach(function (c) {
 			if (c.status === 'active' && c.ck && roleRank(c.role) >= 2) {
 				collSel.appendChild(el('option', {
-					value: String(c.id), text: c.name || S('Shared collection')
+					value: String(c.id), text: c.name || S('Shared vault')
 				}));
 			}
 		});
@@ -3167,7 +3376,7 @@
 				if (collSel.value) {
 					coll = state.collections.get(Number(collSel.value));
 				} else {
-					coll = await createCollectionFlow(p.title || S('Shared collection'));
+					coll = await createCollectionFlow(p.title || S('Shared vault'));
 				}
 				if (!coll || !coll.ck) fail('session_expired');
 				await refreshCollectionMembers(coll);
@@ -3322,8 +3531,8 @@
 		var panel = $('vc-filter-panel');
 		var show = state.items.size > 0 || currentFilterHasValues();
 		if (panel) panel.hidden = !show;
-		var clearBtn = $('vc-filter-clear');
-		if (clearBtn) clearBtn.hidden = !currentFilterHasValues();
+		/* No panel-level Clear: the chips' "Clear all" is the single
+		   clear-everything owner (vaults-first slice, §12.2). */
 	}
 	function syncSearchClearBtn() {
 		var btn = $('vc-filter-q-clear');
@@ -3753,10 +3962,10 @@
 		$('vc-filter-folder').value = '';
 		$('vc-filter-tag').value = '';
 		$('vc-filter-favorite').checked = false;
-		var sortSel = $('vc-filter-sort');
-		if (sortSel) sortSel.value = 'fav';
+		/* Sort is not a filter (vaults-first slice): it lives in the
+		   list head and survives every clear. */
 		syncSearchClearBtn();
-		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false, sort: 'fav' };
+		state.filter = { q: '', folder: '', tag: '', type: '', favorite: false, sort: state.filter.sort || 'fav' };
 		if (typePills) typePills.select('');
 		refreshFilterOptions();
 	}
@@ -4562,42 +4771,33 @@
 			});
 		});
 		$('vc-empty-add').addEventListener('click', function () {
-			if (state.items.size > 0) { clearFilterControls(); renderList(); }
-			else openNewItem();
+			var btn = $('vc-empty-add');
+			if (btn && btn.dataset.vcMode === 'add') openNewItem();
+			else { clearFilterControls(); renderList(); }
 		});
-		/* Sidebar tool entries (family chrome) map to the vault dialogs via
-		 * their href sentinel; the in-pane duplicate buttons were removed so
-		 * each action has exactly one owner. */
-		var vaultNavActions = {
-			'#collections': openCollectionsDialog,
-			'#links': openLinksDialog,
-			'#export': openExportDialog,
-			'#passphrase': openChangePassphrase,
-			'#freeze': freezeVault,
-			'#handover': openDmsDialog,
-			'#health': openHealthDialog,
-		};
-		// Admin surfaces that configure the app itself, not vault contents —
-		// they must not require an unlocked VMK.
-		var vaultNavNoUnlock = {
-			'#access': openAccessDialog,
-		};
+		/* Sidebar entries (family chrome) map to vault-scope switches and
+		 * dialogs via their href sentinel; the in-pane duplicate buttons
+		 * were removed so each action has exactly one owner. One
+		 * dispatcher (navHashAction) serves clicks, initial-load deep
+		 * links (completeUnlock) and hashchange. #access configures the
+		 * app itself and must not require an unlocked VMK; every other
+		 * locked entry teaches by focusing the passphrase field. */
 		document.querySelectorAll('#app-navigation a.vc-nav__link').forEach(function (link) {
 			var href = link.getAttribute('href');
 			// Hrefs render as full routes ('/apps/vaultcheck/#health') — the
 			// action maps key on the hash sentinel, so match on that suffix.
 			var hash = href && href.indexOf('#') >= 0 ? href.slice(href.indexOf('#')) : href;
-			var action = vaultNavActions[hash] || vaultNavNoUnlock[hash];
-			if (!action) return;
+			if (!navHashAction(hash)) return;
 			link.addEventListener('click', function (ev) {
 				ev.preventDefault();
-				if (!vaultNavNoUnlock[hash] && !state.vmk) {
-					announce(S('Vault locked. Unlock to continue.'));
+				if (hash !== '#access' && !state.vmk) {
+					focusUnlockPassphrase();
 					return;
 				}
-				action();
+				navHashAction(hash)();
 			});
 		});
+		window.addEventListener('hashchange', dispatchNavHash);
 		document.addEventListener('keydown', function (ev) {
 			onActivity();
 			var tag = (document.activeElement && document.activeElement.tagName) || '';

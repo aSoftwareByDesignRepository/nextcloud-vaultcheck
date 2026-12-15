@@ -39,9 +39,9 @@ test.describe.serial('manage collection dialog', () => {
 		await login(page, alice)
 		await page.goto('/apps/vaultcheck/', { waitUntil: 'domcontentloaded' })
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('link', { name: 'Shared collections' }).first().click()
-		await page.getByLabel('New collection name').fill('Ops vault')
-		await page.getByRole('button', { name: 'Create collection' }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await page.getByLabel('New vault name').fill('Ops vault')
+		await page.getByRole('button', { name: 'Create vault' }).click()
 
 		const manage = page.getByRole('dialog', { name: 'Manage collection' })
 		await expect(manage).toBeVisible()

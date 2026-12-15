@@ -23,7 +23,7 @@ test.describe.serial('one-time links dialog', () => {
 		await login(page, alice)
 		await page.goto('/apps/vaultcheck/', { waitUntil: 'domcontentloaded' })
 		await initVault(page, PASS)
-		await page.getByRole('link', { name: 'One-time links' }).first().click()
+		await page.getByRole('link', { name: 'Share a secret once' }).first().click()
 
 		const dialog = page.getByRole('dialog', { name: 'One-time links' })
 		await expect(dialog).toBeVisible()

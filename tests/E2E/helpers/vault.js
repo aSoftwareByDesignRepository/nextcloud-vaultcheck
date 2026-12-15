@@ -179,8 +179,29 @@ async function initVault(page, passphrase, lang = 'en') {
 async function unlockWithPassphrase(page, passphrase, lang = 'en') {
 	const { expect } = require('@playwright/test')
 	const L = LABELS[lang]
-	await page.getByLabel(L.vaultPassphrase).fill(passphrase)
-	await page.getByRole('button', { name: L.unlock, exact: true }).click()
+	// Tab-session restore (pass-22): after a reload in the same tab the
+	// vault may already be unlocked and the passphrase field stays
+	// hidden forever — accept either end state (restored silently, or
+	// type the passphrase). Lock/fresh contexts always take the field.
+	const passField = page.getByLabel(L.vaultPassphrase)
+	const lockBtn = page.getByRole('button', { name: L.lock })
+	const unlockBranch = (async () => {
+		await passField.waitFor({ state: 'visible', timeout: 20_000 })
+		await passField.fill(passphrase)
+		await page.getByRole('button', { name: L.unlock, exact: true }).click()
+		return 'field'
+	})()
+	const restoreBranch = lockBtn.waitFor({ state: 'visible', timeout: 20_000 }).then(() => 'restore')
+	let settled = null
+	try {
+		settled = await Promise.race([unlockBranch, restoreBranch])
+	} catch (e) {
+		settled = null // both branches too slow — fall through to a plain attempt
+	}
+	if (settled !== 'field' && !(await lockBtn.isVisible().catch(() => false))) {
+		await passField.fill(passphrase)
+		await page.getByRole('button', { name: L.unlock, exact: true }).click()
+	}
 	// Scope to #vc-vault (see initVault): unscoped "My Vault" matches the
 	// sidebar nav heading and returns while the KDF unlock is still running.
 	await expect(page.locator('#vc-vault')).toBeVisible()

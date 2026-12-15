@@ -30,11 +30,24 @@ const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase }
  */
 const PASS = 'correct horse battery staple 42!'
 
-/** SQL against the dev MariaDB container ($MYSQL_PASSWORD is its own env). */
+/**
+ * SQL against the dev DB via the app container's PDO, using the
+ * credentials Nextcloud itself runs with (config.php). The mariadb
+ * container's creation-time env predates the 2026-12-15 password
+ * rotation, and its loopback account is a different grant than the
+ * bridge '%' account the app uses — config.php is the one source
+ * that is always in sync with the live grants. The query rides in
+ * an env var (argv, never a shell), and no credential is printed.
+ */
 function sql(query) {
+	const script = [
+		'include "/var/www/html/config/config.php";',
+		'$pdo = new PDO("mysql:host={$CONFIG["dbhost"]};dbname={$CONFIG["dbname"]}", $CONFIG["dbuser"], $CONFIG["dbpassword"]);',
+		'$pdo->exec(getenv("VC_SEAT_SQL"));',
+	].join(' ')
 	return execFileSync(
 		'docker',
-		['exec', 'nextcloud-mariadb', 'bash', '-c', `mysql -u nextcloud -p"$MYSQL_PASSWORD" nextcloud -e "${query.replace(/"/g, '\\"')}"`],
+		['exec', '-e', `VC_SEAT_SQL=${query}`, 'nextcloud-app', 'php', '-r', script],
 		{ stdio: 'pipe', timeout: 30_000, encoding: 'utf8' },
 	)
 }
@@ -117,10 +130,10 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('link', { name: 'Shared collections' }).first().click()
-		await expect(page.getByRole('dialog', { name: 'Shared collections' })).toBeVisible()
-		await page.getByLabel('New collection name').fill('Seatgate vault')
-		await page.getByRole('button', { name: 'Create collection' }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await expect(page.getByRole('dialog', { name: 'Shared vaults' })).toBeVisible()
+		await page.getByLabel('New vault name').fill('Seatgate vault')
+		await page.getByRole('button', { name: 'Create vault' }).click()
 		const manage = page.getByRole('dialog', { name: 'Manage collection' })
 		await expect(manage).toBeVisible()
 		await page.locator('#vc-coll-add-people').fill(bob.uid)
@@ -143,7 +156,7 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		// these dialogs; a reload would re-lock the vault)
 		await manage.getByRole('button', { name: 'Done' }).click()
 		await expect(manage).toBeHidden()
-		const collsDlg = page.getByRole('dialog', { name: 'Shared collections' })
+		const collsDlg = page.getByRole('dialog', { name: 'Shared vaults' })
 		if (await collsDlg.isVisible()) {
 			await collsDlg.getByRole('button', { name: 'Done' }).click()
 			await expect(collsDlg).toBeHidden()

@@ -170,14 +170,51 @@
 }
 
 @media (min-width: 768px) {
-	.vc-workspace {
+	/* Two columns only while an item is selected (vaults-first slice
+	   2026-12-15): with no selection the list takes the full width —
+	   no reserved empty detail column. */
+	.vc-workspace--has-detail {
 		grid-template-columns: minmax(20rem, 26rem) 1fr;
 	}
 
-	.vc-list-pane {
+	.vc-workspace--has-detail .vc-list-pane {
 		position: sticky;
 		top: var(--vc-space-4);
 	}
+}
+
+/* Sort lives in the list head (it orders, it does not filter): label
+   inline, select sized to its longest option. */
+.vc-list-head__actions .vc-filter-field {
+	flex-direction: row;
+	align-items: center;
+	gap: var(--vc-space-2);
+}
+.vc-list-head__actions .vc-select {
+	width: auto;
+	max-width: 13rem;
+}
+
+/* Type pills are composed inside the Recipe A panel now: the shared
+   bar's bottom margin would double the panel-body padding. */
+#vc-filter-panel .vc-quick-filters {
+	margin: var(--vc-space-4) 0 0;
+}
+
+/* "+ New shared vault" is a <button> wearing the nav-link chrome: the
+   shared grid reserves an icon column for <a> icon+label pairs, so the
+   button spans the full row as a single-column target. */
+#vc-vault-nav-section button.vc-nav__link {
+	grid-template-columns: 1fr;
+	width: 100%;
+	background: none;
+	border: none;
+	font: inherit;
+	cursor: pointer;
+	text-align: start;
+}
+#vc-vault-nav-section button.vc-nav__link:hover {
+	background: var(--vc-bg-soft, var(--color-background-hover));
 }
 
 .vc-list-head {
@@ -369,14 +406,6 @@
 	padding: var(--vc-space-5);
 }
 
-/* Nothing selected yet: quiet centered hint, not a bare line in a card. */
-.vc-detail__placeholder {
-	margin: 0;
-	padding: var(--vc-space-7) var(--vc-space-4);
-	text-align: center;
-	color: var(--vc-muted-on-tint);
-}
-
 .vc-detail__head {
 	display: flex;
 	align-items: flex-start;
@@ -399,16 +428,15 @@
 	flex-wrap: wrap;
 }
 
-/* ID-scoped: the shared .vc-btn display rule out-specifies a bare class. */
+/* Back-to-list is the detail's visible exit on every viewport
+   (vaults-first slice): the shared .vc-btn display rule needs the
+   ID-scoped override to keep it a real flex target. */
 #app-content.vc-app #vc-detail .vc-back-btn {
-	display: none;
+	display: inline-flex;
+	min-height: var(--vc-touch-lg, 48px);
 }
 
 @media (max-width: 767.98px) {
-	#app-content.vc-app #vc-detail .vc-back-btn {
-		display: inline-flex;
-	}
-
 	/* Full-screen detail within #app-content on narrow screens (VIS-03). */
 	.vc-detail-pane.is-open {
 		position: fixed;
@@ -1059,11 +1087,7 @@
 	gap: var(--vc-space-2);
 }
 
-/* Item detail empty selection echo (main.php placeholder + JS fallback). */
-.vc-detail__placeholder {
-	margin: 0;
-	color: var(--vc-muted-on-tint);
-}
+/* (No detail placeholder: the pane exists only while selected.) */
 
 /* Non-interactive item-row echoes (links inbox / agent list): same row
    chrome as a clickable row, but nothing here is a press target. */

@@ -59,10 +59,10 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice creates a collection and adds bob as viewer', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('link', { name: 'Shared collections' }).first().click()
-		await expect(page.getByRole('dialog', { name: 'Shared collections' })).toBeVisible()
-		await page.getByLabel('New collection name').fill('Team vault')
-		await page.getByRole('button', { name: 'Create collection' }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await expect(page.getByRole('dialog', { name: 'Shared vaults' })).toBeVisible()
+		await page.getByLabel('New vault name').fill('Team vault')
+		await page.getByRole('button', { name: 'Create vault' }).click()
 		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
 		const manage = page.getByRole('dialog', { name: 'Manage collection' })
 		// one people picker (people + groups), never two identical boxes
@@ -140,6 +140,53 @@ test.describe.serial('collection sharing lifecycle', () => {
 		expect(moved.collection_id).toBeTruthy()
 	})
 
+	test('vaults-first: sidebar places scope the list (AC-1.2/4.1/4.2/4.3/4.5)', async ({ page }) => {
+		await setupAs(page, alice)
+		await unlockWithPassphrase(page, PASS)
+		// AC-1.1: the shared vault is a sidebar place, role as hint.
+		const collLink = page.locator('#vc-vault-nav-section a[data-vault-scope]').first()
+		await expect(collLink).toContainText('Team vault')
+		await expect(collLink).toContainText('Manager')
+		await collLink.click()
+		// AC-1.2/4.1: scoped list — H2 names the vault, aria-current set,
+		// only its two items, and the count denominator is the scope.
+		await expect(page.locator('#vc-list-title')).toHaveText('Team vault')
+		await expect(collLink).toHaveAttribute('aria-current', 'page')
+		const rows = page.locator('#vc-item-list .vc-item-row')
+		await expect(rows).toHaveCount(2)
+		await expect(page.locator('#vc-list-count')).toContainText('2 items')
+		// AC-4.2: filtering inside the scope counts against the scope.
+		await page.getByLabel('Search items', { exact: true }).fill('quick share')
+		await expect(rows).toHaveCount(1)
+		await expect(page.locator('#vc-list-count')).toContainText('1 of 2 items')
+		await page.getByRole('button', { name: 'Clear all', exact: true }).click()
+		await expect(rows).toHaveCount(2)
+		// AC-4.3: manager in-context — one click to the manage dialog.
+		await page.locator('#vc-vault-people').click()
+		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
+		await page.keyboard.press('Escape')
+		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeHidden()
+		// AC-4.5: creating while scoped lands in that vault by default.
+		await page.getByRole('button', { name: 'New item' }).click()
+		await page.getByRole('button', { name: 'Login', exact: true }).click()
+		await page.getByLabel('Title').fill('Scoped login')
+		await page.getByLabel('Username').fill('scoped@example.com')
+		await page.getByLabel('Password', { exact: true }).fill('scoped-secret-42')
+		const zoneText = await page.getByLabel('Save to').evaluate((sel) => sel.options[sel.selectedIndex].textContent)
+		expect(zoneText).toBe('Team vault')
+		await page.getByRole('button', { name: 'Save item' }).click()
+		await expect(page.getByRole('heading', { name: 'Scoped login' })).toBeVisible()
+		// AC-1.3: My Vault shows only personal items (alice has none left),
+		// All items returns the grouped view.
+		await page.locator('#app-navigation a[href$="#vault-mine"]').click()
+		await expect(page.locator('#vc-list-title')).toHaveText('My Vault')
+		await expect(rows).toHaveCount(0)
+		await expect(page.getByText('No items in this vault yet.')).toBeVisible()
+		await page.locator('#app-navigation a[href$="#vault-all"]').click()
+		await expect(page.locator('#vc-list-title')).toHaveText('All items')
+		await expect(rows).toHaveCount(3)
+	})
+
 	test('bob unlocks, acks and reads as viewer (no Edit affordance)', async ({ page }) => {
 		await setupAs(page, bob)
 		await unlockWithPassphrase(page, PASS)
@@ -188,7 +235,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice removes bob; next alice unlock rotates the key', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('link', { name: 'Shared collections' }).first().click()
+		await page.getByRole('button', { name: /New shared vault/ }).click()
 		await page.getByRole('button', { name: 'Manage members' }).first().click()
 		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
 		const row = page.locator('.vc-env-row', { hasText: bob.uid })
@@ -224,17 +271,17 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await setupAs(page, bob)
 		await unlockWithPassphrase(page, PASS)
 		await expect(page.getByRole('button', { name: /Shared login/ })).toHaveCount(0)
-		await page.getByRole('link', { name: 'Shared collections' }).first().click()
-		await expect(page.getByRole('dialog', { name: 'Shared collections' }))
-			.toContainText('You do not belong to any shared collection yet.')
+		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await expect(page.getByRole('dialog', { name: 'Shared vaults' }))
+			.toContainText('You do not belong to any shared vault yet.')
 	})
 
 	test('nonmember carol never sees the collection', async ({ page }) => {
 		await setupAs(page, carol)
 		await initVault(page, PASS)
-		await page.getByRole('link', { name: 'Shared collections' }).first().click()
-		await expect(page.getByRole('dialog', { name: 'Shared collections' }))
-			.toContainText('You do not belong to any shared collection yet.')
+		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await expect(page.getByRole('dialog', { name: 'Shared vaults' }))
+			.toContainText('You do not belong to any shared vault yet.')
 		const items = await apiGet(page, '/items')
 		expect((items.body.items || []).some((i) => i.collection_id)).toBe(false)
 	})

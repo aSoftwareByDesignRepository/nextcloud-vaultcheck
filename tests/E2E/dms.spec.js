@@ -56,14 +56,21 @@ test.describe.serial('dead man\'s switch (rendered)', () => {
 
 	test('armed state persisted server-side', async () => {
 		// DB ground truth (not just the rendered label): oc_vc_dms row armed
-		// with the schedule the dialog saved.
+		// with the schedule the dialog saved. Query runs via PDO inside the
+		// app container with config.php credentials — the mariadb container's
+		// creation-time env predates the 2026-12-15 password rotation, and a
+		// hardcoded literal goes stale on every rotation (see seat-gate spec).
 		const { execFileSync } = require('node:child_process')
-		const path = require('node:path')
+		const query = `SELECT state, checkin_days FROM oc_vc_dms WHERE owner_uid='${user.uid}'`
+		const script = [
+			'include "/var/www/html/config/config.php";',
+			'$pdo = new PDO("mysql:host={$CONFIG["dbhost"]};dbname={$CONFIG["dbname"]}", $CONFIG["dbuser"], $CONFIG["dbpassword"]);',
+			'$rows = $pdo->query(getenv("VC_DMS_SQL"))->fetchAll(PDO::FETCH_NUM);',
+			'foreach ($rows as $r) { echo implode("\\t", $r), "\\n"; }',
+		].join(' ')
 		const res = execFileSync(
-			'docker', ['compose', 'exec', '-T', 'mariadb', 'mariadb',
-				'-u', 'nextcloud', '-pnextcloud_password', 'nextcloud',
-				'-N', '-e', `SELECT state, checkin_days FROM oc_vc_dms WHERE owner_uid='${user.uid}'`],
-			{ cwd: path.resolve(__dirname, '..', '..', '..', '..'), encoding: 'utf8' })
+			'docker', ['exec', '-e', `VC_DMS_SQL=${query}`, 'nextcloud-app', 'php', '-r', script],
+			{ encoding: 'utf8' })
 		expect(res.trim()).toMatch(/^armed\s+14$/)
 	})
 })

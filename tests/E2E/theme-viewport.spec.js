@@ -47,12 +47,19 @@ test.describe.serial('width + theme matrix', () => {
 			await unlockWithPassphrase(page, passphrase)
 			await assertNoOverflow(page, width)
 			if (width < 768) {
-				// Single-column: the list (heading + first item) is the
-				// visible surface after unlock; detail placeholder below it.
+				// Single-column: the list is the visible surface after
+				// unlock. Vaults-first AC-3.1: no detail pane exists
+				// before a selection (no placeholder card below).
 				await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
 				await expect(page.getByRole('button', { name: /Matrix item/ })).toBeVisible()
-				await expect(page.locator('#vc-detail')).toBeVisible()
+				await expect(page.locator('#vc-detail')).toBeHidden()
+				await expect(page.locator('#vc-vault')).not.toContainText('Select an item to view its details')
 			} else {
+				// AC-3.1: hidden pre-selection — list owns the width.
+				await expect(page.locator('#vc-detail')).toBeHidden()
+				// Selecting brings the two-pane layout (and Back, AC-3.2).
+				await page.getByRole('button', { name: /Matrix item/ }).click()
+				await expect(page.getByRole('button', { name: 'Back to list' })).toBeVisible()
 				const listBox = await page.locator('.vc-list-pane').boundingBox()
 				const detailBox = await page.locator('#vc-detail').boundingBox()
 				expect(listBox, `list pane at ${width}`).toBeTruthy()

@@ -48,7 +48,9 @@ test.describe.serial('de @320px layout', () => {
 	test('unlocked surfaces: list + full-screen detail, no overflow', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase, 'de')
 		await assertNoOverflow(page, 'vault list')
-		await expect(page.locator('#vc-vault').getByRole('heading', { name: 'Mein Tresor' })).toBeVisible()
+		// Vaults-first: default scope is All items — the list head names
+		// the scope (de: "Alle Elemente"), not the vault itself.
+		await expect(page.locator('#vc-vault').getByRole('heading', { name: 'Alle Elemente' })).toBeVisible()
 		await expect(page.getByRole('button', { name: /Matrix-Eintrag/ })).toBeVisible()
 
 		await page.getByRole('button', { name: /Matrix-Eintrag/ }).click()

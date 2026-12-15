@@ -70,6 +70,10 @@ require __DIR__ . '/common/page-start.php';
 		'Role', 'Timezone', 'Member', 'Viewer',
 		'Settings', 'VaultCheck', 'Close', 'Remove',
 		'No matches', 'Search failed', 'Unexpected error', 'Something went wrong.',
+		'Vaults', 'All items', 'Only your private items', 'Private + shared', 'Shared vault', 'Shared vaults', 'New shared vault',
+		'Send & back up', 'Share a secret once', 'One-time link, burns after reading', 'Back up vault', 'Signed .vcx backup',
+		'No items in this vault yet.', 'Add the first item to this vault.', 'You do not belong to any shared vault yet.',
+		'New vault name', 'Shared vault created.',
 		'Invalid value.', 'Remove filter', 'Active filters', 'Clear all',
 		'Discard changes?', 'You have unsaved changes in this dialog.', 'Discard', 'Loading your vault…',
 		'Unlock your vault', 'Enter your vault passphrase to unlock your items.', 'Vault passphrase', 'Unlock',
@@ -493,18 +497,6 @@ $vcStringsJson = json_encode(
 									aria-label="<?php p($l->t('Clear search')); ?>" hidden>&times;</button>
 							</div>
 						</div>
-						<div class="vc-filter-field">
-							<label class="vc-filter-field__label" for="vc-filter-sort"><?php p($l->t('Sort by')); ?></label>
-							<div class="vc-filter-field__control">
-								<select class="vc-select" id="vc-filter-sort" name="sort">
-									<option value="fav" selected><?php p($l->t('Favorites first')); ?></option>
-									<option value="titleAsc"><?php p($l->t('Name (A to Z)')); ?></option>
-									<option value="titleDesc"><?php p($l->t('Name (Z to A)')); ?></option>
-									<option value="newest"><?php p($l->t('Newest first')); ?></option>
-									<option value="oldest"><?php p($l->t('Oldest first')); ?></option>
-								</select>
-							</div>
-						</div>
 						<div class="vc-filter-field" id="vc-filter-folder-field">
 							<label class="vc-filter-field__label" for="vc-filter-folder"><?php p($l->t('Folder')); ?></label>
 							<div class="vc-filter-field__control">
@@ -531,36 +523,52 @@ $vcStringsJson = json_encode(
 							</div>
 						</div>
 					</div>
-					<div class="vc-filter-panel__actions">
-						<button type="button" class="vc-btn vc-btn--secondary" id="vc-filter-clear" hidden>
-							<?php p($l->t('Clear')); ?>
-						</button>
-					</div>
 				</form>
+				<!-- Recipe B (§3.6c) composed inside the Recipe A panel: one
+				     filter band (vaults-first slice 2026-12-15). The single
+				     "clear everything" owner is the chips' Clear all. -->
+				<div class="vc-quick-filters" id="vc-type-pills">
+					<span class="vc-quick-filters__label" id="vc-type-pills-label"><?php p($l->t('Type')); ?></span>
+					<div class="vc-filter-bar" id="vc-filter-type-bar" role="radiogroup" aria-labelledby="vc-type-pills-label">
+						<button type="button" class="vc-filter" data-value="" aria-pressed="true"><?php p($l->t('All types')); ?></button>
+						<button type="button" class="vc-filter" data-value="login" aria-pressed="false"><?php p($l->t('Logins')); ?></button>
+						<button type="button" class="vc-filter" data-value="note" aria-pressed="false"><?php p($l->t('Secure notes')); ?></button>
+						<button type="button" class="vc-filter" data-value="card" aria-pressed="false"><?php p($l->t('Cards')); ?></button>
+						<button type="button" class="vc-filter" data-value="identity" aria-pressed="false"><?php p($l->t('Identities')); ?></button>
+						<button type="button" class="vc-filter" data-value="sshkey" aria-pressed="false"><?php p($l->t('SSH keys')); ?></button>
+						<button type="button" class="vc-filter" data-value="env" aria-pressed="false"><?php p($l->t('Environment')); ?></button>
+					</div>
+				</div>
 			</div>
 		</section>
-
-		<!-- Recipe B (§3.6c): type quick pills, own labeled bar below the panel -->
-		<div class="vc-quick-filters" id="vc-type-pills">
-			<span class="vc-quick-filters__label" id="vc-type-pills-label"><?php p($l->t('Type')); ?></span>
-			<div class="vc-filter-bar" id="vc-filter-type-bar" role="radiogroup" aria-labelledby="vc-type-pills-label">
-				<button type="button" class="vc-filter" data-value="" aria-pressed="true"><?php p($l->t('All types')); ?></button>
-				<button type="button" class="vc-filter" data-value="login" aria-pressed="false"><?php p($l->t('Logins')); ?></button>
-				<button type="button" class="vc-filter" data-value="note" aria-pressed="false"><?php p($l->t('Secure notes')); ?></button>
-				<button type="button" class="vc-filter" data-value="card" aria-pressed="false"><?php p($l->t('Cards')); ?></button>
-				<button type="button" class="vc-filter" data-value="identity" aria-pressed="false"><?php p($l->t('Identities')); ?></button>
-				<button type="button" class="vc-filter" data-value="sshkey" aria-pressed="false"><?php p($l->t('SSH keys')); ?></button>
-				<button type="button" class="vc-filter" data-value="env" aria-pressed="false"><?php p($l->t('Environment')); ?></button>
-			</div>
-		</div>
 		<div class="vc-workspace">
 			<div class="vc-list-pane">
 				<div class="vc-list-head">
-					<h2 class="vc-sr-only" id="vc-list-title"><?php p($l->t('My Vault')); ?></h2>
+					<h2 class="vc-list-head__title" id="vc-list-title"><?php p($l->t('All items')); ?></h2>
+					<span class="vc-badge vc-badge--neutral" id="vc-vault-role-badge" hidden>
+						<span class="vc-badge__label" id="vc-vault-role-label"></span>
+					</span>
 					<span class="vc-list-head__count" id="vc-list-count" aria-live="polite"></span>
 					<span class="vc-badge vc-badge--neutral" id="vc-lock-badge" hidden>
 						<span class="vc-badge__label"><?php p($l->t('Vault locked. Unlock to continue.')); ?></span>
 					</span>
+					<div class="vc-list-head__actions">
+						<button type="button" class="vc-btn vc-btn--secondary vc-btn--small" id="vc-vault-people" hidden>
+							<?php p($l->t('Manage members')); ?>
+						</button>
+						<div class="vc-filter-field">
+							<label class="vc-filter-field__label" for="vc-filter-sort"><?php p($l->t('Sort by')); ?></label>
+							<div class="vc-filter-field__control">
+								<select class="vc-select" id="vc-filter-sort" name="sort">
+									<option value="fav" selected><?php p($l->t('Favorites first')); ?></option>
+									<option value="titleAsc"><?php p($l->t('Name (A to Z)')); ?></option>
+									<option value="titleDesc"><?php p($l->t('Name (Z to A)')); ?></option>
+									<option value="newest"><?php p($l->t('Newest first')); ?></option>
+									<option value="oldest"><?php p($l->t('Oldest first')); ?></option>
+								</select>
+							</div>
+						</div>
+					</div>
 				</div>
 				<div class="vc-filter-summary" id="vc-filter-summary" data-filter-summary hidden></div>
 
@@ -596,10 +604,11 @@ $vcStringsJson = json_encode(
 
 			</div>
 
-			<section class="vc-detail-pane" id="vc-detail" aria-labelledby="vc-detail-title">
-				<div id="vc-detail-body">
-					<p class="vc-detail__placeholder"><?php p($l->t('Select an item to view its details.')); ?></p>
-				</div>
+			<!-- Detail exists only while an item is selected (vaults-first
+			     slice 2026-12-15): no placeholder card, full-width list
+			     otherwise. JS unhides on selectItem, re-hides on close. -->
+			<section class="vc-detail-pane" id="vc-detail" aria-labelledby="vc-detail-title" hidden>
+				<div id="vc-detail-body"></div>
 			</section>
 		</div>
 	</section>

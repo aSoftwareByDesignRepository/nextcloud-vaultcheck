@@ -167,17 +167,17 @@ class PageController extends Controller
 		};
 		$navGroups = [
 			[
-				'label' => $l->t('Workspace'),
+				'label' => $l->t('Vaults'),
 				'items' => [
-					$item('vault', $l->t('My Vault'), $l->t('Passwords, TOTP and notes'), $home, 'shield'),
+					$item('vault', $l->t('My Vault'), $l->t('Only your private items'), $home . '#vault-mine', 'shield'),
+					$item('allitems', $l->t('All items'), $l->t('Private + shared'), $home . '#vault-all', 'list'),
 				],
 			],
 			[
-				'label' => $l->t('Tools'),
+				'label' => $l->t('Send & back up'),
 				'items' => [
-					$item('collections', $l->t('Shared collections'), $l->t('Share items with people or groups'), $home . '#collections', 'users'),
-					$item('links', $l->t('One-time links'), $l->t('Send or request a secret'), $home . '#links', 'link'),
-					$item('export', $l->t('Export and backups'), $l->t('Signed .vcx backups'), $home . '#export', 'download'),
+					$item('links', $l->t('Share a secret once'), $l->t('One-time link, burns after reading'), $home . '#links', 'link'),
+					$item('export', $l->t('Back up vault'), $l->t('Signed .vcx backup'), $home . '#export', 'download'),
 				],
 			],
 			[
