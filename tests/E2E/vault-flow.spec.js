@@ -105,6 +105,22 @@ test.describe.serial('vault lifecycle', () => {
 		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
 	})
 
+	test('tab-session restore: reload keeps unlock, manual lock clears it', async ({ page }) => {
+		// Owner decision 2026-12-15: passphrase once per TAB session.
+		// Reload (the Nextcloud-navigation wipe) must restore silently;
+		// an explicit Lock must clear the session wrap for good.
+		await unlockWithPassphrase(page, passphrase)
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await page.reload({ waitUntil: 'domcontentloaded' })
+		await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await expect(page.getByLabel('Vault passphrase')).toBeHidden()
+		await lockVault(page)
+		await page.reload({ waitUntil: 'domcontentloaded' })
+		await expect(page.getByLabel('Vault passphrase')).toBeVisible()
+		await unlockWithPassphrase(page, passphrase)
+	})
+
 	test('delete item with confirm', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
 		await page.getByRole('button', { name: /Example login edited/ }).click()

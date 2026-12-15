@@ -296,6 +296,103 @@
 		return payload.nonce;
 	}
 
+	/* ---------- tab-session key wrap (navigation-safe unlock) ----------
+	   Owner decision 2026-12-15: passphrase once per TAB session. The
+	   VMK/SK are AES-GCM-wrapped under a non-extractable WebCrypto key
+	   held in IndexedDB; wrapped blobs live in sessionStorage (per-tab,
+	   dies with the tab). Reload/navigation in the same tab restores
+	   silently via completeUnlock; every lockVault path (manual /
+	   idle / hidden-tab) clears the record first. Mirrors the
+	   extension's chrome.storage.session model. Any storage failure
+	   degrades to the previous memory-only behaviour. */
+	var SESSION_KEY = 'vc.session.v1';
+	var SESSION_AAD = new TextEncoder().encode('vc-web-session-v1');
+	function sessionStorageGet() {
+		try { return window.sessionStorage; } catch (e) { return null; }
+	}
+	function sessionWrapClear() {
+		var s = sessionStorageGet();
+		if (s) { try { s.removeItem(SESSION_KEY); } catch (e) { /* ignored */ } }
+	}
+	function idbOpen() {
+		return new Promise(function (resolve, reject) {
+			if (!window.indexedDB) { reject(new Error('idb_unavailable')); return; }
+			var rq = window.indexedDB.open('vaultcheck-web-session', 1);
+			rq.onupgradeneeded = function () { rq.result.createObjectStore('kv'); };
+			rq.onsuccess = function () { resolve(rq.result); };
+			rq.onerror = function () { reject(rq.error); };
+		});
+	}
+	async function sessionWrapKey() {
+		var db = await idbOpen();
+		var existing = await new Promise(function (resolve, reject) {
+			var rq = db.transaction('kv', 'readonly').objectStore('kv').get('wrap');
+			rq.onsuccess = function () { resolve(rq.result || null); };
+			rq.onerror = function () { reject(rq.error); };
+		});
+		if (existing) return existing;
+		var key = await window.crypto.subtle.generateKey(
+			{ name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']);
+		await new Promise(function (resolve, reject) {
+			var tx = db.transaction('kv', 'readwrite');
+			tx.objectStore('kv').put(key, 'wrap');
+			tx.oncomplete = function () { resolve(); };
+			tx.onerror = function () { reject(tx.error); };
+		});
+		return key;
+	}
+	async function wrapBytesForSession(key, bytes) {
+		var iv = window.crypto.getRandomValues(new Uint8Array(12));
+		var ct = new Uint8Array(await window.crypto.subtle.encrypt(
+			{ name: 'AES-GCM', iv: iv, additionalData: SESSION_AAD }, key, bytes));
+		return { iv: await CR.toB64(iv), ct: await CR.toB64(ct) };
+	}
+	async function unwrapBytesForSession(key, env) {
+		var iv = await CR.fromB64(env.iv);
+		var ct = await CR.fromB64(env.ct);
+		return new Uint8Array(await window.crypto.subtle.decrypt(
+			{ name: 'AES-GCM', iv: iv, additionalData: SESSION_AAD }, key, ct));
+	}
+	async function sessionWrapPersist() {
+		try {
+			var s = sessionStorageGet();
+			if (!s || !state.vmk || !window.crypto || !window.crypto.subtle) return;
+			var key = await sessionWrapKey();
+			var rec = {
+				v: 1,
+				ver: state.vaultVersion,
+				pub: state.pubkeyB64,
+				vmk: await wrapBytesForSession(key, state.vmk),
+				sk: state.secretKey ? await wrapBytesForSession(key, state.secretKey) : null
+			};
+			s.setItem(SESSION_KEY, JSON.stringify(rec));
+		} catch (e) { /* degrade: memory-only unlock */ }
+	}
+	async function sessionWrapRestore() {
+		var s = sessionStorageGet();
+		if (!s) return null;
+		var raw = null;
+		try { raw = s.getItem(SESSION_KEY); } catch (e) { return null; }
+		if (!raw) return null;
+		try {
+			var rec = JSON.parse(raw);
+			var blob = state.vaultBlob || {};
+			var pub = blob.pubkeyB64 || blob.pubkey || null;
+			if (!rec || rec.v !== 1 || rec.ver !== state.vaultVersion
+				|| rec.pub !== pub || !rec.vmk) {
+				sessionWrapClear();
+				return null;
+			}
+			var key = await sessionWrapKey();
+			var vmk = await unwrapBytesForSession(key, rec.vmk);
+			var sk = rec.sk ? await unwrapBytesForSession(key, rec.sk) : null;
+			return { vmk: vmk, secretKey: sk, pubkeyB64: pub };
+		} catch (e) {
+			sessionWrapClear();
+			return null;
+		}
+	}
+
 	/* ---------- unlock flows ---------- */
 	async function unlockWithPassphrase(passphrase) {
 		CR.assertKdfFloor(kdfParamsOf(state.vaultBlob));
@@ -316,6 +413,7 @@
 			|| (blob.lockdown_at !== undefined && blob.lockdown_at !== null
 				&& blob.lockdown_at !== false && blob.lockdown_at !== 0 && blob.lockdown_at !== '');
 		if (lockedDown) await proveUnlockChallenge();
+		await sessionWrapPersist();
 		showState('loading');
 		setBusy(true);
 		await loadItems();
@@ -901,7 +999,20 @@
 		try {
 			state.vaultBlob = await api('/vault');
 			state.vaultVersion = vaultVersionOf(state.vaultBlob);
-			showState('locked');
+			// Tab-session restore (owner decision 2026-12-15): a reload or
+			// Nextcloud navigation in this tab must not force the
+			// passphrase again. Any restore failure degrades to the
+			// locked screen with the wrap cleared — never a half-state.
+			var restored = null;
+			try {
+				restored = await sessionWrapRestore();
+				if (restored) await completeUnlock(restored);
+			} catch (e) {
+				sessionWrapClear();
+				wipeKeys();
+				restored = null;
+			}
+			if (!restored) showState('locked');
 		} catch (e) {
 			if (e && (e.code === 'vault_not_found' || e.status === 404)) {
 				showState('init');
@@ -3233,6 +3344,7 @@
 		renderDetailPlaceholder();
 	}
 	function lockVault(reason) {
+		sessionWrapClear();
 		if (state.editorApi) {
 			try { state.editorApi.close(); } catch (e) { /* already closed */ }
 			state.editorApi = null;
