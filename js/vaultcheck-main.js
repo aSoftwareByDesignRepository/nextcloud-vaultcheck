@@ -4159,9 +4159,11 @@
 			placeholder: S('host header-name — one per line, e.g. internal.example.com x-vaultcheck')
 		});
 		var body = el('div', { class: 'vc-form' }, [
-			el('p', { class: 'vc-dialog__text', text: S('Let a helper program (agent) read parts of this item for a limited time. Run "vaultcheck-agent pair" on the device and paste the code it prints.') }),
+			el('p', { class: 'vc-dialog__text', text: S('Give a helper program (your AI assistant or a script) temporary access to this item only — never your whole vault. 1) On its device, run: vaultcheck-agent pair --server <your Nextcloud address> 2) Paste the pairing code it prints here and check the fingerprint matches the one shown there. 3) Choose what it may see and for how long, then grant. It can only use the fields you allow, it can never change items, and access ends automatically after the lifetime you pick — or earlier if you revoke it.') }),
 			el('div', { class: 'vc-field' }, [
-				el('label', { class: 'vc-label', 'for': 'vc-ag-code', text: S('Pairing code') }), codeInput, fpRow
+				el('label', { class: 'vc-label', 'for': 'vc-ag-code', text: S('Pairing code') }), codeInput,
+				el('p', { class: 'vc-dialog__text', text: S('One-time pairing code from the agent device. It carries no secrets — VaultCheck uses it only to seal this access for that exact agent.') }),
+				fpRow
 			]),
 			el('div', { class: 'vc-field' }, [
 				el('label', { class: 'vc-label', 'for': 'vc-ag-label', text: S('Name for this access') }), labelInput
