@@ -1026,6 +1026,10 @@ class CollectionService
 			}
 			return $coll;
 		});
+		// The most destructive member-level op MUST leave a row in the
+		// manager audit view — the whitelisted 'key_rotated' action was
+		// previously dead (MOMOS 2026-12-15 finding 3).
+		$this->audit->record($actor, 'key_rotated', (string)$collectionId, $ip);
 		// VC-19: committed rotation → trustee packages scoped to this
 		// collection carry a stale CK; flag them for owner re-seal.
 		if ($this->dmsRekeyHook !== null) {

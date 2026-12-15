@@ -913,18 +913,20 @@ dialog.vc-dialog form {
 }
 
 .vc-dialog__close {
-	/* 44px touch target, icon-only */
-	min-width: var(--vc-touch, 44px);
-	min-height: var(--vc-touch, 44px);
+	/* 48px touch target, icon-only: a VISIBLE soft disc with a real
+	   border — a transparent 15px glyph reads as decoration, not a
+	   button (20261215 dialog-chrome fix). */
+	min-width: var(--vc-touch-lg, 48px);
+	min-height: var(--vc-touch-lg, 48px);
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
 	font-size: var(--vc-fs-xl);
 	line-height: 1;
-	background: transparent;
-	border: 1px solid transparent;
-	border-radius: var(--vc-radius-sm);
-	color: var(--vc-muted);
+	background: var(--vc-bg-soft);
+	border: 1px solid var(--vc-border);
+	border-radius: var(--vc-radius-pill);
+	color: var(--vc-text);
 	cursor: pointer;
 }
 
@@ -950,11 +952,18 @@ dialog.vc-dialog button.vc-dialog__close,
 	width: auto !important;
 	margin: 0 !important;
 	padding: 0 !important;
-	background: transparent !important;
-	border: 1px solid transparent !important;
-	border-radius: var(--vc-radius-sm);
-	min-width: var(--vc-touch);
-	min-height: var(--vc-touch);
+	border: 1px solid var(--vc-border) !important;
+	border-radius: var(--vc-radius-pill);
+	background: var(--vc-bg-soft);
+	color: var(--vc-text);
+	font-size: var(--vc-fs-xl);
+	min-width: var(--vc-touch-lg, 48px);
+	min-height: var(--vc-touch-lg, 48px);
+}
+
+dialog.vc-dialog button.vc-dialog__close:hover,
+.vc-dialog button.vc-dialog__close:hover {
+	background: color-mix(in srgb, var(--color-primary-element) 14%, var(--color-main-background));
 }
 
 .vc-dialog__body {

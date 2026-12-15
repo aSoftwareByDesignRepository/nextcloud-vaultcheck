@@ -39,6 +39,11 @@ test.describe.serial('vault lifecycle', () => {
 		await page.getByRole('button', { name: 'Generate password' }).click()
 		await expect.poll(async () => page.getByLabel('Password', { exact: true }).inputValue())
 			.toMatch(/.{20}/)
+		// 20261215: the generated secret is REVEALED for review, never blind.
+		await expect.poll(async () => page.getByLabel('Password', { exact: true }).evaluate(el => el.type))
+			.toBe('text')
+		await expect(page.getByText(/shown so you can check it/)).toBeVisible()
+		await expect(page.getByRole('button', { name: 'Copy Password' })).toBeEnabled()
 		generatedPassword = await page.getByLabel('Password', { exact: true }).inputValue()
 		// Create dialogs keep advanced fields behind "More options" (§3.9).
 		await page.getByText('More options').click()

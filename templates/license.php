@@ -13,12 +13,15 @@ declare(strict_types=1);
 foreach ([
 	'common/tokens', 'common/shell-chrome', 'common/app-layout', 'common/navigation',
 	'common/mobile-nav', 'common/form-controls', 'common/page-patterns',
-	'common/badges', 'common/surfaces', 'common/license-page',
+	// vaultcheck-main carries the nav-footer (Help popover) styles —
+	// page-start renders the footer on every shell page, so omitting it
+	// here left Help unstyled (36px) and dead (20261215).
+	'common/badges', 'common/surfaces', 'vaultcheck-main', 'common/license-page',
 ] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }
 foreach ([
-	'common/mobile-nav', 'common/license-page',
+	'common/app-feedback', 'common/mobile-nav', 'common/license-page',
 ] as $vcScript) {
 	\OCP\Util::addScript('vaultcheck', $vcScript);
 }

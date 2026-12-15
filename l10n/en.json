@@ -839,6 +839,8 @@
 		"%s shared item(s) are withheld — a licence seat restores them.": "%s shared item(s) are withheld — a licence seat restores them.",
 		"Open licence page": "Open licence page",
 		"A VaultCheck licence seat is required to use shared items.": "A VaultCheck licence seat is required to use shared items.",
-		"A licence seat is required for shared items.": "A licence seat is required for shared items."
+		"A licence seat is required for shared items.": "A licence seat is required for shared items.",
+		"New secret generated and shown so you can check it. Tap Save item to keep it.": "New secret generated and shown so you can check it. Tap Save item to keep it.",
+		"Too many open challenges — use the latest one or wait for it to expire.": "Too many open challenges — use the latest one or wait for it to expire."
 	}
 }

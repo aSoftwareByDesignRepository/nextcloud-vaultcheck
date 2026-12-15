@@ -342,6 +342,7 @@ class DmsService
 			}
 			$now = self::now();
 			$isNew = $pkg === null;
+			$oldScope = $isNew ? null : $pkg->getScopeJson();
 			if ($pkg === null) {
 				$pkg = new HandoverEntity();
 				$pkg->setHandoverId(bin2hex(random_bytes(16)));
@@ -359,11 +360,17 @@ class DmsService
 			}
 			$pkg->setUpdatedAt($now);
 			$isNew ? $this->handovers->insert($pkg) : $this->handovers->update($pkg);
-			return ['pkg' => $pkg];
+			// Mail the trustee only on new packages or a scope change — a
+			// routine re-seal of an unchanged package stays silent (MOMOS
+			// finding: per-call mail was an uncapped harassment channel).
+			$mailTrustee = $isNew || $oldScope !== $pkg->getScopeJson();
+			return ['pkg' => $pkg, 'mailTrustee' => $mailTrustee];
 		});
 		$pkg = $result['pkg'];
 		$this->audit->record($owner, 'dms_trustee_add', $pkg->getHandoverId(), $ip);
-		$this->notify->trusteeAdded($trustee, $owner);
+		if ($result['mailTrustee']) {
+			$this->notify->trusteeAdded($trustee, $owner);
+		}
 		return $pkg;
 	}
 

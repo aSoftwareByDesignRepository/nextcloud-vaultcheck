@@ -419,6 +419,46 @@ final class DmsServiceTest extends TestCase
 		$this->assertSame([3], $pkg->scopeCollections());
 	}
 
+	/**
+	 * MOMOS 2026-12-15 finding 1: re-sealing an unchanged package must
+	 * not re-mail the trustee — the unconditional send was an uncapped
+	 * harassment channel.
+	 */
+	public function testTrusteeResealDoesNotRemail(): void
+	{
+		$this->dms->method('findByOwner')->willReturn($this->dmsRow());
+		$this->users->method('userExists')->willReturn(true);
+		$this->users->method('get')->willReturnMap([['heir', $this->user('heir')]]);
+		$this->vaultKeys->method('pubkeyFor')->willReturn(base64_encode(random_bytes(32)));
+		$this->collections->method('assertActiveRole')->willReturn(['collection' => new \OCA\VaultCheck\Db\CollectionEntity(), 'member' => null, 'role' => 'manager']);
+		$this->collections->method('listMembers')->willReturn(['members' => [
+			['uid' => 'owner', 'role' => 'manager', 'effective_role' => 'manager', 'status' => 'active', 'expires_at' => null],
+		], 'groups' => []]);
+		$existing = $this->package('heir', 'sealed', [3]);
+		$this->handovers->method('findByOwnerTrustee')->willReturn($existing);
+		$this->handovers->method('findByOwner')->willReturn([$existing]);
+		$this->notify->expects($this->never())->method('trusteeAdded');
+		$this->svc->addTrustee('owner', ['trustee_uid' => 'heir', 'sealed_package' => $this->sealBlob(), 'collections' => [3]], 'sess', null);
+	}
+
+	/** Scope change on an existing package still mails — once. */
+	public function testTrusteeScopeChangeRemails(): void
+	{
+		$this->dms->method('findByOwner')->willReturn($this->dmsRow());
+		$this->users->method('userExists')->willReturn(true);
+		$this->users->method('get')->willReturnMap([['heir', $this->user('heir')]]);
+		$this->vaultKeys->method('pubkeyFor')->willReturn(base64_encode(random_bytes(32)));
+		$this->collections->method('assertActiveRole')->willReturn(['collection' => new \OCA\VaultCheck\Db\CollectionEntity(), 'member' => null, 'role' => 'manager']);
+		$this->collections->method('listMembers')->willReturn(['members' => [
+			['uid' => 'owner', 'role' => 'manager', 'effective_role' => 'manager', 'status' => 'active', 'expires_at' => null],
+		], 'groups' => []]);
+		$existing = $this->package('heir', 'sealed', [3]);
+		$this->handovers->method('findByOwnerTrustee')->willReturn($existing);
+		$this->handovers->method('findByOwner')->willReturn([$existing]);
+		$this->notify->expects($this->once())->method('trusteeAdded')->with('heir', 'owner');
+		$this->svc->addTrustee('owner', ['trustee_uid' => 'heir', 'sealed_package' => $this->sealBlob(), 'collections' => [3, 7]], 'sess', null);
+	}
+
 	public function testRemoveTrusteeRevokesAndNotifies(): void
 	{
 		$pkg = $this->package('heir', 'released');

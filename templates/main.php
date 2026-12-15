@@ -105,7 +105,7 @@ require __DIR__ . '/common/page-start.php';
 		'No agent access granted yet. Grant access from an item in your vault.',
 		'Paste .env text', 'Import variables', 'Copy as .env', 'Copied as .env.',
 		'Imported %1$s variables (%2$s updated, %3$s lines skipped).',
-		'Generate PIN', 'Add variable', 'Remove variable', 'TOTP secret (Base32, optional)',
+		'Generate PIN', 'New secret generated and shown so you can check it. Tap Save item to keep it.', 'Add variable', 'Remove variable', 'TOTP secret (Base32, optional)',
 		'Change passphrase', 'Current passphrase', 'New passphrase', 'Repeat new passphrase',
 		'Your items stay encrypted with the same vault key; only the passphrase changes.', 'Freeze vault', 'Freeze this vault?', 'Freezing blocks agent tokens, claim links and key handovers until you verify your key again. Item reads still work.',
 		'Freeze', 'Item saved.', 'Item deleted.', 'Vault created.',

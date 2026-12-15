@@ -1614,6 +1614,113 @@
 			input: area
 		};
 	}
+	/* Secret input (editor): a typed or generated secret is NEVER a blind
+	   password box. Reveal/Hide + Copy sit directly under the field (same
+	   vocabulary as the detail pane), and Generate REVEALS what it filled
+	   plus announces it — "generated but invisible" was the 20261215 defect
+	   (user forced to save a secret they could not check or copy). The
+	   value still saves only on Save item; revealing never auto-saves. */
+	function secretInputField(id, labelText, value, opts) {
+		opts = opts || {};
+		var hintId = id + '-hint';
+		var inputAttrs = {
+			class: 'vc-input', id: id, name: id, type: 'password',
+			autocomplete: opts.autocomplete || 'off', spellcheck: 'false',
+			'aria-describedby': hintId
+		};
+		if (opts.inputmode) inputAttrs.inputmode = opts.inputmode;
+		var input = el('input', inputAttrs);
+		input.value = value || '';
+		var hint = el('p', { class: 'vc-secret__hint', id: hintId, role: 'status', hidden: 'hidden' });
+		var copyBtn = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
+			'aria-label': Sf('Copy %s', [labelText]), text: S('Copy')
+		});
+		var revealBtn = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
+			'aria-label': Sf('Reveal %s', [labelText]), 'aria-pressed': 'false', text: S('Reveal')
+		});
+		function setRevealed(on) {
+			input.type = on ? 'text' : 'password';
+			revealBtn.textContent = on ? S('Hide') : S('Reveal');
+			revealBtn.setAttribute('aria-label', on ? Sf('Hide %s', [labelText]) : Sf('Reveal %s', [labelText]));
+			revealBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+		}
+		function syncActions() {
+			var has = !!input.value;
+			copyBtn.disabled = !has;
+			revealBtn.disabled = !has;
+			if (!has && input.type !== 'password') setRevealed(false);
+		}
+		copyBtn.addEventListener('click', function () {
+			if (!input.value) return;
+			copyText(input.value, 'Copied to clipboard. It will be cleared automatically.')
+				.catch(function (e) { reportError(e); });
+		});
+		revealBtn.addEventListener('click', function () {
+			setRevealed(input.type === 'password');
+			input.focus();
+		});
+		input.addEventListener('input', syncActions);
+		var kids = [
+			el('label', { class: 'vc-label', 'for': id, text: labelText }),
+			input,
+			hint
+		];
+		var generateBtn = null;
+		if (opts.generate) {
+			generateBtn = el('button', {
+				type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
+				'aria-busy': 'false', text: S(opts.generateLabel)
+			});
+			generateBtn.addEventListener('click', function () {
+				if (generateBtn.disabled) return;
+				generateBtn.disabled = true;
+				generateBtn.setAttribute('aria-busy', 'true');
+				opts.generate().then(function (v) {
+					input.value = v;
+					setRevealed(true);
+					syncActions();
+					hint.textContent = S('New secret generated and shown so you can check it. Tap Save item to keep it.');
+					hint.hidden = false;
+					input.focus();
+					input.select();
+				}).catch(function (e) { reportError(e); }).finally(function () {
+					generateBtn.disabled = false;
+					generateBtn.setAttribute('aria-busy', 'false');
+				});
+			});
+			kids.push(el('div', { class: 'vc-gen-row' }, [generateBtn]));
+		}
+		kids.push(el('div', { class: 'vc-secret__actions vc-secret__actions--editor' }, [copyBtn, revealBtn]));
+		syncActions();
+		return {
+			node: el('div', { class: 'vc-field' }, kids),
+			input: input, hint: hint,
+			copyBtn: copyBtn, revealBtn: revealBtn, generateBtn: generateBtn,
+			setRevealed: setRevealed, syncActions: syncActions
+		};
+	}
+	/* Eye toggle for dense rows (env values): same Reveal/Hide contract,
+	   icon-only like the auth-surface passphrase toggles. */
+	function eyeToggleFor(input, labelText) {
+		var btnAttrs = {
+			type: 'button', class: 'vc-pass-toggle',
+			'aria-pressed': 'false', 'aria-label': Sf('Reveal %s', [labelText])
+		};
+		if (input.id) btnAttrs['aria-controls'] = input.id;
+		var btn = el('button', btnAttrs);
+		var eye = iconClone('review');
+		if (eye) btn.appendChild(el('span', { class: 'vc-pass-toggle__icon', 'aria-hidden': 'true' }, [eye]));
+		btn.addEventListener('click', function () {
+			var show = input.type === 'password';
+			input.type = show ? 'text' : 'password';
+			btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+			btn.setAttribute('aria-label', show ? Sf('Hide %s', [labelText]) : Sf('Reveal %s', [labelText]));
+			input.focus();
+		});
+		return btn;
+	}
 	function addEnvRow(container, keyVal, valVal) {
 		var keyInput = el('input', { class: 'vc-input', type: 'text', autocomplete: 'off', 'data-env-key': '1', 'aria-label': S('Key') });
 		keyInput.value = keyVal || '';
@@ -1628,7 +1735,10 @@
 		});
 		var row = el('div', { class: 'vc-env-row' }, [
 			el('div', { class: 'vc-field' }, [el('label', { class: 'vc-label', text: S('Key') }), keyInput]),
-			el('div', { class: 'vc-field' }, [el('label', { class: 'vc-label', text: S('Value') }), valInput]),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', text: S('Value') }),
+				el('div', { class: 'vc-pass-wrap' }, [valInput, eyeToggleFor(valInput, S('Value'))])
+			]),
 			removeBtn
 		]);
 		removeBtn.addEventListener('click', function () { row.remove(); });
@@ -1711,7 +1821,9 @@
 		var p = existingRec ? (plainOf(existingRec) || {}) : {};
 		var body = el('div', {});
 		var titleF = textField('vc-ed-title', S('Title'), p.title || '');
-		titleF.input.required = true;
+		/* No native `required`: the shared dialog guard intercepts :invalid
+		   with an unlocalized browser bubble before onSubmit can show the
+		   localized inline error + refocus (20261215 title dead-end). */
 		if (!existingRec) {
 			body.appendChild(el('p', {
 				class: 'vc-dialog__lead',
@@ -1730,6 +1842,16 @@
 			if (!advBox) {
 				advBox = el('details', { class: 'vc-details' });
 				advBox.appendChild(el('summary', { text: S('More options') }));
+				/* Expanding must reveal, not hide below the dialog body's
+				   inner scroll fold (20261215): bring the first field
+				   into view (nearest = minimal page movement). */
+				advBox.addEventListener('toggle', function () {
+					if (!advBox.open) return;
+					var first = advBox.querySelector('input, textarea, select');
+					if (first && typeof first.scrollIntoView === 'function') {
+						first.scrollIntoView({ block: 'nearest' });
+					}
+				});
 				advBox.appendChild(el('div', { class: 'vc-form' }));
 				body.appendChild(advBox);
 			}
@@ -1743,13 +1865,15 @@
 		}
 		if (type === 'login') {
 			keep('username', textField('vc-ed-username', S('Username'), p.username || '', { autocomplete: 'username' }));
-			var pw = keep('password', textField('vc-ed-password', S('Password'), p.password || '', { type: 'password', autocomplete: 'new-password' }));
-			var genPw = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Generate password') });
-			genPw.addEventListener('click', function () {
-				CR.generatePassword(20).then(function (v) { pw.input.value = v; }).catch(function (e) { reportError(e); });
-			});
-			body.appendChild(el('div', { class: 'vc-gen-row' }, [genPw]));
-			keepAdv('website', textField('vc-ed-website', S('Website'), p.website || '', { type: 'url' }));
+			keep('password', secretInputField('vc-ed-password', S('Password'), p.password || '', {
+				autocomplete: 'new-password',
+				generateLabel: 'Generate password',
+				generate: function () { return CR.generatePassword(20); }
+			}));
+			/* text+inputmode, not type=url: the dialog guard's :invalid check
+			   would block scheme-less values before the forgiving https://
+			   prefix in onSubmit can run. */
+			keepAdv('website', textField('vc-ed-website', S('Website'), p.website || '', { inputmode: 'url' }));
 			keepAdv('totp', textField('vc-ed-totp', S('TOTP secret (Base32, optional)'),
 				(p.totp && p.totp.secret) || '', { autocapitalize: 'characters', spellcheck: 'false' }));
 			keepAdv('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
@@ -1769,12 +1893,11 @@
 				var d = expF.input.value.replace(/\D/g, '').slice(0, 4);
 				expF.input.value = d.length > 2 ? d.slice(0, 2) + '/' + d.slice(2) : d;
 			});
-			var cvv = keep('cvv', textField('vc-ed-cvv', S('Security code (CVV)'), p.cvv || '', { type: 'password', inputmode: 'numeric' }));
-			var genPin = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Generate PIN') });
-			genPin.addEventListener('click', function () {
-				CR.generatePin(3).then(function (v) { cvv.input.value = v; }).catch(function (e) { reportError(e); });
-			});
-			body.appendChild(el('div', { class: 'vc-gen-row' }, [genPin]));
+			keep('cvv', secretInputField('vc-ed-cvv', S('Security code (CVV)'), p.cvv || '', {
+				inputmode: 'numeric',
+				generateLabel: 'Generate PIN',
+				generate: function () { return CR.generatePin(3); }
+			}));
 			keepAdv('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
 		} else if (type === 'identity') {
 			keep('full_name', textField('vc-ed-fullname', S('Full name'), p.full_name || ''));
@@ -1876,11 +1999,13 @@
 			body: body,
 			submitLabel: S('Save item'),
 			cancelLabel: S('Cancel'),
-			wide: true,
+			/* No wide: single-column form at the DS default width —
+			   52rem made every input an endless strip (20261215). */
 			onSubmit: async function () {
 				var title = titleF.input.value.trim();
 				if (!title) {
 					if (VC.markFieldError) VC.markFieldError(titleF.input, S('Item title is required.'));
+					titleF.input.focus();
 					var terr = new Error(S('Item title is required.'));
 					terr.code = 'invalid_payload';
 					throw terr;
@@ -1897,7 +2022,11 @@
 				if (type === 'login') {
 					plain.username = val('username');
 					plain.password = fields.password.input.value;
-					plain.website = val('website');
+					/* Forgiving URL: "example.com" is what people type —
+					   a missing scheme never blocks the save. */
+					var website = val('website');
+					if (website && !/^[a-z][a-z0-9+.-]*:\/\//i.test(website)) website = 'https://' + website;
+					plain.website = website;
 					plain.notes = val('notes');
 					var totpSecret = val('totp');
 					if (totpSecret) {
@@ -2835,7 +2964,8 @@
 		peoplePicker.init();
 		VC.openDialog({
 			title: S('Share item'), body: body,
-			submitLabel: S('Share'), cancelLabel: S('Cancel'), wide: true,
+			/* No wide (20261215): four controls do not need 52rem. */
+			submitLabel: S('Share'), cancelLabel: S('Cancel'),
 			onSubmit: async function () {
 				var plain = plainOf(rec);
 				if (!plain) fail('decrypt_failed');

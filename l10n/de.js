@@ -818,7 +818,9 @@
 	"%s shared item(s) are withheld — a licence seat restores them." : "%s geteilte Einträge werden zurückgehalten — ein Lizenzsitz stellt sie wieder her.",
 	"Open licence page" : "Lizenzseite öffnen",
 	"A VaultCheck licence seat is required to use shared items." : "Für geteilte Einträge ist ein VaultCheck-Lizenzsitz erforderlich.",
-	"A licence seat is required for shared items." : "Für geteilte Einträge ist ein Lizenzsitz erforderlich."
+	"A licence seat is required for shared items." : "Für geteilte Einträge ist ein Lizenzsitz erforderlich.",
+	"New secret generated and shown so you can check it. Tap Save item to keep it." : "Neues Geheimnis wurde erzeugt und angezeigt, damit Sie es prüfen können. Tippen Sie auf „Element speichern“, um es zu behalten.",
+	"Too many open challenges — use the latest one or wait for it to expire." : "Zu viele offene Herausforderungen — verwenden Sie die neueste oder warten Sie, bis sie abläuft."
 	}
 );
 }});})();

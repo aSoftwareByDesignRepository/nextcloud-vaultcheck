@@ -371,6 +371,8 @@ class Application extends App implements IBootstrap
 				$c->get(IRequest::class),
 				$c->get(IUserManager::class),
 				$c->get(IGroupManager::class),
+				$c->get(IConfig::class),
+				$c->get(IUserSession::class),
 			);
 		});
 		$context->registerService(PageController::class, function ($c): PageController {

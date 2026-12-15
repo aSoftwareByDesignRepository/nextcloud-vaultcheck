@@ -30,6 +30,15 @@ use Psr\Log\LoggerInterface;
 class DmsNotificationService
 {
 	private const APP = 'vaultcheck';
+	/**
+	 * Owner-triggered trustee mails dedupe to one per (kind, owner,
+	 * trustee) per day. Without this, add/remove/config churn is an
+	 * uncapped mail + notification relay against the trustee (MOMOS
+	 * 2026-12-15 finding 1). State transitions driven by the check-in
+	 * job (warn/pending/released/available/claimed) carry their own
+	 * sent-list in the DMS row and are not churn-guarded here.
+	 */
+	private const CHURN_WINDOW = 86400;
 
 	public function __construct(
 		private readonly INotificationManager $notifications,
@@ -68,24 +77,36 @@ class DmsNotificationService
 	/** Anti-takeover: trustee learns they were newly named. */
 	public function trusteeAdded(string $trustee, string $owner): void
 	{
+		if ($this->churnGuard('ta_' . sha1($owner . '/' . $trustee))) {
+			return;
+		}
 		$this->send($trustee, 'dms_trustee_added', ['owner' => $this->name($owner)], 'trustee_added');
 	}
 
 	/** Anti-takeover: trustee learns the package was revoked/account lost. */
 	public function trusteeRemoved(string $trustee, string $owner): void
 	{
+		if ($this->churnGuard('tr_' . sha1($owner . '/' . $trustee))) {
+			return;
+		}
 		$this->send($trustee, 'dms_trustee_removed', ['owner' => $this->name($owner)], 'trustee_removed');
 	}
 
 	/** Anti-takeover: trustees learn the owner shortened the interval. */
 	public function trusteeConfigChanged(string $trustee, string $owner): void
 	{
+		if ($this->churnGuard('cc_' . sha1($owner . '/' . $trustee))) {
+			return;
+		}
 		$this->send($trustee, 'dms_config_changed', ['owner' => $this->name($owner)], 'config_changed');
 	}
 
 	/** CK rotated under a scoped collection — owner must re-seal. */
 	public function rekeyRequired(string $owner): void
 	{
+		if ($this->churnGuard('rk_' . sha1($owner))) {
+			return;
+		}
 		$this->send($owner, 'dms_rekey', [], 'rekey');
 	}
 
@@ -96,6 +117,21 @@ class DmsNotificationService
 	}
 
 	// ── plumbing ────────────────────────────────────────────────────────
+
+	/**
+	 * True when this key already fired within CHURN_WINDOW. Stamps BEFORE
+	 * the send attempt: a failing mailer must not unlock a retry flood.
+	 */
+	private function churnGuard(string $key): bool
+	{
+		$now = time();
+		$last = (int)$this->config->getAppValue(self::APP, 'vc_ntfy_' . $key, '0');
+		if ($now - $last < self::CHURN_WINDOW) {
+			return true;
+		}
+		$this->config->setAppValue(self::APP, 'vc_ntfy_' . $key, (string)$now);
+		return false;
+	}
 
 	private function name(string $uid): string
 	{

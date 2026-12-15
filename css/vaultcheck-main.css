@@ -425,6 +425,27 @@
 	margin-top: var(--vc-space-2);
 }
 
+/* Editor secret field: generated-secret hint (role=status, shown only
+   after Generate) + Copy/Reveal row — giant equal targets directly under
+   the field they act on, never a blind password box. */
+.vc-secret__hint {
+	margin: var(--vc-space-2) 0 0;
+	font-size: var(--vc-fs-sm);
+	line-height: var(--vc-line-base);
+	color: var(--vc-muted-on-tint);
+}
+
+.vc-secret__actions--editor {
+	margin-top: var(--vc-space-2);
+}
+
+.vc-secret__actions--editor .vc-btn {
+	flex: 1 1 0;
+	min-width: 0;
+	min-height: var(--vc-touch-lg, 48px);
+	justify-content: center;
+}
+
 /* ---------- manage-collection dialog ---------- */
 
 .vc-manage__section {
@@ -827,18 +848,61 @@
 /* ---------- dialog polish (2026-12-14 dialog audit) ---------- */
 
 /* Progressive-disclosure advanced fields on create dialogs (§3.9 Bachus):
-   the summary is a full 44px touch row, not a bare text line. */
+   the summary is a bordered soft button row with a chevron — it must
+   LOOK clickable, not like a section heading (20261215). */
 .vc-details > summary {
 	display: flex;
 	align-items: center;
-	min-height: var(--vc-touch, 44px);
-	padding-block: var(--vc-space-2);
+	justify-content: space-between;
+	gap: var(--vc-space-3);
+	min-height: calc(var(--vc-touch, 44px) + var(--vc-space-2));
+	padding: var(--vc-space-3) var(--vc-space-4);
+	border: 2px solid var(--vc-border-strong);
+	border-radius: var(--vc-radius-md);
+	background: var(--vc-bg-soft);
 	cursor: pointer;
 	font-weight: 600;
+	font-size: var(--vc-fs-md);
 	color: var(--vc-text);
+	list-style: none;
 }
+
+.vc-details > summary::-webkit-details-marker {
+	display: none;
+}
+
+.vc-details > summary::after {
+	content: "";
+	flex: 0 0 auto;
+	width: 10px;
+	height: 10px;
+	border-right: 2px solid currentColor;
+	border-bottom: 2px solid currentColor;
+	transform: rotate(45deg);
+	transition: transform 0.15s ease;
+}
+
+.vc-details[open] > summary::after {
+	transform: rotate(225deg);
+}
+
+.vc-details > summary:hover {
+	background: color-mix(in srgb, var(--color-primary-element) 10%, var(--color-main-background));
+}
+
+.vc-details > summary:focus-visible {
+	outline: 3px solid var(--color-primary-element);
+	outline-offset: 2px;
+}
+
 .vc-details[open] > summary {
 	margin-block-end: var(--vc-space-3);
+}
+
+@media (prefers-reduced-motion: reduce) {
+	.vc-details > summary::after {
+		transition: none;
+	}
 }
 
 /* Section headings inside dialog bodies (DMS schedule/trustees): NC core
