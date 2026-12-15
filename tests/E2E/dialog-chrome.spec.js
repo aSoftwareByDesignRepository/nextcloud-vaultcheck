@@ -11,8 +11,13 @@ const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase }
  * options" was a bare bold text line (no border/bg/chevron). Editor and
  * Share dialogs misused the 52rem wide variant for single-column forms.
  * Contract: close = visible 48px soft disc, glyph >=20px, real border;
- * summary = bordered button row >=48px; editor at DS default width;
+ * summary = bordered button row 48-56px (border-box; content-box
+ * ballooned it to 80px, 20261215); editor at DS default width;
  * expanding More options brings the first field inside the dialog fold.
+ * Eye toggles: NC core `button:not(.button-vue)` repainted the bare
+ * class to 48x38 offset 3px from the input centre — armored 44x44,
+ * svg centred <=1px on both axes, button centre == input centre
+ * (init/unlock template svg AND env/reauth JS span-wrapped svg).
  */
 const PASS = 'dialog chrome passphrase 42!'
 
@@ -27,6 +32,34 @@ async function closeStyle(page) {
 			borderW: cs.borderTopWidth, borderS: cs.borderStyle,
 		}
 	})
+}
+
+async function toggleMetrics(page, selector) {
+	return page.locator(selector).first().evaluate((btn) => {
+		const b = btn.getBoundingClientRect()
+		const svg = btn.querySelector('svg')
+		const s = svg ? svg.getBoundingClientRect() : null
+		const wrap = btn.closest('.vc-pass-wrap')
+		const inp = wrap ? wrap.querySelector('input') : null
+		const i = inp ? inp.getBoundingClientRect() : null
+		return {
+			w: b.width, h: b.height,
+			svgDx: s ? Math.abs((b.left + b.width / 2) - (s.left + s.width / 2)) : null,
+			svgDy: s ? Math.abs((b.top + b.height / 2) - (s.top + s.height / 2)) : null,
+			svgW: s ? s.width : null,
+			centerDy: i ? Math.abs((b.top + b.height / 2) - (i.top + i.height / 2)) : null,
+			centerDx: i ? Math.abs((b.left + b.width / 2) - (i.left + i.width / 2)) : null,
+		}
+	})
+}
+
+function expectCenteredToggle(m) {
+	expect(m.w).toBeGreaterThanOrEqual(44)
+	expect(m.h).toBeGreaterThanOrEqual(44)
+	expect(m.svgW).toBeGreaterThanOrEqual(20)
+	expect(m.svgDx).toBeLessThanOrEqual(1)
+	expect(m.svgDy).toBeLessThanOrEqual(1)
+	expect(m.centerDy).toBeLessThanOrEqual(1)
 }
 
 function expectVisibleChrome(s) {
@@ -63,6 +96,17 @@ test.describe.serial('dialog chrome', () => {
 		return dlg
 	}
 
+	test('init: passphrase eye toggles are 44px and centred on their inputs', async ({ page }) => {
+		// Fresh user -> init screen with two template-rendered toggles.
+		const toggles = page.locator('.vc-pass-toggle:visible')
+		await expect(toggles.first()).toBeVisible()
+		const count = await toggles.count()
+		expect(count).toBeGreaterThanOrEqual(2)
+		for (let i = 0; i < count; i++) {
+			expectCenteredToggle(await toggleMetrics(page, `.vc-pass-toggle:visible >> nth=${i}`))
+		}
+	})
+
 	test('setup: init vault + one item', async ({ page }) => {
 		await initVault(page, PASS)
 		const dlg = await openLoginEditor(page)
@@ -86,14 +130,17 @@ test.describe.serial('dialog chrome', () => {
 		// More options: bordered button row, not a text line.
 		const summary = dlg.locator('details.vc-details > summary')
 		const sBox = await summary.boundingBox()
+		// 48-56px button row — content-box sizing ballooned this to 80px.
 		expect(sBox.height).toBeGreaterThanOrEqual(48)
+		expect(sBox.height).toBeLessThanOrEqual(56)
 		const sStyle = await summary.evaluate((el) => {
 			const cs = getComputedStyle(el)
-			return { bg: cs.backgroundColor, borderS: cs.borderStyle, borderW: cs.borderTopWidth }
+			return { bg: cs.backgroundColor, borderS: cs.borderStyle, borderW: cs.borderTopWidth, boxSizing: cs.boxSizing }
 		})
 		expect(sStyle.borderS).toBe('solid')
 		expect(parseFloat(sStyle.borderW)).toBeGreaterThanOrEqual(1)
 		expect(sStyle.bg).not.toBe('rgba(0, 0, 0, 0)')
+		expect(sStyle.boxSizing).toBe('border-box')
 
 		// Expanding reveals the first advanced field INSIDE the dialog fold.
 		await summary.click()
@@ -129,6 +176,30 @@ test.describe.serial('dialog chrome', () => {
 		await page.waitForTimeout(300)
 	})
 
+	test('env editor: JS eye toggle centred, summary 48-56px, toggle still reveals', async ({ page }) => {
+		await unlockWithPassphrase(page, PASS)
+		await openPicker(page)
+		await page.getByRole('button', { name: 'Environment variables' }).click()
+		const dlg = page.locator('dialog.vc-dialog[open]')
+		await expect(dlg).toBeVisible()
+
+		// JS-built toggle: span.vc-pass-toggle__icon > svg (inline-baseline case).
+		expectCenteredToggle(await toggleMetrics(page, 'dialog.vc-dialog[open] .vc-pass-toggle'))
+
+		const sBox = await dlg.locator('details.vc-details > summary').boundingBox()
+		expect(sBox.height).toBeGreaterThanOrEqual(48)
+		expect(sBox.height).toBeLessThanOrEqual(56)
+
+		const valInput = dlg.locator('input[data-env-value="1"]')
+		await expect(valInput).toHaveAttribute('type', 'password')
+		await dlg.locator('.vc-pass-toggle').click()
+		await expect(valInput).toHaveAttribute('type', 'text')
+		await dlg.locator('.vc-pass-toggle').click()
+		await expect(valInput).toHaveAttribute('type', 'password')
+		await page.keyboard.press('Escape')
+		await page.waitForTimeout(300)
+	})
+
 	test('mobile 375: close + summary >=48px, dialog inside viewport', async ({ page }) => {
 		await page.setViewportSize({ width: 375, height: 812 })
 		await unlockWithPassphrase(page, PASS)
@@ -139,5 +210,6 @@ test.describe.serial('dialog chrome', () => {
 		expectVisibleChrome(await closeStyle(page))
 		const sBox = await dlg.locator('details.vc-details > summary').boundingBox()
 		expect(sBox.height).toBeGreaterThanOrEqual(48)
+		expect(sBox.height).toBeLessThanOrEqual(56)
 	})
 })

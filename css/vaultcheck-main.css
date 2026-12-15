@@ -877,6 +877,11 @@
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--vc-space-3);
+	/* border-box: without it min-height sizes the CONTENT box and
+	   padding+border ballooned the row to 80px (52+24+4) — a big empty
+	   band with the label floating in it (20261215 eyeball). */
+	box-sizing: border-box;
+	line-height: var(--vc-line-tight);
 	min-height: calc(var(--vc-touch, 44px) + var(--vc-space-2));
 	padding: var(--vc-space-3) var(--vc-space-4);
 	border: 2px solid var(--vc-border-strong);
@@ -1165,10 +1170,22 @@ dialog.vc-dialog {
 .vc-pass-wrap {
 	position: relative;
 }
-.vc-pass-wrap .vc-input {
+/* NC core `button:not(.button-vue)` (0-1-1) repaints every bare-class
+   button: min-height 34px, padding 7px 12px, margin 3px — the eye toggle
+   rendered 48×38 and sat 3px below the input centre (margin-top), while
+   the input's own 3px margins inflated the wrap to 50px so top:50%
+   anchored to the wrong centre (20261215 eyeball). Same ID/dialog armor
+   the pack uses for .vc-btn (shell-chrome), no !important except margin
+   (core forces it). JS span-wrapped svg also sat 3px off-centre on the
+   inline baseline — grid-centre the span, block-size the svg. */
+#content.app-vaultcheck .vc-pass-wrap .vc-input,
+.vc-dialog .vc-pass-wrap .vc-input {
+	margin: 0;
 	padding-inline-end: calc(var(--vc-touch) + var(--vc-space-3));
 }
-.vc-pass-toggle {
+#content.app-vaultcheck .vc-pass-toggle,
+#app-content.vc-app .vc-pass-toggle,
+.vc-dialog .vc-pass-toggle {
 	position: absolute;
 	inset-inline-end: var(--vc-space-1);
 	top: 50%;
@@ -1176,26 +1193,48 @@ dialog.vc-dialog {
 	display: inline-flex;
 	align-items: center;
 	justify-content: center;
+	width: var(--vc-touch, 44px);
+	height: var(--vc-touch, 44px);
 	min-width: var(--vc-touch, 44px);
 	min-height: var(--vc-touch, 44px);
+	margin: 0 !important;
 	padding: 0;
 	border: 1px solid transparent;
 	border-radius: var(--vc-radius-sm);
 	background: transparent;
 	color: var(--vc-muted-on-tint);
 	cursor: pointer;
+	line-height: 0;
+	box-sizing: border-box;
 }
-.vc-pass-toggle:hover {
+#content.app-vaultcheck .vc-pass-toggle:hover,
+#app-content.vc-app .vc-pass-toggle:hover,
+.vc-dialog .vc-pass-toggle:hover {
 	background: var(--vc-bg-soft);
 	color: var(--vc-text);
 }
-.vc-pass-toggle:focus-visible {
+#content.app-vaultcheck .vc-pass-toggle:focus-visible,
+#app-content.vc-app .vc-pass-toggle:focus-visible,
+.vc-dialog .vc-pass-toggle:focus-visible {
 	outline: 3px solid var(--color-primary-element);
 	outline-offset: -2px;
 }
 .vc-pass-toggle__icon {
 	width: var(--vc-space-5, 24px);
 	height: var(--vc-space-5, 24px);
+}
+span.vc-pass-toggle__icon {
+	display: grid;
+	place-items: center;
+	line-height: 0;
+}
+/* JS-built toggles wrap the svg in the span: size the svg itself (the
+   template case puts the icon class on the svg, sized above). */
+.vc-pass-toggle__icon svg {
+	display: block;
+	width: var(--vc-space-5, 24px);
+	height: var(--vc-space-5, 24px);
+	flex: 0 0 auto;
 }
 /* Choice rows in dialogs (Share move/copy radios, HIBP + backup + link
    passphrase checkboxes): the whole label row is the ≥48px target — the
