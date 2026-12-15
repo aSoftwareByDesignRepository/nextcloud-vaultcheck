@@ -52,6 +52,7 @@ class VaultKeyService
 	public const KDF_FLOOR_P = 1;
 	public const SALT_BYTES = 32;
 	public const CHALLENGE_TTL_SECONDS = 300;
+	public const CHALLENGE_ISSUE_CAP = 10;
 	/** ADV-07 strict-envelope bounds. */
 	public const MAX_ENVELOPE_BYTES = 131072;
 	public const MIN_CIPHER_BYTES = 16;
@@ -604,6 +605,15 @@ class VaultKeyService
 		], JSON_THROW_ON_ERROR);
 
 		$now = new \DateTime('now', new \DateTimeZone('UTC'));
+		// BL-7: issuance is bounded — every GET wrote a row otherwise,
+		// and the daily purge was the only brake. Sweep this user's
+		// expired rows, then cap concurrent open challenges per
+		// uid+session+op; a scraper hits 429 instead of growing the table.
+		$this->unlocks->deleteExpiredByUid($uid, $now);
+		$active = $this->unlocks->countActiveByUidSessionOp($uid, hash('sha256', $sessionId), $op, $now);
+		if ($active >= self::CHALLENGE_ISSUE_CAP) {
+			throw new VaultException('rate_limited', 'Too many open challenges — use the latest one or wait for it to expire.', 429);
+		}
 		$expires = (clone $now)->modify('+' . self::CHALLENGE_TTL_SECONDS . ' seconds');
 		$challenge = new UnlockEntity();
 		$challenge->setUid($uid);

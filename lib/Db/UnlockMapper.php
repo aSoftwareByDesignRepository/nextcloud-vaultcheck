@@ -55,6 +55,29 @@ class UnlockMapper extends QBMapper
 		return $deleted === 1 ? $entity : null;
 	}
 
+	/** Unexpired challenges for one uid+session+op — issuance bound (BL-7). */
+	public function countActiveByUidSessionOp(string $uid, string $sessionHash, string $op, \DateTime $now): int
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select($qb->func()->count('id'))
+			->from($this->getTableName())
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->eq('session_hash', $qb->createNamedParameter($sessionHash)))
+			->andWhere($qb->expr()->eq('op', $qb->createNamedParameter($op)))
+			->andWhere($qb->expr()->gt('expires_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s'))));
+		return (int)$qb->executeQuery()->fetchOne();
+	}
+
+	/** Opportunistic sweep: this user's expired rows die at next issue. */
+	public function deleteExpiredByUid(string $uid, \DateTime $now): void
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->delete($this->getTableName())
+			->where($qb->expr()->eq('uid', $qb->createNamedParameter($uid)))
+			->andWhere($qb->expr()->lte('expires_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s'))));
+		$qb->executeStatement();
+	}
+
 	public function deleteByUid(string $uid): void
 	{
 		$qb = $this->db->getQueryBuilder();

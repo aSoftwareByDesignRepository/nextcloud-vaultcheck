@@ -51,7 +51,7 @@ class AgentService
 		private readonly CollectionService $collections,
 		private readonly AuditService $audit,
 		private readonly ?VaultKeyService $vaultKeys = null,
-		private readonly ?ICache $cache = null,
+		private readonly ICache $cache,
 		private readonly ?LicenseService $license = null,
 	) {
 	}
@@ -94,12 +94,15 @@ class AgentService
 			}
 		}
 
+		// Fast-path reject before touching item lookups (preserves the
+		// original error precedence: 429 before any uniform-404). The
+		// authoritative re-check runs inside the create transaction
+		// under the per-user vault row lock (ADV-17a pattern) — a
+		// count-then-insert without it races concurrent creates and can
+		// over-issue paid agent slots.
 		if ($this->agents->countRecentByUid($uid, self::now()->modify('-1 hour')) >= self::CREATE_LIMIT_PER_HOUR) {
 			throw new VaultException('rate_limited', 'Too many agent grants created. Try again later.', 429);
 		}
-
-		// VM-03: first 3 active tokens are free; beyond that the org needs
-		// VCK2 agentTokens capacity covering the paid slots in use.
 		if ($this->license !== null && !$this->license->mayCreateAgentToken($uid)) {
 			throw new VaultException('agent_token_limit', 'All free agent slots are in use and the license covers no further agent tokens.', 402);
 		}
@@ -163,21 +166,49 @@ class AgentService
 		$agent->setCreatedAt($now);
 		$agent->setUpdatedAt($now);
 
-		$this->items->transaction(function () use ($agent, $views, $now): void {
-			$this->agents->insert($agent);
-			$rows = [];
-			foreach ($views as $v) {
-				$row = new AgentItemEntity();
-				$row->setAgentRowId((int)$agent->getId());
-				$row->setItemId($v['item_id']);
-				$row->setSealedCek($v['sealed_cek']);
-				$row->setViewCiphertext($v['view_ciphertext']);
-				$row->setItemVersion($v['item_version']);
-				$row->setCreatedAt($now);
-				$rows[] = $row;
+		try {
+			$this->items->transaction(function () use ($uid, $agent, $views, $now): void {
+				$this->items->lockUserVault($uid);
+				if ($this->agents->countRecentByUid($uid, self::now()->modify('-1 hour')) >= self::CREATE_LIMIT_PER_HOUR) {
+					throw new VaultException('rate_limited', 'Too many agent grants created. Try again later.', 429);
+				}
+				// VM-03: first 3 active tokens are free; beyond that the
+				// org needs VCK2 agentTokens capacity for the paid slots.
+				if ($this->license !== null && !$this->license->mayCreateAgentToken($uid)) {
+					throw new VaultException('agent_token_limit', 'All free agent slots are in use and the license covers no further agent tokens.', 402);
+				}
+				$this->agents->insert($agent);
+				$rows = [];
+				foreach ($views as $v) {
+					$row = new AgentItemEntity();
+					$row->setAgentRowId((int)$agent->getId());
+					$row->setItemId($v['item_id']);
+					$row->setSealedCek($v['sealed_cek']);
+					$row->setViewCiphertext($v['view_ciphertext']);
+					$row->setItemVersion($v['item_version']);
+					$row->setCreatedAt($now);
+					$rows[] = $row;
+				}
+				$this->agentItems->replaceForAgent((int)$agent->getId(), $rows);
+			});
+		} catch (\Throwable $e) {
+			// BL-4: lost a concurrent-create race on the (uid, idem_key)
+			// unique index — answer with the winner's row as a replay
+			// instead of surfacing a raw 500.
+			if ($idemKey !== null) {
+				$winner = $this->agents->findByIdemKey($uid, $idemKey);
+				if ($winner !== null && $winner->getRevokedAt() === null) {
+					return [
+						'agent_id' => $winner->getAgentId(),
+						'agent' => $winner,
+						'replayed' => true,
+						'expires_at' => $winner->getExpiresAt()->format(DATE_ATOM),
+						'unresolved_hosts' => [],
+					];
+				}
 			}
-			$this->agentItems->replaceForAgent((int)$agent->getId(), $rows);
-		});
+			throw $e;
+		}
 
 		$this->audit->record($uid, 'agent_grant', $agent->getAgentId(), $ip);
 		return [
@@ -425,9 +456,6 @@ class AgentService
 	/** SEC-A04: per-uid 30/h, per-collection 10/h, per-item 5/h (cache counters). */
 	private function assertFetchQuota(AgentEntity $agent): void
 	{
-		if ($this->cache === null) {
-			return;
-		}
 		$this->bumpQuota('vc_ag_uid_' . $agent->getUid(), self::FETCH_LIMIT_UID_PER_HOUR);
 		$scope = json_decode($agent->getScopeJson(), true) ?: [];
 		if (($scope['scope'] ?? '') === 'collection') {
@@ -754,6 +782,12 @@ class AgentService
 			if (!is_string($host) || !is_string($param)
 				|| preg_match('/^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?(:[0-9]{1,5})?$/i', $host) !== 1
 				|| preg_match('/^[a-z0-9_-]{1,64}$/i', $param) !== 1) {
+				throw new VaultException('validation_failed', 'Invalid inject_targets', 422);
+			}
+			// `:99999` passed the shape regex — range-check the port so a
+			// dead target is rejected at issue time, not at bind time.
+			if (preg_match('/:([0-9]{1,5})$/', $host, $m) === 1
+				&& ((int)$m[1] < 1 || (int)$m[1] > 65535)) {
 				throw new VaultException('validation_failed', 'Invalid inject_targets', 422);
 			}
 			$bare = preg_replace('/:[0-9]{1,5}$/', '', $host);

@@ -24,7 +24,7 @@ class EnsureVaultCheckSchema implements IRepairStep
 
 	private const EXPECTED_COLUMNS = [
 		'vc_vault' => ['salt2', 'wrapped_sk', 'kdf_outlen', 'lockdown_at'],
-		'vc_item' => ['wrapped_cek', 'tombstone', 'deleted_at', 'collection_id', 'sync_seq'],
+		'vc_item' => ['wrapped_cek', 'tombstone', 'deleted_at', 'collection_id', 'sync_seq', 'source', 'untrusted'],
 		'vc_audit' => ['salt', 'ip_hash'],
 		'vc_unlock' => ['session_hash', 'nonce_hash', 'expires_at'],
 		'vc_collection' => ['name_ct', 'key_version', 'rotation_pending', 'idem_key', 'tombstone', 'deleted_at'],

@@ -20,6 +20,7 @@ use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
+use OCP\ISession;
 use OCP\IUserSession;
 
 /**
@@ -36,6 +37,7 @@ class CompanionController extends Controller
 		string $appName,
 		IRequest $request,
 		private readonly IUserSession $userSession,
+		private readonly ISession $session,
 		private readonly LicenseService $license,
 		private readonly VaultKeyService $vaults,
 		private readonly DmsMapper $dms,
@@ -71,7 +73,16 @@ class CompanionController extends Controller
 			'enabledForUser' => $enabledForUser,
 			'expiresAt' => is_string($expiresAt) ? $expiresAt : null,
 		];
-		if ($state['hasLicense'] && $state['payloadB64'] !== null && $state['signatureB64'] !== null) {
+		// BL-5: the signed license envelope (customerId, validity, seat
+		// counters, vendor pubkey) is admin-scope data — the same fields
+		// LicenseController guards behind the app-admin role. Only a
+		// companion-authenticated request may receive it: the
+		// X-VaultCheck-Companion marker the app always sends, or a session
+		// pinned to an app password. A plain browser cookie session gets
+		// the user's own gate state, never the raw envelope.
+		$companionAuthed = trim((string)$this->request->getHeader('X-VaultCheck-Companion')) === '1'
+			|| (is_string($this->session->get('app_password')) && $this->session->get('app_password') !== '');
+		if ($companionAuthed && $state['hasLicense'] && $state['payloadB64'] !== null && $state['signatureB64'] !== null) {
 			$licensing['payloadB64'] = $state['payloadB64'];
 			$licensing['signatureB64'] = $state['signatureB64'];
 			$licensing['envelope'] = [

@@ -62,8 +62,8 @@ class DmsService
 		private readonly AuditService $audit,
 		private readonly IUserManager $userManager,
 		private readonly LoggerInterface $logger,
-		private readonly ?DmsNotificationService $notify = null,
-		private readonly ?ICache $cache = null,
+		private readonly DmsNotificationService $notify,
+		private readonly ICache $cache,
 	) {
 	}
 
@@ -103,9 +103,6 @@ class DmsService
 
 	private function quota(string $bucket, string $uid): void
 	{
-		if ($this->cache === null) {
-			return;
-		}
 		$key = 'vaultcheck_dms_' . $bucket . '_' . $uid;
 		$count = (int)$this->cache->get($key);
 		if ($count >= self::FETCH_QUOTA_PER_HOUR) {

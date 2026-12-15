@@ -19,6 +19,7 @@ use OCA\VaultCheck\Service\VaultKeyService;
 use OCP\Files\Folder;
 use OCP\Files\IRootFolder;
 use OCP\Files\File;
+use OCP\IConfig;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -165,5 +166,59 @@ final class ExportServiceTest extends TestCase
 		$out = $this->svc->saveBackup(self::UID, $vcx, '10.0.0.1');
 		$this->assertSame('alice/files/Vault backups/x.vcx', $out['path']);
 		$this->assertSame(strlen($vcx), $out['bytes']);
+	}
+
+	private function svcWithBackupPath(string $jsonSettings): ExportService
+	{
+		$config = $this->createMock(IConfig::class);
+		$config->method('getUserValue')->willReturn($jsonSettings);
+		return new ExportService(
+			$this->vaultKeys, $this->items, $this->collections,
+			$this->members, $this->collSvc, $this->audit, $this->root,
+			null, $config,
+		);
+	}
+
+	public function testSaveBackupHonorsConfiguredBackupPath(): void
+	{
+		$vcx = json_encode(['format' => ExportService::FORMAT, 'mac' => str_repeat('ab', 32)]);
+
+		$file = $this->createMock(File::class);
+		$file->method('getPath')->willReturn('/alice/files/My Backups/x.vcx');
+		$folder = $this->createMock(Folder::class);
+		$folder->method('get')->willThrowException(new \OCP\Files\NotFoundException('free name'));
+		$folder->expects($this->once())->method('newFile')->willReturn($file);
+		$userFolder = $this->createMock(Folder::class);
+		$userFolder->expects($this->once())->method('get')
+			->with('My Backups')
+			->willThrowException(new \OCP\Files\NotFoundException('no folder'));
+		$userFolder->expects($this->once())->method('newFolder')
+			->with('My Backups')->willReturn($folder);
+		$this->root->method('getUserFolder')->willReturn($userFolder);
+
+		$svc = $this->svcWithBackupPath(json_encode(['backup_path' => 'My Backups']));
+		$out = $svc->saveBackup(self::UID, $vcx, null);
+		$this->assertSame('alice/files/My Backups/x.vcx', $out['path']);
+	}
+
+	public function testSaveBackupTraversalPathFallsBackToDefault(): void
+	{
+		$vcx = json_encode(['format' => ExportService::FORMAT, 'mac' => str_repeat('ab', 32)]);
+
+		$file = $this->createMock(File::class);
+		$file->method('getPath')->willReturn('/alice/files/Vault backups/x.vcx');
+		$folder = $this->createMock(Folder::class);
+		$folder->method('get')->willThrowException(new \OCP\Files\NotFoundException('free name'));
+		$folder->method('newFile')->willReturn($file);
+		$userFolder = $this->createMock(Folder::class);
+		$userFolder->expects($this->once())->method('get')
+			->with(ExportService::BACKUP_FOLDER)
+			->willThrowException(new \OCP\Files\NotFoundException('no folder'));
+		$userFolder->method('newFolder')->willReturn($folder);
+		$this->root->method('getUserFolder')->willReturn($userFolder);
+
+		$svc = $this->svcWithBackupPath(json_encode(['backup_path' => '../evil']));
+		$out = $svc->saveBackup(self::UID, $vcx, null);
+		$this->assertSame('alice/files/Vault backups/x.vcx', $out['path']);
 	}
 }

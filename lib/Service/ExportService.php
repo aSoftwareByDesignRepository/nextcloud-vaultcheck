@@ -15,6 +15,7 @@ use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Exception\VaultException;
 use OCP\Files\IRootFolder;
 use OCP\Files\NotFoundException;
+use OCP\IConfig;
 
 /**
  * Encrypted export (VC-17, freeze F16).
@@ -46,7 +47,36 @@ class ExportService
 		private readonly AuditService $audit,
 		private readonly IRootFolder $rootFolder,
 		private readonly ?CollectionSeatGate $seatGate = null,
+		private readonly ?IConfig $config = null,
 	) {
+	}
+
+	/**
+	 * Files-backup folder for $uid: the `backup_path` web setting
+	 * (SettingsController validates on write; re-sanitized here —
+	 * defense in depth against a tampered config value), falling
+	 * back to BACKUP_FOLDER on anything unusable.
+	 */
+	private function backupFolderName(string $uid): string
+	{
+		if ($this->config === null) {
+			return self::BACKUP_FOLDER;
+		}
+		$raw = $this->config->getUserValue($uid, 'vaultcheck', 'webui_settings', '');
+		if (!is_string($raw) || $raw === '') {
+			return self::BACKUP_FOLDER;
+		}
+		$decoded = json_decode($raw, true);
+		$path = is_array($decoded) ? ($decoded['backup_path'] ?? null) : null;
+		if (!is_string($path)) {
+			return self::BACKUP_FOLDER;
+		}
+		$path = trim(trim($path), '/');
+		if ($path === '' || mb_strlen($path) > 512
+			|| str_contains($path, '..') || str_contains($path, "\0")) {
+			return self::BACKUP_FOLDER;
+		}
+		return $path;
 	}
 
 	/**
@@ -114,8 +144,8 @@ class ExportService
 	}
 
 	/**
-	 * Store a client-signed .vcx archive in the user's Files
-	 * (/Vault backups/, configurable folder name is the constant).
+	 * Store a client-signed .vcx archive in the user's Files under
+	 * their configured backup folder (default /Vault backups/).
 	 *
 	 * @return array{path:string,bytes:int}
 	 */
@@ -130,11 +160,12 @@ class ExportService
 			throw new VaultException('validation_failed', 'Invalid export archive', 422);
 		}
 
+		$folderName = $this->backupFolderName($uid);
 		$userFolder = $this->rootFolder->getUserFolder($uid);
 		try {
-			$folder = $userFolder->get(self::BACKUP_FOLDER);
+			$folder = $userFolder->get($folderName);
 		} catch (NotFoundException) {
-			$folder = $userFolder->newFolder(self::BACKUP_FOLDER);
+			$folder = $userFolder->newFolder($folderName);
 		}
 		$name = 'vaultcheck-export-' . (new \DateTime('now', new \DateTimeZone('UTC')))->format('Ymd-His') . '.vcx';
 		try {

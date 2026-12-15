@@ -47,7 +47,7 @@ class ClaimService
 		private readonly CollectionService $collections,
 		private readonly AuditService $audit,
 		private readonly ?VaultKeyService $vaultKeys = null,
-		private readonly ?ICache $cache = null,
+		private readonly ICache $cache,
 	) {
 	}
 
@@ -150,10 +150,6 @@ class ClaimService
 		}
 		$claimId = $this->parseClaimId($params);
 
-		if ($this->claims->countRecentByUid($uid, self::now()->modify('-1 hour')) >= self::CREATE_LIMIT_PER_HOUR) {
-			throw new VaultException('rate_limited', 'Too many claim links created. Try again later.', 429);
-		}
-
 		$now = self::now();
 		$claim = new ClaimEntity();
 		$claim->setClaimHash(self::hashClaimId($claimId));
@@ -177,7 +173,34 @@ class ClaimService
 			$this->fillSendPayload($claim, $uid, $params);
 		}
 
-		$claim = $this->claims->insert($claim);
+		try {
+			// Rate-limit check runs inside the create transaction under
+			// the per-user vault row lock (ADV-17a pattern) — outside it
+			// a concurrent burst can slip past the per-hour ceiling.
+			$claim = $this->items->transaction(function () use ($uid, $claim): ClaimEntity {
+				$this->items->lockUserVault($uid);
+				if ($this->claims->countRecentByUid($uid, self::now()->modify('-1 hour')) >= self::CREATE_LIMIT_PER_HOUR) {
+					throw new VaultException('rate_limited', 'Too many claim links created. Try again later.', 429);
+				}
+				return $this->claims->insert($claim);
+			});
+		} catch (\Throwable $e) {
+			// BL-4: lost a concurrent-create race on the (uid, idem_key)
+			// unique index — answer with the winner's row as a replay
+			// instead of surfacing a raw 500.
+			if ($idemKey !== null) {
+				$winner = $this->claims->findByIdemKey($uid, $idemKey);
+				if ($winner !== null && $winner->getClaimedAt() === null && $winner->getSubmittedAt() === null) {
+					return [
+						'claim_id' => $claimId,
+						'claim' => $winner,
+						'replayed' => true,
+						'expires_at' => $winner->getExpiresAt()->format(DATE_ATOM),
+					];
+				}
+			}
+			throw $e;
+		}
 		$this->audit->record($uid, 'claim_create', (string)$claim->getId(), $ip);
 		return [
 			'claim_id' => $claimId,
@@ -554,7 +577,7 @@ class ClaimService
 	/** Per-IP public-surface throttle (F17; cache-backed, 30/min). */
 	private function assertIpQuota(?string $ip): void
 	{
-		if ($this->cache === null || $ip === null || $ip === '') {
+		if ($ip === null || $ip === '') {
 			return;
 		}
 		$key = 'vc_claim_ip_' . hash('sha256', $ip);

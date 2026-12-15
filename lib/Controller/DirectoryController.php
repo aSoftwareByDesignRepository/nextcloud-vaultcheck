@@ -28,6 +28,7 @@ use OCP\IUserManager;
 class DirectoryController extends Controller
 {
 	private const LIMIT = 20;
+	private const MEMBERS_LIMIT = 500;
 
 	public function __construct(
 		string $appName,
@@ -88,13 +89,20 @@ class DirectoryController extends Controller
 		if ($group === null) {
 			return new JSONResponse(['error' => 'not_found'], 404);
 		}
+		// BL-7: bound the payload — a huge group must not serialize every
+		// member into one response. Picker surfaces page by search anyway.
 		$users = [];
+		$truncated = false;
 		foreach ($group->getUsers() as $user) {
+			if (count($users) >= self::MEMBERS_LIMIT) {
+				$truncated = true;
+				break;
+			}
 			if ($user->isEnabled()) {
 				$users[] = self::userShape($user);
 			}
 		}
-		return new JSONResponse(['gid' => $gid, 'users' => $users]);
+		return new JSONResponse(['gid' => $gid, 'users' => $users, 'truncated' => $truncated]);
 	}
 
 	/** @return array{uid:string,id:string,userId:string,displayname:string} */

@@ -240,6 +240,7 @@ class Application extends App implements IBootstrap
 				$c->get(AuditService::class),
 				$c->get(IRootFolder::class),
 				$c->get(CollectionSeatGate::class),
+				$c->get(IConfig::class),
 			);
 		});
 		// VC-19 dead man's switch.
@@ -412,6 +413,7 @@ class Application extends App implements IBootstrap
 				self::APP_ID,
 				$c->get(IRequest::class),
 				$c->get(IUserSession::class),
+				$c->get(ISession::class),
 				$c->get(LicenseService::class),
 				$c->get(VaultKeyService::class),
 				new DmsMapper($c->get(IDBConnection::class)),

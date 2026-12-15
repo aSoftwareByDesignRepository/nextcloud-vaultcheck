@@ -377,6 +377,23 @@ final class VaultKeyServiceTest extends TestCase
 		$this->assertNotSame('', $challenge['sealed']);
 	}
 
+	public function testIssueChallengeCap429AndSweepsExpired(): void
+	{
+		// BL-7: issuance is bounded — this user's expired rows are swept
+		// first, then CHALLENGE_ISSUE_CAP open challenges per
+		// uid+session+op rejects with 429 before any insert.
+		$this->vaults->method('findByUid')->willReturn($this->vaultEntity());
+		$this->unlocks->expects($this->once())->method('deleteExpiredByUid');
+		$this->unlocks->method('countActiveByUidSessionOp')
+			->willReturn(VaultKeyService::CHALLENGE_ISSUE_CAP);
+		$this->unlocks->expects($this->never())->method('insert');
+		$this->assertVaultError(
+			fn () => $this->svc->issueUnlockChallenge('alice', 'sess-1'),
+			'rate_limited',
+			429,
+		);
+	}
+
 	public function testRotateCasLoser409(): void
 	{
 		// Atomic CAS: the conditional update affected zero rows (a

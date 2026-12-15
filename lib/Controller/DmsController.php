@@ -129,7 +129,11 @@ class DmsController extends Controller
 	{
 		return $this->respond(function (): array {
 			$params = $this->params();
-			if (isset($params['payload']) && is_string($params['payload'])) {
+			// Clients may send the alive proof double-encoded inside a
+			// `payload` JSON string (form-transport alias). Cap the alias
+			// at 4 KB — a real proof envelope is a few hundred bytes.
+			if (isset($params['payload']) && is_string($params['payload'])
+				&& strlen($params['payload']) <= 4096) {
 				$decoded = json_decode($params['payload'], true);
 				if (is_array($decoded)) {
 					$params = $decoded;
