@@ -43,7 +43,7 @@ test.describe.serial('share usability (VC-10)', () => {
 		// ── counted interactions from item detail ────────────────────
 		let interactions = 0
 
-		// 1: open the share dialog (Share into defaults to "New collection",
+		// 1: open the share dialog (Share into defaults to "New shared vault",
 		// move radio pre-checked — no extra decisions needed).
 		await page.getByRole('button', { name: 'Share', exact: true }).click()
 		interactions++
@@ -83,7 +83,7 @@ test.describe.serial('share usability (VC-10)', () => {
 		// never presented as fully shared before his first unlock. The item
 		// detail itself offers "Manage members" — no nav digging needed.
 		await page.getByRole('button', { name: 'Manage members' }).click()
-		const manage = page.getByRole('dialog', { name: 'Manage collection' })
+		const manage = page.getByRole('dialog', { name: 'Manage shared vault' })
 		await expect(manage).toBeVisible()
 		const bobRow = manage.locator('.vc-env-row', { hasText: bob.uid })
 		await expect(bobRow).toContainText('Waiting for key handover')

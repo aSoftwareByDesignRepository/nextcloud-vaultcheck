@@ -182,7 +182,7 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		await expect(page.getByRole('dialog', { name: 'Shared vaults' })).toBeVisible()
 		await page.getByLabel('New vault name').fill('Seatgate vault')
 		await page.getByRole('button', { name: 'Create vault' }).click()
-		const manage = page.getByRole('dialog', { name: 'Manage collection' })
+		const manage = page.getByRole('dialog', { name: 'Manage shared vault' })
 		await expect(manage).toBeVisible()
 		await page.locator('#vc-coll-add-people').fill(bob.uid)
 		await page.locator('.vc-picker__result').first().click()

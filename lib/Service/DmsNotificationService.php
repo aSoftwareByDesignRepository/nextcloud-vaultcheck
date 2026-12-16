@@ -205,7 +205,7 @@ class DmsNotificationService
 				],
 				'rekey' => [
 					$l->t('VaultCheck: re-seal a trustee package'),
-					$l->t('You rotated a collection key that a trustee package covers. Re-seal the package in VaultCheck so the trustee receives the current key.'),
+					$l->t('You rotated a shared vault key that a trustee package covers. Re-seal the package in VaultCheck so the trustee receives the current key.'),
 				],
 				'claimed' => [
 					$l->t('VaultCheck: a trustee claimed the handover'),

@@ -43,7 +43,7 @@ test.describe.serial('manage collection dialog', () => {
 		await page.getByLabel('New vault name').fill('Ops vault')
 		await page.getByRole('button', { name: 'Create vault' }).click()
 
-		const manage = page.getByRole('dialog', { name: 'Manage collection' })
+		const manage = page.getByRole('dialog', { name: 'Manage shared vault' })
 		await expect(manage).toBeVisible()
 		// members area shows a loading state first, never a blank void
 		await expect(manage).not.toContainText('No members yet.')

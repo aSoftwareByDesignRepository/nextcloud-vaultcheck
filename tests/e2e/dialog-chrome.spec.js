@@ -176,7 +176,7 @@ test.describe.serial('dialog chrome', () => {
 		await page.waitForTimeout(300)
 	})
 
-	test('env editor: JS eye toggle centred, summary 48-56px, toggle still reveals', async ({ page }) => {
+	test('env editor: JS eye toggle centred, toggle still reveals, no empty More options', async ({ page }) => {
 		await unlockWithPassphrase(page, PASS)
 		await openPicker(page)
 		await page.getByRole('button', { name: 'Environment variables' }).click()
@@ -186,9 +186,10 @@ test.describe.serial('dialog chrome', () => {
 		// JS-built toggle: span.vc-pass-toggle__icon > svg (inline-baseline case).
 		expectCenteredToggle(await toggleMetrics(page, 'dialog.vc-dialog[open] .vc-pass-toggle'))
 
-		const sBox = await dlg.locator('details.vc-details > summary').boundingBox()
-		expect(sBox.height).toBeGreaterThanOrEqual(48)
-		expect(sBox.height).toBeLessThanOrEqual(56)
+		// FM-06: env has no advanced fields once Folder/Tags/Favorite are primary,
+		// so it must not ship a dead "More options" disclosure (summary height is
+		// covered by the login editor test above).
+		await expect(dlg.locator('details.vc-details')).toHaveCount(0)
 
 		const valInput = dlg.locator('input[data-env-value="1"]')
 		await expect(valInput).toHaveAttribute('type', 'password')

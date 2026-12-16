@@ -57,7 +57,7 @@ class Notifier implements INotifier
 			'dms_trustee_added' => $l->t('%s named you as a handover trustee', [$owner]),
 			'dms_trustee_removed' => $l->t('%s withdrew the handover to you', [$owner]),
 			'dms_config_changed' => $l->t('%s shortened their check-in interval — the handover may trigger sooner', [$owner]),
-			'dms_rekey' => $l->t('A collection key rotated — re-seal a trustee package in VaultCheck'),
+			'dms_rekey' => $l->t('A shared vault key rotated — re-seal a trustee package in VaultCheck'),
 			'dms_claimed' => $l->t('%s claimed your handover package', [$trustee]),
 			default => throw new UnknownNotificationException('Unknown subject'),
 		};

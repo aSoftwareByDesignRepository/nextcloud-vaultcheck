@@ -63,8 +63,8 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await expect(page.getByRole('dialog', { name: 'Shared vaults' })).toBeVisible()
 		await page.getByLabel('New vault name').fill('Team vault')
 		await page.getByRole('button', { name: 'Create vault' }).click()
-		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
-		const manage = page.getByRole('dialog', { name: 'Manage collection' })
+		await expect(page.getByRole('dialog', { name: 'Manage shared vault' })).toBeVisible()
+		const manage = page.getByRole('dialog', { name: 'Manage shared vault' })
 		// one people picker (people + groups), never two identical boxes
 		await expect(manage.getByLabel('Add people or groups', { exact: true })).toHaveCount(1)
 		// Add stays disabled until a pick exists — no silent no-op button
@@ -76,7 +76,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await manage.getByRole('button', { name: 'Add people' }).click()
 		// chips clear after a successful add (no stale re-add)
 		await expect(manage.getByRole('button', { name: 'Add people' })).toBeDisabled()
-		await expect(page.getByRole('dialog', { name: 'Manage collection' }))
+		await expect(page.getByRole('dialog', { name: 'Manage shared vault' }))
 			.toContainText(bob.uid)
 		// capture server state: bob pending/active + has wrap after fulfil
 		await expect.poll(async () => {
@@ -163,9 +163,9 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await expect(rows).toHaveCount(2)
 		// AC-4.3: manager in-context — one click to the manage dialog.
 		await page.locator('#vc-vault-people').click()
-		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
+		await expect(page.getByRole('dialog', { name: 'Manage shared vault' })).toBeVisible()
 		await page.keyboard.press('Escape')
-		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeHidden()
+		await expect(page.getByRole('dialog', { name: 'Manage shared vault' })).toBeHidden()
 		// AC-4.5: creating while scoped lands in that vault by default.
 		await page.getByRole('button', { name: 'New item' }).click()
 		await page.getByRole('button', { name: 'Login', exact: true }).click()
@@ -237,12 +237,12 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await unlockWithPassphrase(page, PASS)
 		await page.getByRole('button', { name: /New shared vault/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByRole('button', { name: 'Manage members' }).first().click()
-		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
+		await expect(page.getByRole('dialog', { name: 'Manage shared vault' })).toBeVisible()
 		const row = page.locator('.vc-env-row', { hasText: bob.uid })
 		await row.getByRole('button', { name: 'Remove' }).click()
 		await expect(page.getByRole('dialog', { name: 'Remove member?' })).toBeVisible()
 		await page.getByRole('button', { name: 'Remove', exact: true }).last().click()
-		await expect(page.getByRole('dialog', { name: 'Manage collection' }).getByRole('button', { name: 'Add people' })).toBeVisible()
+		await expect(page.getByRole('dialog', { name: 'Manage shared vault' }).getByRole('button', { name: 'Add people' })).toBeVisible()
 		// close the manage/collections dialogs before using page actions —
 		// poll the real open-dialog count after each Escape (no fixed sleeps)
 		for (let i = 0; i < 4; i++) {

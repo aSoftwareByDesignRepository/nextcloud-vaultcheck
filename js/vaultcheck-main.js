@@ -695,7 +695,7 @@
 			el('label', { class: 'vc-label', 'for': 'vc-dms-recovery', text: S('Your recovery key (sealed into the package)') }), recoveryInput
 		]));
 		if (candidates.length) {
-			parts.push(el('p', { class: 'vc-label', text: S('Also hand over collections you manage alone:') }));
+			parts.push(el('p', { class: 'vc-label', text: S('Also hand over shared vaults you manage alone:') }));
 			parts.push(scopeBox);
 		}
 		parts.push(err);
@@ -881,7 +881,7 @@
 		}
 		while (body.firstChild) body.removeChild(body.firstChild);
 		var stats = report.stats;
-		body.appendChild(el('p', { class: 'vc-auth__hint', text: Sf('%1$s logins, %2$s in shared collections, %3$s with two-factor codes — %4$s findings',
+		body.appendChild(el('p', { class: 'vc-auth__hint', text: Sf('%1$s logins, %2$s in shared vaults, %3$s with two-factor codes — %4$s findings',
 			[String(stats.logins), String(stats.shared), String(stats.totp), String(report.findings.length)]) }));
 		if (!report.findings.length) {
 			body.appendChild(el('p', { class: 'vc-callout vc-callout--success', text: S('No issues found — your vault looks healthy.') }));
@@ -1851,7 +1851,7 @@
 			actionBtns.push(manageBtn);
 		}
 		if (coll && coll.rotationPending && coll.ck && roleRank(coll.role) >= 3) {
-			var rotBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Rotate collection key') });
+			var rotBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Rotate shared vault key') });
 			rotBtn.addEventListener('click', function () {
 				rotateCollection(coll.id).then(function () { selectItem(rec.itemId, state.lastRowEl); })
 					.catch(function (e) { reportError(e); });
@@ -1873,7 +1873,7 @@
 		if (p.folder) metaBits.push(S('Folder') + ': ' + p.folder);
 		if (p.tags && p.tags.length) metaBits.push(S('Tag') + ': ' + p.tags.join(', '));
 		if (p.favorite) metaBits.push(S('Favorite'));
-		if (coll) metaBits.push(S('Collection') + ': ' + (coll.name || S('Shared vault')));
+		if (coll) metaBits.push(S('Shared vault') + ': ' + (coll.name || S('Shared vault')));
 		body.appendChild(el('p', { class: 'vc-detail__meta', text: metaBits.join(' · ') }));
 		if (rec.untrusted) {
 			body.appendChild(el('p', {
@@ -2351,14 +2351,24 @@
 				else body.appendChild(zoneField);
 			}
 		}
-		var folderF = keepAdv('folder', textField('vc-ed-folder', S('Folder'), p.folder || ''));
-		var tagsF = keepAdv('tags', textField('vc-ed-tags', S('Tags (comma separated)'), (p.tags || []).join(', ')));
+		/* Organization fields (Folder / Tags / Favorite) are what the
+		   vault overview filters by — on CREATE they belong on the form
+		   itself, not behind the advanced disclosure; only secret-ish
+		   fields (TOTP, notes, address, ...) stay under "More options". */
+		function keepOrg(name, f) {
+			fields[name] = f;
+			if (isCreate && advBox) body.insertBefore(f.node, advBox);
+			else body.appendChild(f.node);
+			return f;
+		}
+		var folderF = keepOrg('folder', textField('vc-ed-folder', S('Folder'), p.folder || ''));
+		var tagsF = keepOrg('tags', textField('vc-ed-tags', S('Tags (comma separated)'), (p.tags || []).join(', ')));
 		var favInput = el('input', { type: 'checkbox', id: 'vc-ed-favorite', name: 'vc-ed-favorite' });
 		favInput.checked = !!p.favorite;
 		var favNode = el('div', { class: 'vc-field vc-switch-field' }, [
 			el('label', { 'for': 'vc-ed-favorite' }, [favInput, document.createTextNode(' ' + S('Mark as favorite'))])
 		]);
-		if (isCreate) advInner().appendChild(favNode);
+		if (isCreate && advBox) body.insertBefore(favNode, advBox);
 		else body.appendChild(favNode);
 		var dialogApi = VC.openDialog({
 			title: existingRec ? S('Edit item') : S('New item'),
@@ -2706,7 +2716,7 @@
 			collItems.forEach(function (r) { r.wrappedCek = itemWraps[r.itemId]; });
 			await refreshCollectionMembers(coll);
 			renderList();
-			announce(S('Collection key rotated.'));
+			announce(S('Shared vault key rotated.'));
 		} finally {
 			state.rotating.delete(collectionId);
 		}
@@ -2919,7 +2929,7 @@
 					row.appendChild(mb);
 				}
 				if (coll.rotationPending && coll.ck && roleRank(coll.role) >= 3) {
-					var rb = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Rotate collection key') });
+					var rb = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Rotate shared vault key') });
 					rb.addEventListener('click', function () {
 						rotateCollection(coll.id).then(renderRows).catch(function (e) { reportError(e); });
 					});
@@ -2929,7 +2939,7 @@
 			});
 		}
 		renderRows();
-		var nameF = textField('vc-coll-new-name', S('Collection name'), '');
+		var nameF = textField('vc-coll-new-name', S('New vault name'), '');
 		var createBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: S('Create vault') });
 		createBtn.addEventListener('click', function () {
 			var name = nameF.input.value.trim();
@@ -2963,7 +2973,7 @@
 		   name actually changed to a non-empty value; Enter saves (it used
 		   to submit the dialog form and close unsaved); Done (submit) also
 		   saves a pending rename instead of silently discarding it. ── */
-		var renameF = textField('vc-coll-rename', S('Collection name'), coll.name || '');
+		var renameF = textField('vc-coll-rename', S('Shared vault name'), coll.name || '');
 		var saveName = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Save name') });
 		saveName.disabled = true;
 		function renameDirty() {
@@ -2984,7 +2994,7 @@
 		function saveRename() {
 			var name = renameF.input.value.trim();
 			if (!name) {
-				if (VC.markFieldError) VC.markFieldError(renameF.input, S('Collection name is required.'));
+				if (VC.markFieldError) VC.markFieldError(renameF.input, S('Shared vault name is required.'));
 				renameF.input.focus();
 				return Promise.resolve(false);
 			}
@@ -2996,7 +3006,7 @@
 			}).then(function () {
 				coll.name = name;
 				renderList();
-				announce(S('Collection renamed.'));
+				announce(S('Shared vault renamed.'));
 				saveName.removeAttribute('aria-busy');
 				syncSaveName();
 				return true;
@@ -3101,11 +3111,11 @@
 			addHint
 		]));
 		/* ── Danger zone: separated from the everyday jobs above. ── */
-		var deleteBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Delete collection') });
+		var deleteBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Delete shared vault') });
 		deleteBtn.addEventListener('click', function () {
-			VC.confirmDialog(S('Delete this collection?'),
-				S('All items in this collection will be removed for everyone. This cannot be undone.'),
-				{ confirmLabel: S('Delete collection'), danger: true }).then(function (ok) {
+			VC.confirmDialog(S('Delete this shared vault?'),
+				S('All items in this shared vault will be removed for everyone. This cannot be undone.'),
+				{ confirmLabel: S('Delete shared vault'), danger: true }).then(function (ok) {
 				if (!ok) return null;
 				return api('/collections/' + coll.id, { method: 'DELETE' });
 			}).then(function (res) {
@@ -3115,14 +3125,14 @@
 				state.items.forEach(function (r, id) { if (r.collectionId === coll.id) state.items.delete(id); });
 				renderList();
 				renderDetailPlaceholder();
-				announce(S('Collection deleted.'));
+				announce(S('Shared vault deleted.'));
 				/* close this dialog — leaving it open on a deleted
 				   collection strands every control in it */
 				if (dlgApi) dlgApi.close();
 			}).catch(function (e) { reportError(e); });
 		});
 		body.appendChild(el('div', { class: 'vc-manage__danger' }, [
-			el('p', { class: 'vc-field__hint', text: S('All items in this collection will be removed for everyone. This cannot be undone.') }),
+			el('p', { class: 'vc-field__hint', text: S('All items in this shared vault will be removed for everyone. This cannot be undone.') }),
 			deleteBtn
 		]));
 
@@ -3178,7 +3188,7 @@
 				}));
 				var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Remove') });
 				removeBtn.addEventListener('click', function () {
-					VC.confirmDialog(S('Remove member?'), Sf('Remove %s from this collection?', [m.display_name]) + ' ' + S('They keep whatever they could already read. The collection key will be rotated so they cannot read new changes.'),
+					VC.confirmDialog(S('Remove member?'), Sf('Remove %s from this shared vault?', [m.display_name]) + ' ' + S('They keep whatever they could already read. The shared vault key will be rotated so they cannot read new changes.'),
 						{ confirmLabel: S('Remove'), danger: true }).then(function (ok) {
 						if (!ok) return null;
 						return api('/collections/' + coll.id + '/members/' + encodeURIComponent(m.uid), { method: 'DELETE' });
@@ -3215,7 +3225,7 @@
 		peoplePicker.init();
 		renderMembers();
 		dlgApi = VC.openDialog({
-			title: S('Manage collection'), body: body,
+			title: S('Manage shared vault'), body: body,
 			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true, wide: true,
 			onSubmit: async function () {
 				if (!renameDirty()) return;
@@ -3254,19 +3264,19 @@
 
 	function auditActionLabel(action) {
 		switch (action) {
-			case 'coll_create': return S('Collection created');
-			case 'coll_rename': return S('Collection renamed');
-			case 'coll_delete': return S('Collection deleted');
+			case 'coll_create': return S('Shared vault created');
+			case 'coll_rename': return S('Shared vault renamed');
+			case 'coll_delete': return S('Shared vault deleted');
 			case 'member_add': return S('Member added');
 			case 'member_remove': return S('Member removed');
 			case 'member_role': return S('Role updated');
 			case 'member_ack': return S('Invitation accepted');
 			case 'wrap_fulfilled': return S('Key handover completed');
 			case 'wrap_revoked': return S('Key access revoked');
-			case 'key_rotated': return S('Collection key rotated');
+			case 'key_rotated': return S('Shared vault key rotated');
 			case 'coll_group_link': return S('Group linked');
 			case 'coll_group_unlink': return S('Group unlinked');
-			default: return S('Collection activity');
+			default: return S('Shared vault activity');
 		}
 	}
 	function openAuditDialog(coll) {
@@ -3300,7 +3310,7 @@
 		var p = plainOf(rec) || {};
 		var body = el('div', { class: 'vc-form' });
 		var collSel = el('select', { class: 'vc-select', id: 'vc-share-coll' });
-		collSel.appendChild(el('option', { value: '', text: S('New collection') }));
+		collSel.appendChild(el('option', { value: '', text: S('New shared vault') }));
 		state.collections.forEach(function (c) {
 			if (c.status === 'active' && c.ck && roleRank(c.role) >= 2) {
 				collSel.appendChild(el('option', {
@@ -3311,7 +3321,30 @@
 		body.appendChild(el('div', { class: 'vc-field' }, [
 			el('label', { class: 'vc-label', 'for': 'vc-share-coll', text: S('Share into') }), collSel
 		]));
+		var shareNameF = textField('vc-share-new-name', S('New vault name'), p.title || S('Shared vault'));
+		var shareNameField = shareNameF.node;
+		body.appendChild(shareNameField);
+		function syncShareNameField() {
+			shareNameField.hidden = !!collSel.value;
+			if (collSel.value && VC.clearFieldError) VC.clearFieldError(shareNameF.input);
+		}
+		shareNameF.input.addEventListener('input', function () {
+			if (VC.clearFieldError) VC.clearFieldError(shareNameF.input);
+		});
 		var gainersLive = el('p', { class: 'vc-auth__hint', role: 'status', text: '' });
+		var liveMemberLabels = [];
+		function memberLabel(m) {
+			return m.display_name + ' (' + m.uid + ')';
+		}
+		function mergeNames(base, extra) {
+			var out = base.slice();
+			var seen = {};
+			out.forEach(function (n) { seen[n] = true; });
+			extra.forEach(function (n) {
+				if (!seen[n]) { seen[n] = true; out.push(n); }
+			});
+			return out;
+		}
 		function pickedGainerNames() {
 			var names = [];
 			var seen = {};
@@ -3323,9 +3356,33 @@
 		}
 		function refreshGainersLive() {
 			var names = pickedGainerNames();
+			if (collSel.value && liveMemberLabels.length) {
+				names = mergeNames(liveMemberLabels, names);
+			}
 			gainersLive.textContent = names.length
 				? Sf('%s will be able to read this item.', [names.join(', ')]) : '';
 		}
+		var memberLoadSeq = 0;
+		function loadLiveMembers() {
+			var seq = ++memberLoadSeq;
+			liveMemberLabels = [];
+			syncShareNameField();
+			refreshGainersLive();
+			if (!collSel.value) return;
+			var coll = state.collections.get(Number(collSel.value));
+			if (!coll) return;
+			function apply() {
+				liveMemberLabels = (coll.members || [])
+					.filter(function (m) { return m.status !== 'removed'; })
+					.map(memberLabel);
+				if (seq === memberLoadSeq) refreshGainersLive();
+			}
+			/* If members were already cached (e.g. loaded on unlock),
+			   show them instantly, then refresh in the background. */
+			if (Array.isArray(coll.members)) apply();
+			refreshCollectionMembers(coll).then(apply);
+		}
+		collSel.addEventListener('change', loadLiveMembers);
 		/* One picker for people and groups (group labels carry "(Group)") —
 		   the share job is "pick who", not "choose a box first". */
 		var peoplePicker = pickerField('vc-share-people', directorySearchBoth(), refreshGainersLive);
@@ -3355,10 +3412,16 @@
 					var existingColl = state.collections.get(Number(collSel.value));
 					if (existingColl) {
 						await refreshCollectionMembers(existingColl);
+						liveMemberLabels = (existingColl.members || [])
+							.filter(function (m) { return m.status !== 'removed'; })
+							.map(memberLabel);
+						refreshGainersLive();
 						(existingColl.members || []).forEach(function (m) {
-							if (m.status !== 'removed' && gainers.indexOf(m.display_name + ' (' + m.uid + ')') === -1
-								&& gainers.indexOf(m.display_name) === -1) {
-								gainers.push(m.display_name + ' (' + m.uid + ')');
+							if (m.status !== 'removed') {
+								var label = memberLabel(m);
+								if (gainers.indexOf(label) === -1 && gainers.indexOf(m.display_name) === -1) {
+									gainers.push(label);
+								}
 							}
 						});
 					}
@@ -3376,7 +3439,13 @@
 				if (collSel.value) {
 					coll = state.collections.get(Number(collSel.value));
 				} else {
-					coll = await createCollectionFlow(p.title || S('Shared vault'));
+					var newShareName = shareNameF.input.value.trim();
+					if (!newShareName) {
+						if (VC.markFieldError) VC.markFieldError(shareNameF.input, S('Shared vault name is required.'));
+						shareNameF.input.focus();
+						return false;
+					}
+					coll = await createCollectionFlow(newShareName);
 				}
 				if (!coll || !coll.ck) fail('session_expired');
 				await refreshCollectionMembers(coll);

@@ -308,3 +308,45 @@ button.vc-stat-tile:hover, button.vc-stat-tile:focus-visible {
 	.vc-table--cards td[colspan] { display: block; text-align: center; }
 	.vc-table--cards td[colspan]::before { content: none; }
 }
+
+/* ── UX-02 row-action kebab (sync: app prefixes vc = kzc …) ── */
+/* Discovery without permanent chrome: hidden on pointer:fine until the
+   row is hovered or focused-within; always visible on touch (hover:none)
+   and forced-colors. Esc/click-outside handled by CheckViewComponents.kebabMenu. */
+.vc-kebab__host { position: relative; display: inline-flex; }
+.vc-kebab {
+	width: 44px; height: 44px; min-width: 44px;
+	display: inline-flex; align-items: center; justify-content: center;
+	font-size: var(--vc-fs-lg, 1.125rem); line-height: 1;
+	color: var(--vc-muted, var(--color-text-maxcontrast));
+	background: transparent; border: 0; border-radius: var(--vc-radius-md, 8px);
+	cursor: pointer; padding: 0;
+	opacity: 0;
+	transition: opacity .12s ease;
+}
+.vc-kebab:focus-visible { opacity: 1; outline: 2px solid var(--vc-primary, var(--color-primary-element)); outline-offset: -2px; }
+.vc-kebab[aria-expanded="true"] { opacity: 1; background: var(--color-background-hover); }
+@media (hover: none) { .vc-kebab { opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .vc-kebab { transition: none; } }
+.vc-kebab-menu {
+	position: absolute; inset-inline-end: 0; top: 100%; z-index: 30;
+	min-width: 160px;
+	display: flex; flex-direction: column; gap: 2px;
+	padding: var(--vc-space-1, 4px);
+	background: var(--vc-card, var(--color-main-background));
+	border: 1px solid var(--vc-border, var(--color-border));
+	border-radius: var(--vc-radius-md, 8px);
+	box-shadow: 0 4px 16px rgba(0, 0, 0, .18);
+}
+.vc-kebab-menu__item {
+	display: block; width: 100%; min-height: 40px; text-align: start;
+	padding: var(--vc-space-2, 8px) var(--vc-space-3, 12px);
+	font: inherit; color: inherit; background: transparent; border: 0;
+	border-radius: var(--vc-radius-sm, 6px); cursor: pointer;
+}
+.vc-kebab-menu__item:hover, .vc-kebab-menu__item:focus-visible { background: var(--color-background-hover); outline: none; }
+.vc-kebab-menu__item--danger { color: var(--vc-danger, var(--color-error)); }
+@media (forced-colors: active) {
+	.vc-kebab { opacity: 1; }
+	.vc-kebab-menu { border: 1px solid ButtonText; box-shadow: none; }
+}

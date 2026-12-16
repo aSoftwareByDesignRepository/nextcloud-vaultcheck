@@ -184,7 +184,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 		await axeTop(page)
 		await list.getByLabel('New vault name').fill('SweepColl')
 		await list.getByRole('button', { name: 'Create vault' }).click()
-		const manage = page.getByRole('dialog', { name: 'Manage collection' })
+		const manage = page.getByRole('dialog', { name: 'Manage shared vault' })
 		await expect(manage).toBeVisible()
 		await page.waitForTimeout(800)
 		await axeTop(page)
