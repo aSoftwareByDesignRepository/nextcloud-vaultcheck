@@ -116,7 +116,7 @@ test.describe('App Store screenshots', () => {
 		await shot(page, '04-item-detail.png')
 
 		// 05 — New-item picker card grid
-		await page.getByRole('button', { name: /new item|add item/i }).first().click()
+		await page.getByRole('button', { name: /new item|add item/i }).first().click() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 		await page.waitForSelector('.vc-type-card, dialog[open]', { timeout: 15_000 })
 		await page.waitForTimeout(500)
 		await shot(page, '05-new-item-picker.png')

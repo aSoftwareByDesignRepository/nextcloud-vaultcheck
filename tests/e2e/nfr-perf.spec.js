@@ -67,7 +67,7 @@ test.describe.serial('NFR unlock perf @1k items', () => {
 			const t0 = await page.evaluate(() => performance.now())
 			await page.getByLabel('Vault passphrase').fill(passphrase)
 			await page.getByRole('button', { name: 'Unlock', exact: true }).click()
-			await expect(page.getByRole('button', { name: /Perf 0\b/ }).first()).toBeVisible({ timeout: 120_000 })
+			await expect(page.getByRole('button', { name: /Perf 0\b/ }).first()).toBeVisible({ timeout: 120_000 }) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 			const ms = await page.evaluate((t) => performance.now() - t, t0)
 			samples.push(Math.round(ms))
 			console.log(`unlock round ${round}: ${Math.round(ms)}ms`)

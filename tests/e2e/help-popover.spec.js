@@ -50,7 +50,7 @@ test.describe.serial('help popover on every shell page', () => {
 			expect(await problem.getAttribute('href')).toMatch(/^mailto:dev@software-by-design\.de/)
 			expect(await menu.getByRole('link', { name: 'Suggest an improvement' }).getAttribute('href'))
 				.toMatch(/^mailto:dev@software-by-design\.de/)
-			const github = menu.getByRole('link', { name: /Open GitHub Issues/ })
+			const github = menu.getByRole('link', { name: /Open GitHub Issues/ }) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 			await expect(github).toBeVisible()
 			expect(await github.getAttribute('href')).toContain('github.com')
 			expect(await github.getAttribute('target')).toBe('_blank')

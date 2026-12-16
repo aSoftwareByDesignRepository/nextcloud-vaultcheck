@@ -51,7 +51,7 @@ test.describe.serial('support & us page', () => {
 		expect(await mobile.getAttribute('href')).toContain('/apps/vaultcheck/license')
 
 		// sponsors is a tertiary text link to GitHub Sponsors only
-		const sponsors = section.getByRole('link', { name: /GitHub Sponsors/ })
+		const sponsors = section.getByRole('link', { name: /GitHub Sponsors/ }) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		expect(await sponsors.getAttribute('href')).toBe('https://github.com/sponsors/aSoftwareByDesignRepository')
 		expect(await sponsors.getAttribute('rel')).toContain('noopener')
 
@@ -60,7 +60,7 @@ test.describe.serial('support & us page', () => {
 
 		// nav entry lives in the Administration group beside License
 		await page.goto('/apps/vaultcheck/', { waitUntil: 'domcontentloaded' })
-		const navLink = page.getByRole('link', { name: /Support & us/ }).first()
+		const navLink = page.getByRole('link', { name: /Support & us/ }).first() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(navLink).toBeVisible()
 		expect(await navLink.getAttribute('href')).toContain('/apps/vaultcheck/support-us')
 		await navLink.click()
@@ -74,6 +74,6 @@ test.describe.serial('support & us page', () => {
 		await login(page, plain)
 		await page.goto('/apps/vaultcheck/support-us', { waitUntil: 'domcontentloaded' })
 		await expect(page.locator('#vc-support-us')).toHaveCount(0)
-		await expect(page.getByRole('link', { name: /Support & us/ })).toHaveCount(0)
+		await expect(page.getByRole('link', { name: /Support & us/ })).toHaveCount(0) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 	})
 })

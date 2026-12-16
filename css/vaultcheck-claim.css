@@ -256,8 +256,10 @@
 }
 
 .vc-claim-root .vc-callout--warning {
-	border-color: color-mix(in srgb, var(--color-warning) 60%, var(--color-border));
-	background: color-mix(in srgb, var(--color-warning) 12%, var(--color-main-background));
+	border-color: var(--color-warning-text, var(--color-warning));
+	border-left-width: 5px;
+	border-left-color: var(--color-warning-text, var(--color-warning));
+	background: var(--vc-tint-warning);
 }
 
 .vc-claim__foot {

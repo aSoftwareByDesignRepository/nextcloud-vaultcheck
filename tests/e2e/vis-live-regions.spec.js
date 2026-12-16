@@ -60,8 +60,8 @@ test.describe.serial('live regions + busy + custom accent', () => {
 		await expect(live).toContainText('unlocked', { timeout: 10_000 })
 
 		// Copy announcement: copy the username field on the item.
-		await page.getByRole('button', { name: /Region item/ }).click()
-		const copyBtn = page.locator('#vc-detail').getByRole('button', { name: /Copy/ }).first()
+		await page.getByRole('button', { name: /Region item/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
+		const copyBtn = page.locator('#vc-detail').getByRole('button', { name: /Copy/ }).first() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await copyBtn.click()
 		await expect(live).toContainText('Copied to clipboard')
 

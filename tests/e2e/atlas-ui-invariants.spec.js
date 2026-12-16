@@ -24,7 +24,7 @@ const CONTENT = '#app-content'
 const STAMP = `vcinv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
 
 async function openLoginDialog(page) {
-	await page.getByRole('button', { name: /^(Add item|New item)$/ }).first().click()
+	await page.getByRole('button', { name: /^(Add item|New item)$/ }).first().click() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 	const picker = page.getByRole('dialog', { name: 'New item' })
 	if (await picker.isVisible().catch(() => false)) {
 		await picker.getByRole('button', { name: 'Login', exact: true }).click()

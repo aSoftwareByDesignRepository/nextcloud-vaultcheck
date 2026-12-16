@@ -1,0 +1,3 @@
+# Reviewed Bokmål vocabulary the flat nb_NO wordlist cannot spell.
+leverandørsignernøkkelen # reviewed — real nb compound: leverandør + signer + nøkkelen (definite)
+tokenen # loanword — reviewed: Bokmål definite masculine of technical loanword token

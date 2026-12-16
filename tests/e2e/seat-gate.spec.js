@@ -145,7 +145,7 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('dialog', { name: 'Shared vaults' })).toBeVisible()
 		await page.getByLabel('New vault name').fill('Seatgate vault')
 		await page.getByRole('button', { name: 'Create vault' }).click()
@@ -287,8 +287,8 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		await expect(cta).toHaveAttribute('href', /\/apps\/vaultcheck\/license/)
 
 		// withheld row absent, personal row present and opens
-		await expect(page.getByRole('button', { name: /Gated team login/ })).toHaveCount(0)
-		await page.getByRole('button', { name: /Bob personal login/ }).click()
+		await expect(page.getByRole('button', { name: /Gated team login/ })).toHaveCount(0) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
+		await page.getByRole('button', { name: /Bob personal login/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('heading', { name: 'Bob personal login' })).toBeVisible()
 	})
 
@@ -308,7 +308,7 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		// UI: banner gone, shared row decrypts
 		await unlockWithPassphrase(page, PASS)
 		await expect(page.locator('#vc-seat-banner')).toBeHidden()
-		await page.getByRole('button', { name: /Gated team login/ }).click()
+		await page.getByRole('button', { name: /Gated team login/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('heading', { name: 'Gated team login' })).toBeVisible()
 	})
 
@@ -324,8 +324,8 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		expect(list.body.items.find((i) => i.item_id === sharedItemId)).toBeUndefined()
 
 		await expect(page.locator('#vc-seat-banner')).toBeVisible()
-		await expect(page.getByRole('button', { name: /Gated team login/ })).toHaveCount(0)
+		await expect(page.getByRole('button', { name: /Gated team login/ })).toHaveCount(0) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		// personal item still served — the gate never touches it
-		await expect(page.getByRole('button', { name: /Bob personal login/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Bob personal login/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 	})
 })

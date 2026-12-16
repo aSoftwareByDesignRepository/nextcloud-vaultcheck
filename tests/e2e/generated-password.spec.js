@@ -72,7 +72,7 @@ test.describe.serial('generated secret visibility', () => {
 		await expect.poll(async () => pw.evaluate(el => el.type)).toBe('text')
 		const value = await pw.inputValue()
 		expect(value).toMatch(/.{20}/)
-		await expect(dlg.getByText(/shown so you can check it/)).toBeVisible()
+		await expect(dlg.getByText(/shown so you can check it/)).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(dlg.getByRole('button', { name: 'Copy Password' })).toBeEnabled()
 		await expect(dlg.getByRole('button', { name: 'Hide Password' })).toBeEnabled()
 
@@ -151,7 +151,7 @@ test.describe.serial('generated secret visibility', () => {
 		const cvv = dlg.getByLabel('Security code (CVV)', { exact: true })
 		await expect.poll(async () => cvv.evaluate(el => el.type)).toBe('text')
 		expect(await cvv.inputValue()).toMatch(/^\d{3}$/)
-		await expect(dlg.getByText(/shown so you can check it/)).toBeVisible()
+		await expect(dlg.getByText(/shown so you can check it/)).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await closeDialog(page)
 	})
 })

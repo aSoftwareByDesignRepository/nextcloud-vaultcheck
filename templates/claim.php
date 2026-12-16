@@ -15,9 +15,10 @@ $vcL = $_['l10nOverride'] ?? $l;
 foreach (['common/tokens', 'common/form-controls', 'common/notification-surfaces', 'common/badges', 'common/surfaces', 'vaultcheck-claim', 'app'] as $vcStyle) {
 	\OCP\Util::addStyle('vaultcheck', $vcStyle);
 }
-foreach (['vendor/libsodium-sumo', 'vendor/libsodium-wrappers', 'vendor/vaultcrypto', 'vaultcheck-claim-page'] as $vcScript) {
-	\OCP\Util::addScript('vaultcheck', $vcScript);
-}
+\OCP\Util::addScript('vaultcheck', 'vendor/libsodium-sumo');
+\OCP\Util::addScript('vaultcheck', 'vendor/libsodium-wrappers');
+\OCP\Util::addScript('vaultcheck', 'vendor/vaultcrypto');
+\OCP\Util::addScript('vaultcheck', 'vaultcheck-claim-page');
 
 $vcClaimMsgids = [
 	'Someone shared a secret with you',

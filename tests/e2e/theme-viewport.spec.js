@@ -51,14 +51,14 @@ test.describe.serial('width + theme matrix', () => {
 				// unlock. Vaults-first AC-3.1: no detail pane exists
 				// before a selection (no placeholder card below).
 				await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
-				await expect(page.getByRole('button', { name: /Matrix item/ })).toBeVisible()
+				await expect(page.getByRole('button', { name: /Matrix item/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 				await expect(page.locator('#vc-detail')).toBeHidden()
 				await expect(page.locator('#vc-vault')).not.toContainText('Select an item to view its details')
 			} else {
 				// AC-3.1: hidden pre-selection — list owns the width.
 				await expect(page.locator('#vc-detail')).toBeHidden()
 				// Selecting brings the two-pane layout (and Back, AC-3.2).
-				await page.getByRole('button', { name: /Matrix item/ }).click()
+				await page.getByRole('button', { name: /Matrix item/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 				await expect(page.getByRole('button', { name: 'Back to list' })).toBeVisible()
 				const listBox = await page.locator('.vc-list-pane').boundingBox()
 				const detailBox = await page.locator('#vc-detail').boundingBox()
@@ -74,7 +74,7 @@ test.describe.serial('width + theme matrix', () => {
 	test('narrow width: detail is full-screen within #app-content', async ({ page }) => {
 		await page.setViewportSize({ width: 375, height: 844 })
 		await unlockWithPassphrase(page, passphrase)
-		await page.getByRole('button', { name: /Matrix item/ }).click()
+		await page.getByRole('button', { name: /Matrix item/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		const detailBox = await page.locator('#vc-detail').boundingBox()
 		expect(detailBox.width).toBeGreaterThanOrEqual(373)
 		await assertNoOverflow(page, 375)

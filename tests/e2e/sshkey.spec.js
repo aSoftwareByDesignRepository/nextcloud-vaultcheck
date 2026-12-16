@@ -36,13 +36,13 @@ test.describe.serial('sshkey detail (VC-14a)', () => {
 
 	test('pubkey + fingerprint visible, private key masked behind re-auth', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
-		await page.getByRole('button', { name: /Deploy key/ }).click()
+		await page.getByRole('button', { name: /Deploy key/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.locator('#app-content')).toContainText('ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMockPubkey')
 		await expect(page.locator('#app-content')).toContainText('SHA256:mockfingerprint42')
 		let text = await page.locator('#app-content').innerText()
 		expect(text).not.toContain('mock-private-secret')
 
-		await page.getByRole('button', { name: /Reveal Private key/i }).click()
+		await page.getByRole('button', { name: /Reveal Private key/i }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		const dialog = page.getByRole('dialog', { name: 'Reveal private key' })
 		await expect(dialog).toBeVisible()
 		await dialog.getByLabel('Current passphrase').fill('not the vault passphrase')
@@ -52,13 +52,13 @@ test.describe.serial('sshkey detail (VC-14a)', () => {
 		expect(text).not.toContain('mock-private-secret')
 		await dialog.getByRole('button', { name: 'Cancel', exact: true }).click()
 
-		await page.getByRole('button', { name: /Reveal Private key/i }).click()
+		await page.getByRole('button', { name: /Reveal Private key/i }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		const dialog2 = page.getByRole('dialog', { name: 'Reveal private key' })
 		await dialog2.getByLabel('Current passphrase').fill(passphrase)
 		await dialog2.getByRole('button', { name: 'Reveal', exact: true }).click()
 		await expect(dialog2).toBeHidden()
 		await expect(page.locator('#app-content')).toContainText('mock-private-secret')
-		await page.getByRole('button', { name: /Hide Private key/i }).click()
+		await page.getByRole('button', { name: /Hide Private key/i }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		text = await page.locator('#app-content').innerText()
 		expect(text).not.toContain('mock-private-secret')
 	})

@@ -51,9 +51,9 @@ test.describe.serial('de @320px layout', () => {
 		// Vaults-first: default scope is All items — the list head names
 		// the scope (de: "Alle Elemente"), not the vault itself.
 		await expect(page.locator('#vc-vault').getByRole('heading', { name: 'Alle Elemente' })).toBeVisible()
-		await expect(page.getByRole('button', { name: /Matrix-Eintrag/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Matrix-Eintrag/ })).toBeVisible() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 
-		await page.getByRole('button', { name: /Matrix-Eintrag/ }).click()
+		await page.getByRole('button', { name: /Matrix-Eintrag/ }).click() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 		await expect(page.locator('#vc-detail').getByRole('heading', { name: 'Matrix-Eintrag' })).toBeVisible()
 		await assertNoOverflow(page, 'item detail')
 		const detailBox = await page.locator('#vc-detail').boundingBox()

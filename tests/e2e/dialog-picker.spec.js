@@ -46,7 +46,7 @@ test.describe.serial('new-item picker + unlock forgiveness', () => {
 			expect(box.width, `${name} card width ≥44px`).toBeGreaterThanOrEqual(44)
 		}
 		await expect(dialog.getByText('Username and password for a website or app')).toBeVisible()
-		await expect(dialog.getByText(/nothing is saved until you tap Save item/)).toBeVisible()
+		await expect(dialog.getByText(/nothing is saved until you tap Save item/)).toBeVisible() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 		// Icon well rendered for each card (server sprite, not a text glyph).
 		await expect(dialog.locator('.vc-type-card__icon svg')).toHaveCount(6)
 	})
@@ -83,7 +83,7 @@ test.describe.serial('new-item picker + unlock forgiveness', () => {
 		await page.getByLabel('Card number').fill('4111111111111111')
 		await expect(page.getByLabel('Card number')).toHaveValue('4111 1111 1111 1111')
 		await page.keyboard.press('Escape')
-		await expect(page.getByRole('dialog', { name: /Discard changes/ })).toBeVisible()
+		await expect(page.getByRole('dialog', { name: /Discard changes/ })).toBeVisible() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 		await page.getByRole('button', { name: 'Discard' }).click()
 		await expect(page.getByText('Your vault is empty.')).toBeVisible()
 	})

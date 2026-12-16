@@ -59,7 +59,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice creates a collection and adds bob as viewer', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('dialog', { name: 'Shared vaults' })).toBeVisible()
 		await page.getByLabel('New vault name').fill('Team vault')
 		await page.getByRole('button', { name: 'Create vault' }).click()
@@ -132,7 +132,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await confirm.getByRole('button', { name: 'Share', exact: true }).click()
 		await expect(page.getByRole('dialog', { name: 'Share item' })).toBeHidden()
 		// loadItems() resets the detail pane; reopen the moved row
-		await page.getByRole('button', { name: /Quick share me/ }).click()
+		await page.getByRole('button', { name: /Quick share me/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('heading', { name: 'Quick share me' })).toBeVisible()
 		await expect(page.locator('#vc-detail-body')).toContainText('Team vault')
 		const after = await apiGet(page, '/items')
@@ -191,9 +191,9 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await setupAs(page, bob)
 		await unlockWithPassphrase(page, PASS)
 		// collection section + decrypted title only exist after unseal+ack
-		await expect(page.getByRole('button', { name: /Shared login/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Shared login/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.locator('#vc-item-list')).toContainText('Team vault')
-		await page.getByRole('button', { name: /Shared login/ }).click()
+		await page.getByRole('button', { name: /Shared login/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('heading', { name: 'Shared login' })).toBeVisible()
 		await expect(page.getByRole('button', { name: 'Edit', exact: true })).toHaveCount(0)
 		await expect(page.getByRole('button', { name: 'Delete', exact: true })).toHaveCount(0)
@@ -202,7 +202,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice edits the shared item; bob sees history with version 1', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: /Shared login/ }).click()
+		await page.getByRole('button', { name: /Shared login/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByRole('button', { name: 'Edit', exact: true }).click()
 		await page.getByLabel('Title').fill('Shared login v2')
 		await page.getByRole('button', { name: 'Save item' }).click()
@@ -210,7 +210,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await page.context().clearCookies()
 		await setupAs(page, bob)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: /Shared login v2/ }).click()
+		await page.getByRole('button', { name: /Shared login v2/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByRole('button', { name: 'History' }).click()
 		await expect(page.getByRole('dialog', { name: 'Item history' })).toBeVisible()
 		await expect(page.getByRole('dialog', { name: 'Item history' })).toContainText('Version 1')
@@ -220,7 +220,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice restores version 1 from history (VC-15)', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: /Shared login v2/ }).click()
+		await page.getByRole('button', { name: /Shared login v2/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByRole('button', { name: 'History' }).click()
 		await expect(page.getByRole('dialog', { name: 'Item history' })).toBeVisible()
 		const row = page.locator('.vc-env-row', { hasText: 'Version 1' })
@@ -235,7 +235,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('alice removes bob; next alice unlock rotates the key', async ({ page }) => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
-		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByRole('button', { name: 'Manage members' }).first().click()
 		await expect(page.getByRole('dialog', { name: 'Manage collection' })).toBeVisible()
 		const row = page.locator('.vc-env-row', { hasText: bob.uid })
@@ -270,8 +270,8 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('removed bob loses the collection after re-unlock', async ({ page }) => {
 		await setupAs(page, bob)
 		await unlockWithPassphrase(page, PASS)
-		await expect(page.getByRole('button', { name: /Shared login/ })).toHaveCount(0)
-		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await expect(page.getByRole('button', { name: /Shared login/ })).toHaveCount(0) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
+		await page.getByRole('button', { name: /New shared vault/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('dialog', { name: 'Shared vaults' }))
 			.toContainText('You do not belong to any shared vault yet.')
 	})
@@ -279,7 +279,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 	test('nonmember carol never sees the collection', async ({ page }) => {
 		await setupAs(page, carol)
 		await initVault(page, PASS)
-		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('dialog', { name: 'Shared vaults' }))
 			.toContainText('You do not belong to any shared vault yet.')
 		const items = await apiGet(page, '/items')

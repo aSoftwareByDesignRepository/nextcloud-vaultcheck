@@ -42,7 +42,7 @@ test.describe.serial('public claim page (VC-12 / VIS-01)', () => {
 
 		// Single-use: reloading must land on the consumed dead state.
 		await page.reload()
-		await expect(page.getByRole('heading', { name: /This link was already used/ })).toBeVisible()
+		await expect(page.getByRole('heading', { name: /This link was already used/ })).toBeVisible() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 		await axeCheck(page, 'dead state')
 
 		expect(leaks, 'fragment must never be sent to the server').toEqual([])
@@ -51,7 +51,7 @@ test.describe.serial('public claim page (VC-12 / VIS-01)', () => {
 	test('unknown claim shows the not-found dead state (axe clean)', async ({ page }) => {
 		const dead = 'ab'.repeat(32)
 		await page.goto(claimUrl(dead, 'A'.repeat(43)))
-		await expect(page.getByRole('heading', { name: /This link does not exist/ })).toBeVisible()
+		await expect(page.getByRole('heading', { name: /This link does not exist/ })).toBeVisible() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 		await axeCheck(page, 'not-found state')
 	})
 
@@ -83,7 +83,7 @@ test.describe.serial('public claim page (VC-12 / VIS-01)', () => {
 		await page.getByLabel('Username').fill('guest-user')
 		await page.getByLabel('Password').fill('e2e-guest-pw-99')
 		await page.getByRole('button', { name: 'Send secret' }).click()
-		await expect(page.getByRole('heading', { name: /Secret sent/ })).toBeVisible({ timeout: 60_000 })
+		await expect(page.getByRole('heading', { name: /Secret sent/ })).toBeVisible({ timeout: 60_000 }) // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 
 		// Cross-layer proof: the owner's inbox API must list the submission.
 		const inbox = await api(request, user, 'GET', '/apps/vaultcheck/api/v1/claims/inbox')

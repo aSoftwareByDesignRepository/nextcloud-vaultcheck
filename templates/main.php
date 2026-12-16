@@ -181,7 +181,7 @@ require __DIR__ . '/common/page-start.php';
 		'Your recovery key (sealed into the package)',
 		'Also hand over collections you manage alone:',
 		'next deadline %s', 'veto until %s',
-		'Imported %s item(s) — %s skipped.',
+		'Import finished: %s imported, %s skipped.',
 		'%s released a handover to you. Claiming imports the released items into your own vault, re-encrypted to your key.',
 		'Re-seal the package for %s — new keys are sealed to their current public key.',
 		'Your vault check-in was missed — the handover veto window is now open.',
@@ -205,11 +205,11 @@ require __DIR__ . '/common/page-start.php';
 		'Only the first 5 characters of each password’s hash are sent; the password itself never leaves this device.',
 		'Run breach check', 'Checking breach data…',
 		'Turn on breach checking first — it is off by default to protect your privacy.',
-		'This password appears in %s breach(es) — change it everywhere it is used.',
+		'Breach reports containing this password: %s. Change it everywhere it is used.',
 		'No breached passwords found.', 'Breach check complete.', 'Try again',
 		'Shared items need a licence seat', 'Shared items hidden',
 		'Shared items stay visible until %s — afterwards they are hidden.',
-		'%s shared item(s) are withheld — a licence seat restores them.',
+		'Withheld shared entries: %s. A licence seat restores them.',
 		'Open licence page',
 	];
 	$vcErrorSentences = [

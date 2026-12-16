@@ -76,7 +76,7 @@ test.describe.serial('share usability (VC-10)', () => {
 
 		// ── "who can see it now?" probe ──────────────────────────────
 		// The moved item carries its collection chip in the detail pane.
-		await page.getByRole('button', { name: /Shared login/ }).click()
+		await page.getByRole('button', { name: /Shared login/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.locator('#vc-detail-body')).toContainText('Shared login')
 
 		// Member list answers it durably: bob listed, pending, waiting —

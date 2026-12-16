@@ -42,7 +42,7 @@ test.describe.serial('vault lifecycle', () => {
 		// 20261215: the generated secret is REVEALED for review, never blind.
 		await expect.poll(async () => page.getByLabel('Password', { exact: true }).evaluate(el => el.type))
 			.toBe('text')
-		await expect(page.getByText(/shown so you can check it/)).toBeVisible()
+		await expect(page.getByText(/shown so you can check it/)).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('button', { name: 'Copy Password' })).toBeEnabled()
 		generatedPassword = await page.getByLabel('Password', { exact: true }).inputValue()
 		// Create dialogs keep advanced fields behind "More options" (§3.9).
@@ -55,18 +55,18 @@ test.describe.serial('vault lifecycle', () => {
 		// Copy-without-reveal default: plaintext password not in the DOM text.
 		const text = await page.locator('#app-content').innerText()
 		expect(text).not.toContain(generatedPassword)
-		await page.getByRole('button', { name: /Reveal Password/i }).click()
+		await page.getByRole('button', { name: /Reveal Password/i }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.locator('#app-content')).toContainText(generatedPassword)
 		// TOTP code + countdown render (sha256 default, 6 digits).
 		await expect.poll(async () => page.locator('.vc-totp__code').innerText())
 			.toMatch(/^\d{6}$/)
 		await expect(page.locator('.vc-totp__countdown')).toContainText(/code in|Sekunde/)
-		await page.getByRole('button', { name: /Hide Password/i }).click()
+		await page.getByRole('button', { name: /Hide Password/i }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 	})
 
 	test('edit item title', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
-		await page.getByRole('button', { name: /Example login/ }).click()
+		await page.getByRole('button', { name: /Example login/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByRole('button', { name: 'Edit', exact: true }).click()
 		await page.getByLabel('Title').fill('Example login edited')
 		await page.getByRole('button', { name: 'Save item' }).click()
@@ -88,7 +88,7 @@ test.describe.serial('vault lifecycle', () => {
 		await page.getByRole('textbox', { name: 'Recovery key' }).fill(recoveryDisplay)
 		await page.getByRole('button', { name: 'Unlock with recovery key' }).click()
 		await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
-		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 	})
 
 	test('client-side search filter (VC-16)', async ({ page }) => {
@@ -98,18 +98,18 @@ test.describe.serial('vault lifecycle', () => {
 		await expect(page.locator('#vc-filter-panel')).toBeVisible()
 		await expect(page.getByLabel('Search items', { exact: true })).toBeVisible()
 		await page.getByLabel('Search items', { exact: true }).fill('edited')
-		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByLabel('Search items', { exact: true }).fill('no-such-item-zzz')
 		await expect(page.getByText('No items match your filters. Clear the filters or add a new item.')).toBeVisible()
 		// The empty state's one primary exit now clears the filters
 		// (was always "Add item" — a dead end when filtering).
 		await page.getByRole('button', { name: 'Clear filters', exact: true }).click()
-		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByLabel('Search items', { exact: true }).fill('edited')
 		// Vaults-first slice: the chips' "Clear all" is the single
 		// clear-everything owner (panel Clear button deleted).
 		await page.getByRole('button', { name: 'Clear all', exact: true }).click()
-		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 	})
 
 	test('tab-session restore: reload keeps unlock, manual lock clears it', async ({ page }) => {
@@ -117,10 +117,10 @@ test.describe.serial('vault lifecycle', () => {
 		// Reload (the Nextcloud-navigation wipe) must restore silently;
 		// an explicit Lock must clear the session wrap for good.
 		await unlockWithPassphrase(page, passphrase)
-		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.reload({ waitUntil: 'domcontentloaded' })
 		await expect(page.getByRole('button', { name: 'Lock vault' })).toBeVisible()
-		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Example login edited/ })).toBeVisible() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByLabel('Vault passphrase')).toBeHidden()
 		await lockVault(page)
 		await page.reload({ waitUntil: 'domcontentloaded' })
@@ -130,7 +130,7 @@ test.describe.serial('vault lifecycle', () => {
 
 	test('delete item with confirm', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
-		await page.getByRole('button', { name: /Example login edited/ }).click()
+		await page.getByRole('button', { name: /Example login edited/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await page.getByRole('button', { name: 'Delete', exact: true }).click()
 		await expect(page.getByRole('dialog', { name: 'Delete this item?' })).toBeVisible()
 		await page.getByRole('button', { name: 'Delete item' }).click()

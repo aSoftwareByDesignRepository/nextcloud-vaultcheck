@@ -777,7 +777,7 @@
 						imported++;
 					} catch (e) { skipped++; }
 				}
-				announce(Sf('Imported %s item(s) — %s skipped.', [String(imported), String(skipped)]));
+				announce(Sf('Import finished: %s imported, %s skipped.', [String(imported), String(skipped)]));
 				await loadItems();
 				renderDms(parentBody);
 			}
@@ -973,7 +973,7 @@
 				flagged.forEach(function (fl) {
 					pl.appendChild(el('li', { class: 'vc-health-row vc-health-row--hibp' }, [
 						el('span', { class: 'vc-health-title', text: fl.names.join(', ') }),
-						el('span', { class: 'vc-health-issue', text: Sf('This password appears in %s breach(es) — change it everywhere it is used.', [fmtNum(fl.count)]) })
+						el('span', { class: 'vc-health-issue', text: Sf('Breach reports containing this password: %s. Change it everywhere it is used.', [fmtNum(fl.count)]) })
 					]));
 				});
 				hibpOut.appendChild(pl);
@@ -1192,7 +1192,7 @@
 			bodyEl.textContent = Sf('Shared items stay visible until %s — afterwards they are hidden.', [when]);
 		} else {
 			titleEl.textContent = S('Shared items hidden');
-			bodyEl.textContent = Sf('%s shared item(s) are withheld — a licence seat restores them.', [fmtNum(seat.withheld || 0)]);
+			bodyEl.textContent = Sf('Withheld shared entries: %s. A licence seat restores them.', [fmtNum(seat.withheld || 0)]);
 		}
 	}
 

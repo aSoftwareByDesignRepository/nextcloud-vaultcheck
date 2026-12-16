@@ -1,0 +1,2 @@
+# Reviewed Polish vocabulary the flat pl_PL wordlist cannot spell.
+javascriptu # reviewed — correct Polish genitive of the proper/technical term JavaScript

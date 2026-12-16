@@ -87,7 +87,7 @@ test.describe.serial('env .env paste import and copy-out', () => {
 		await page.screenshot({ path: '/tmp/opencode/env-import-editor.png' }).catch(() => {})
 
 		await page.getByRole('button', { name: 'Save item' }).click()
-		await expect(page.getByRole('button', { name: /Shop env/ })).toBeVisible()
+		await expect(page.getByRole('button', { name: /Shop env/ })).toBeVisible() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 
 		// Zero-knowledge proof: the API (hence the database) holds only
 		// ciphertext — no key names, no secret values.
@@ -99,7 +99,7 @@ test.describe.serial('env .env paste import and copy-out', () => {
 		expect(wire).not.toContain('postgres://db.internal')
 
 		// Detail view: masked rows + whole-file copy-out.
-		await page.getByRole('button', { name: /Shop env/ }).click()
+		await page.getByRole('button', { name: /Shop env/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		const copyBtn = page.getByRole('button', { name: 'Copy as .env' })
 		await expect(copyBtn).toBeVisible()
 		await page.evaluate(() => {

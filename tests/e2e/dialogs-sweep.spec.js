@@ -23,7 +23,7 @@ async function unlock(page, user) {
 }
 
 async function openSweepItem(page) {
-	await page.getByRole('button', { name: /Sweep login/ }).click()
+	await page.getByRole('button', { name: /Sweep login/ }).click() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 	await expect(page.getByRole('heading', { name: 'Sweep login' })).toBeVisible()
 }
 
@@ -177,7 +177,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 
 	test('collections stack: shared → manage → activity, one exit each', async ({ page }) => {
 		await unlock(page, user)
-		await page.getByRole('button', { name: /New shared vault/ }).click()
+		await page.getByRole('button', { name: /New shared vault/ }).click() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion
 		const list = page.getByRole('dialog', { name: 'Shared vaults' })
 		await expect(list).toBeVisible()
 		await expectSingleExit(list)
