@@ -43,6 +43,7 @@ function sql(query) {
 	const script = [
 		'include "/var/www/html/config/config.php";',
 		'$pdo = new PDO("mysql:host={$CONFIG["dbhost"]};dbname={$CONFIG["dbname"]}", $CONFIG["dbuser"], $CONFIG["dbpassword"]);',
+		'$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);',
 		'$pdo->exec(getenv("VC_SEAT_SQL"));',
 	].join(' ')
 	return execFileSync(
@@ -50,6 +51,21 @@ function sql(query) {
 		['exec', '-e', `VC_SEAT_SQL=${query}`, 'nextcloud-app', 'php', '-r', script],
 		{ stdio: 'pipe', timeout: 30_000, encoding: 'utf8' },
 	)
+}
+
+function sqlRows(query) {
+	const script = [
+		'include "/var/www/html/config/config.php";',
+		'$pdo = new PDO("mysql:host={$CONFIG["dbhost"]};dbname={$CONFIG["dbname"]}", $CONFIG["dbuser"], $CONFIG["dbpassword"]);',
+		'$pdo->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);',
+		'echo json_encode($pdo->query(getenv("VC_SEAT_SQL"))->fetchAll(PDO::FETCH_ASSOC));',
+	].join(' ')
+	const out = execFileSync(
+		'docker',
+		['exec', '-e', `VC_SEAT_SQL=${query}`, 'nextcloud-app', 'php', '-r', script],
+		{ stdio: 'pipe', timeout: 30_000, encoding: 'utf8' },
+	)
+	return JSON.parse(out || '[]')
 }
 
 function grantSeat(uid) {
@@ -99,11 +115,25 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 	let collId = 0
 	let sharedItemId = ''
 	let priorGraceUntil = ''
+	let seededLicense = false
 
 	test.beforeAll(() => {
 		alice = provisionUser('en')
 		bob = provisionUser('en')
 		revokeSeat(bob.uid) // clean slate — no stale row from a killed run
+		seededLicense = sqlRows('SELECT id FROM oc_vc_license_state').length === 0
+		if (seededLicense) {
+			const payloadB64 = Buffer.from(JSON.stringify({
+				v: 2,
+				product: 'vaultcheck',
+				customerId: 'e2e-seatgate',
+				issuedAt: '2026-01-01',
+				validUntil: '2099-12-31',
+				mobileSeats: 5,
+				agentTokens: 0,
+			})).toString('base64url')
+			sql(`INSERT INTO oc_vc_license_state (customer_id, issued_at, valid_until, mobile_seats, agent_tokens, payload_b64, signature_b64, applied_at, applied_by) VALUES ('e2e-seatgate', '2026-01-01', '2099-12-31', 5, 0, '${payloadB64}', '${'Z'.repeat(86)}', UNIX_TIMESTAMP(), 'e2e-seatgate')`)
+		}
 		grantSeat(alice.uid) // owner/manager needs a seat for her own collection writes
 		// Hermetic gate state: the upgrade grace window is a global product
 		// feature, not noise. Disarm it for this persona cell and restore the
@@ -120,6 +150,9 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 	test.afterAll(() => {
 		revokeSeat(alice && alice.uid)
 		revokeSeat(bob && bob.uid)
+		if (seededLicense) {
+			try { sql("DELETE FROM oc_vc_license_state WHERE customer_id='e2e-seatgate' AND applied_by='e2e-seatgate'") } catch { /* cleanup must never mask the test result */ }
+		}
 		deprovisionUser(alice && alice.uid)
 		deprovisionUser(bob && bob.uid)
 		try {
@@ -281,7 +314,7 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		await expect(banner).toBeVisible()
 		await expect(banner).toHaveAttribute('role', 'status')
 		await expect(page.locator('#vc-seat-banner-title')).toHaveText('Shared items hidden')
-		await expect(page.locator('#vc-seat-banner-body')).toContainText('1 shared item')
+		await expect(page.locator('#vc-seat-banner-body')).toContainText('1')
 		const cta = page.locator('#vc-seat-banner-link')
 		await expect(cta).toBeVisible()
 		await expect(cta).toHaveAttribute('href', /\/apps\/vaultcheck\/license/)

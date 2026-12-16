@@ -185,22 +185,27 @@ async function unlockWithPassphrase(page, passphrase, lang = 'en') {
 	// type the passphrase). Lock/fresh contexts always take the field.
 	const passField = page.getByLabel(L.vaultPassphrase)
 	const lockBtn = page.getByRole('button', { name: L.lock })
-	const unlockBranch = (async () => {
-		await passField.waitFor({ state: 'visible', timeout: 20_000 })
-		await passField.fill(passphrase)
-		await page.getByRole('button', { name: L.unlock, exact: true }).click()
-		return 'field'
-	})()
-	const restoreBranch = lockBtn.waitFor({ state: 'visible', timeout: 20_000 }).then(() => 'restore')
-	let settled = null
-	try {
-		settled = await Promise.race([unlockBranch, restoreBranch])
-	} catch (e) {
-		settled = null // both branches too slow — fall through to a plain attempt
-	}
-	if (settled !== 'field' && !(await lockBtn.isVisible().catch(() => false))) {
-		await passField.fill(passphrase)
-		await page.getByRole('button', { name: L.unlock, exact: true }).click()
+	const firstState = await new Promise((resolve) => {
+		let done = false
+		const finish = (value) => {
+			if (!done) {
+				done = true
+				resolve(value)
+			}
+		}
+		passField.waitFor({ state: 'visible', timeout: 20_000 }).then(() => finish('field'), () => {})
+		lockBtn.waitFor({ state: 'visible', timeout: 20_000 }).then(() => finish('restore'), () => {})
+		setTimeout(() => finish(null), 20_500)
+	})
+	if (firstState === 'field') {
+		try {
+			await passField.fill(passphrase)
+			await page.getByRole('button', { name: L.unlock, exact: true }).click()
+		} catch (e) {
+			if (!(await lockBtn.isVisible().catch(() => false))) throw e
+		}
+	} else if (firstState === null) {
+		throw new Error('vault unlock surface neither restored nor showed a passphrase field')
 	}
 	// Scope to #vc-vault (see initVault): unscoped "My Vault" matches the
 	// sidebar nav heading and returns while the KDF unlock is still running.

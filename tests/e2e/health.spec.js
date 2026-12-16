@@ -115,7 +115,7 @@ test.describe.serial('vault health (VC-18)', () => {
 		const flagged = dialog2.locator('.vc-health-row--hibp')
 		await expect(flagged).toHaveCount(1)
 		await expect(flagged.first()).toContainText('Forum login')
-		await expect(flagged.first()).toContainText('breach')
+		await expect(flagged.first()).toContainText('Breach reports')
 		await expect(flagged.first()).not.toContainText(BREACHED_PW)
 
 		// k-anonymity proof: every request path carried exactly the 5-char
