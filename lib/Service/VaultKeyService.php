@@ -14,6 +14,7 @@ use OCA\VaultCheck\Db\UnlockMapper;
 use OCA\VaultCheck\Db\VaultEntity;
 use OCA\VaultCheck\Db\VaultMapper;
 use OCA\VaultCheck\Exception\VaultException;
+use OCA\VaultCheck\Support\UniqueConflict;
 use OCP\ISession;
 
 /**
@@ -368,8 +369,8 @@ class VaultKeyService
 		try {
 			$vault = $this->vaults->insert($vault);
 		} catch (\Throwable $e) {
-			if ($this->vaults->findByUid($uid) !== null) {
-				throw new VaultException('vault_exists', 'Vault already exists', 409);
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('vault_exists', 'Vault already exists', 409, $e);
 			}
 			throw $e;
 		}
@@ -622,7 +623,14 @@ class VaultKeyService
 		$challenge->setNonceHash(hash('sha256', $nonceRaw));
 		$challenge->setExpiresAt($expires);
 		$challenge->setCreatedAt($now);
-		$this->unlocks->insert($challenge);
+		try {
+			$this->unlocks->insert($challenge);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('unlock_challenge_conflict', 'Unlock challenge conflict — request a fresh challenge', 409, $e);
+			}
+			throw $e;
+		}
 
 		return [
 			'sealed' => $envelope,

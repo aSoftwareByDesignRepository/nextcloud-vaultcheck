@@ -110,7 +110,7 @@ class HandoverMapper extends QBMapper
 	public function claimCas(string $handoverId, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_handover')
 			->set('state', $qb->createNamedParameter('claimed'))
 			->set('claimed_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
@@ -123,7 +123,7 @@ class HandoverMapper extends QBMapper
 	public function revokeCas(string $handoverId, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_handover')
 			->set('state', $qb->createNamedParameter('revoked'))
 			->set('revoked_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
@@ -136,7 +136,7 @@ class HandoverMapper extends QBMapper
 	public function releaseCas(string $handoverId, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_handover')
 			->set('state', $qb->createNamedParameter('released'))
 			->set('released_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
@@ -149,7 +149,7 @@ class HandoverMapper extends QBMapper
 	public function rekeyCas(string $handoverId, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_handover')
 			->set('rekey_required', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('handover_id', $qb->createNamedParameter($handoverId)))

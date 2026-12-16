@@ -17,6 +17,7 @@ use OCA\VaultCheck\Db\CollMemberEntity;
 use OCA\VaultCheck\Db\CollMemberMapper;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Exception\VaultException;
+use OCA\VaultCheck\Support\UniqueConflict;
 use OCP\IGroupManager;
 use OCP\IUserManager;
 use Psr\Log\LoggerInterface;
@@ -247,7 +248,8 @@ class CollectionService
 		} catch (\Throwable $e) {
 			// Lost a concurrent-create race on the idem unique index: replay
 			// the winner's rows instead of a raw 500 (house pattern, ItemService).
-			if ($idemKey !== null) {
+			// A non-unique failure is not a replayable collision.
+			if (UniqueConflict::isUniqueConstraintViolation($e) && $idemKey !== null) {
 				$existing = $this->collections->findByIdemKey($uid, $idemKey);
 				if ($existing !== null && (int)$existing->getTombstone() !== 1) {
 					$member = $this->members->findMember((int)$existing->getId(), $uid);
@@ -255,6 +257,9 @@ class CollectionService
 						return ['collection' => $existing, 'member' => $member, 'replayed' => true];
 					}
 				}
+			}
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('collection_conflict', 'Collection conflict — refresh and retry', 409, $e);
 			}
 			throw $e;
 		}
@@ -463,7 +468,7 @@ class CollectionService
 			$row->setAckedAt(null);
 			$row->setUpdatedAt($now);
 			if ($expected === null) {
-				$row = $this->members->insert($row);
+				$row = $this->insertMemberRow($row);
 			} else {
 				$this->updateMemberOrConflict($row, $expected);
 			}
@@ -691,11 +696,11 @@ class CollectionService
 				$link->setCollectionId($collectionId);
 				$link->setGid($gid);
 				$link->setCreatedAt(self::now());
-				$link = $this->groups->insert($link);
+				$link = $this->insertGroupLinkRow($link);
 			}
 			$link->setRole($role);
 			$link->setAddedBy($actor);
-			$link = $this->groups->update($link);
+			$link = $this->updateGroupLinkRow($link);
 			$this->syncGroupMembers($collectionId, $gid, $role, $actor);
 			$this->audit->record($actor, 'coll_group_link', (string)$collectionId, $ip);
 			return $link;
@@ -715,6 +720,66 @@ class CollectionService
 			$this->revokeGroupRows($collectionId, $gid);
 			$this->audit->record($actor, 'coll_group_unlink', (string)$collectionId, $ip);
 		});
+	}
+
+	/** Insert a membership natural key; a losing race re-reads the winner. */
+	private function insertMemberRow(CollMemberEntity $row): CollMemberEntity
+	{
+		try {
+			return $this->members->insert($row);
+		} catch (\Throwable $e) {
+			if (!UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw $e;
+			}
+			$winner = $this->members->findMember((int)$row->getCollectionId(), (string)$row->getUid());
+			if ($winner !== null && $this->sameMembershipWrite($winner, $row)) {
+				return $winner;
+			}
+			throw new VaultException('member_conflict', 'Collection membership conflict — refresh and retry', 409, $e);
+		}
+	}
+
+	/** Two racing inserts converge only when they requested the same membership state. */
+	private function sameMembershipWrite(CollMemberEntity $a, CollMemberEntity $b): bool
+	{
+		$aExpires = $a->getExpiresAt()?->format(DATE_ATOM);
+		$bExpires = $b->getExpiresAt()?->format(DATE_ATOM);
+		return $a->getRole() === $b->getRole()
+			&& $a->getWrappedCk() === $b->getWrappedCk()
+			&& $a->getStatus() === $b->getStatus()
+			&& $a->getSource() === $b->getSource()
+			&& $a->getAddedBy() === $b->getAddedBy()
+			&& $aExpires === $bExpires;
+	}
+
+	/** Insert a group link natural key; a losing race re-reads the winner. */
+	private function insertGroupLinkRow(CollGroupEntity $row): CollGroupEntity
+	{
+		try {
+			return $this->groups->insert($row);
+		} catch (\Throwable $e) {
+			if (!UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw $e;
+			}
+			$winner = $this->groups->findLink((int)$row->getCollectionId(), (string)$row->getGid());
+			if ($winner !== null) {
+				return $winner;
+			}
+			throw new VaultException('group_link_conflict', 'Collection group link conflict — refresh and retry', 409, $e);
+		}
+	}
+
+	/** Group-link unique columns are immutable; translate impossible residual collisions. */
+	private function updateGroupLinkRow(CollGroupEntity $row): CollGroupEntity
+	{
+		try {
+			return $this->groups->update($row);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('group_link_conflict', 'Collection group link conflict — refresh and retry', 409, $e);
+			}
+			throw $e;
+		}
 	}
 
 	/** Create/refresh pending group-sourced rows for current group members. */
@@ -752,7 +817,7 @@ class CollectionService
 			$row->setAckedAt(null);
 			$row->setUpdatedAt($now);
 			if ($row->getId() === null) {
-				$this->members->insert($row);
+				$this->insertMemberRow($row);
 			} elseif ($expectedVersion !== null) {
 				$this->updateMemberCasQuiet($row, $expectedVersion);
 			}
@@ -840,7 +905,7 @@ class CollectionService
 				$row->setAckedAt(null);
 				$row->setUpdatedAt($now);
 				if ($expected === null) {
-					$this->members->insert($row);
+					$this->insertMemberRow($row);
 				} else {
 					$this->updateMemberCasQuiet($row, $expected);
 				}

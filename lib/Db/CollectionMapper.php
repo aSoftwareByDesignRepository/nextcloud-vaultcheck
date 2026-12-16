@@ -69,7 +69,7 @@ class CollectionMapper extends QBMapper
 	public function updateKeyVersionCas(CollectionEntity $coll, int $expectedKeyVersion): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_collection')
 			->set('key_version', $qb->createNamedParameter((int)$coll->getKeyVersion(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('rotation_pending', $qb->createNamedParameter((int)$coll->getRotationPending(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('updated_at', $qb->createNamedParameter($coll->getUpdatedAt()?->format('Y-m-d H:i:s')))
@@ -83,7 +83,7 @@ class CollectionMapper extends QBMapper
 	public function updateNameIfActive(int $id, string $nameCt, \DateTime $updatedAt): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_collection')
 			->set('name_ct', $qb->createNamedParameter($nameCt))
 			->set('updated_at', $qb->createNamedParameter($updatedAt->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
@@ -95,7 +95,7 @@ class CollectionMapper extends QBMapper
 	public function markTombstonedCas(int $id, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_collection')
 			->set('tombstone', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('deleted_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
@@ -127,7 +127,7 @@ class CollectionMapper extends QBMapper
 	public function setRotationPendingFlag(int $id, int $flag): void
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_collection')
 			->set('rotation_pending', $qb->createNamedParameter($flag, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));

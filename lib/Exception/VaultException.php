@@ -19,8 +19,9 @@ final class VaultException extends \Exception
 		private readonly string $errorCode,
 		string $message,
 		private readonly int $status,
+		?\Throwable $previous = null,
 	) {
-		parent::__construct($message);
+		parent::__construct($message, 0, $previous);
 	}
 
 	public function getErrorCode(): string

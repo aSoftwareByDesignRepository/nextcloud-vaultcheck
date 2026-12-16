@@ -49,7 +49,7 @@ class VaultMapper extends QBMapper
 	public function updateCas(VaultEntity $vault, int $expectedVersion): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_vault')
 			->set('salt', $qb->createNamedParameter($vault->getSalt()))
 			->set('salt2', $qb->createNamedParameter($vault->getSalt2()))
 			->set('pubkey', $qb->createNamedParameter($vault->getPubkey()))

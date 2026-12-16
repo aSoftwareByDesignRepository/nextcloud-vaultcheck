@@ -46,7 +46,7 @@ class CollMemberMapper extends QBMapper
 	public function updateCas(CollMemberEntity $e, int $expectedVersion): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_coll_member')
 			->set('role', $qb->createNamedParameter($e->getRole()))
 			->set('wrapped_ck', $qb->createNamedParameter($e->getWrappedCk()))
 			->set('status', $qb->createNamedParameter($e->getStatus()))
@@ -147,7 +147,7 @@ class CollMemberMapper extends QBMapper
 		$collIds = array_map(static fn (array $r): int => (int)$r['collection_id'], $qb->executeQuery()->fetchAll());
 
 		$qb2 = $this->db->getQueryBuilder();
-		$qb2->update($this->getTableName())
+		$qb2->update('vc_coll_member')
 			->set('status', $qb2->createNamedParameter('removed'))
 			->set('wrapped_ck', $qb2->createNamedParameter(null))
 			->set('updated_at', $qb2->createNamedParameter($now->format('Y-m-d H:i:s')))

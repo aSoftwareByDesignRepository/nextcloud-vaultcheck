@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\Db;
 
+use OCA\VaultCheck\Exception\VaultException;
+use OCA\VaultCheck\Support\UniqueConflict;
+use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Db\QBMapper;
 use OCP\DB\QueryBuilder\IQueryBuilder;
 use OCP\IDBConnection;
@@ -39,7 +42,51 @@ class AgentItemMapper extends QBMapper
 			->where($qb->expr()->eq('agent_row_id', $qb->createNamedParameter($agentRowId, IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 		foreach ($rows as $row) {
+			$this->insertConverging($agentRowId, $row);
+		}
+	}
+
+	private function insertConverging(int $agentRowId, AgentItemEntity $row): void
+	{
+		try {
 			$this->insert($row);
+		} catch (\Throwable $e) {
+			if (!UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw $e;
+			}
+			$winner = $this->findRow($agentRowId, (string)$row->getItemId());
+			if ($winner === null) {
+				throw $e;
+			}
+			$winner->setSealedCek($row->getSealedCek());
+			$winner->setViewCiphertext($row->getViewCiphertext());
+			$winner->setItemVersion($row->getItemVersion());
+			$this->updateConverging($winner);
+		}
+	}
+
+	private function updateConverging(AgentItemEntity $row): void
+	{
+		try {
+			$this->update($row);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('agent_conflict', 'Agent grant conflict — refresh and retry', 409, $e);
+			}
+			throw $e;
+		}
+	}
+
+	private function findRow(int $agentRowId, string $itemId): ?AgentItemEntity
+	{
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->eq('agent_row_id', $qb->createNamedParameter($agentRowId, IQueryBuilder::PARAM_INT)))
+			->andWhere($qb->expr()->eq('item_id', $qb->createNamedParameter($itemId)));
+		try {
+			return $this->findEntity($qb);
+		} catch (DoesNotExistException) {
+			return null;
 		}
 	}
 

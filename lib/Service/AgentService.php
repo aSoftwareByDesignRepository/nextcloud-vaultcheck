@@ -16,6 +16,7 @@ use OCA\VaultCheck\Db\AgentMapper;
 use OCA\VaultCheck\Db\ItemEntity;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Exception\VaultException;
+use OCA\VaultCheck\Support\UniqueConflict;
 use OCP\ICache;
 
 /**
@@ -194,8 +195,9 @@ class AgentService
 		} catch (\Throwable $e) {
 			// BL-4: lost a concurrent-create race on the (uid, idem_key)
 			// unique index — answer with the winner's row as a replay
-			// instead of surfacing a raw 500.
-			if ($idemKey !== null) {
+			// instead of surfacing a raw 500. Non-unique database failures
+			// must never take this replay branch.
+			if (UniqueConflict::isUniqueConstraintViolation($e) && $idemKey !== null) {
 				$winner = $this->agents->findByIdemKey($uid, $idemKey);
 				if ($winner !== null && $winner->getRevokedAt() === null) {
 					return [
@@ -206,6 +208,9 @@ class AgentService
 						'unresolved_hosts' => [],
 					];
 				}
+			}
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('agent_conflict', 'Agent grant conflict — use a fresh agent id/token or retry', 409, $e);
 			}
 			throw $e;
 		}
@@ -274,7 +279,7 @@ class AgentService
 			if (is_string($pkgRaw) && $pkgRaw !== '') {
 				VaultKeyService::assertValidSealEnvelope($pkgRaw, 'sealed_package', null);
 				$agent->setSealedPackage($pkgRaw);
-				$this->agents->update($agent);
+				$this->updateAgentRow($agent);
 			}
 			$rows = [];
 			foreach ($views as $v) {
@@ -316,10 +321,23 @@ class AgentService
 		if ($agent->getRevokedAt() === null) {
 			$agent->setRevokedAt(self::now());
 			$agent->setUpdatedAt(self::now());
-			$this->agents->update($agent);
+			$this->updateAgentRow($agent);
 			$this->audit->record($uid, 'agent_revoke', $agent->getAgentId(), $ip);
 		}
 		return $this->serializeAgent($agent);
+	}
+
+	/** Persist mutable agent fields; immutable unique-key collisions are a stable 409. */
+	private function updateAgentRow(AgentEntity $agent): AgentEntity
+	{
+		try {
+			return $this->agents->update($agent);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('agent_conflict', 'Agent grant conflict — refresh and retry', 409, $e);
+			}
+			throw $e;
+		}
 	}
 
 	/** Erasure leg: the user's grants and packages die with the user. */

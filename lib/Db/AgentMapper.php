@@ -115,7 +115,7 @@ class AgentMapper extends QBMapper
 	public function tryClaimPackage(int $id, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_agent')
 			->set('claimed_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
@@ -128,7 +128,7 @@ class AgentMapper extends QBMapper
 	public function touchLastUsed(int $id, \DateTime $now): void
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_agent')
 			->set('last_used_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
@@ -138,7 +138,7 @@ class AgentMapper extends QBMapper
 	public function rescoreScope(int $id, int $scopeVersion, string $scopeJson, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_agent')
 			->set('scope_version', $qb->createNamedParameter($scopeVersion, IQueryBuilder::PARAM_INT))
 			->set('scope_json', $qb->createNamedParameter($scopeJson))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))

@@ -15,6 +15,7 @@ use OCA\VaultCheck\Db\HandoverEntity;
 use OCA\VaultCheck\Db\HandoverMapper;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Exception\VaultException;
+use OCA\VaultCheck\Support\UniqueConflict;
 use OCP\ICache;
 use OCP\IUserManager;
 use Psr\Log\LoggerInterface;
@@ -70,6 +71,58 @@ class DmsService
 	private static function now(): \DateTime
 	{
 		return new \DateTime('now', new \DateTimeZone('UTC'));
+	}
+
+	/** First DMS config write: duplicate owner_uid is a deterministic 409, never a raw 500. */
+	private function insertDmsRow(DmsEntity $row): DmsEntity
+	{
+		try {
+			return $this->dms->insert($row);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('dms_config_conflict', 'Dead man\'s switch config conflict — refresh and retry', 409, $e);
+			}
+			throw $e;
+		}
+	}
+
+	/** owner_uid is immutable; translate residual unique collisions to the write contract. */
+	private function updateDmsRow(DmsEntity $row): DmsEntity
+	{
+		try {
+			return $this->dms->update($row);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('dms_config_conflict', 'Dead man\'s switch config conflict — refresh and retry', 409, $e);
+			}
+			throw $e;
+		}
+	}
+
+	/** Trustee package natural-key collisions are deterministic conflicts. */
+	private function insertHandoverRow(HandoverEntity $row): HandoverEntity
+	{
+		try {
+			return $this->handovers->insert($row);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('handover_conflict', 'Trustee package conflict — refresh and retry', 409, $e);
+			}
+			throw $e;
+		}
+	}
+
+	/** handover immutable-key residual collisions use the same stable write contract. */
+	private function updateHandoverRow(HandoverEntity $row): HandoverEntity
+	{
+		try {
+			return $this->handovers->update($row);
+		} catch (\Throwable $e) {
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('handover_conflict', 'Trustee package conflict — refresh and retry', 409, $e);
+			}
+			throw $e;
+		}
 	}
 
 	private static function fmt(?\DateTime $dt): ?string
@@ -157,10 +210,10 @@ class DmsService
 
 			if (!$wasConfigured) {
 				$row->setLastAliveAt($now);
-				$this->dms->insert($row);
+				$this->insertDmsRow($row);
 			} else {
 				$row->setUpdatedAt($now);
-				$this->dms->update($row);
+				$this->updateDmsRow($row);
 			}
 			return ['row' => $row, 'wasConfigured' => $wasConfigured, 'oldCheckin' => $oldCheckin];
 		});
@@ -269,7 +322,7 @@ class DmsService
 				$row->setWarnSentList([]);
 			}
 			$row->setUpdatedAt($now);
-			$this->dms->update($row);
+			$this->updateDmsRow($row);
 		});
 	}
 
@@ -359,7 +412,7 @@ class DmsService
 				$pkg->setRevokedAt(null);
 			}
 			$pkg->setUpdatedAt($now);
-			$isNew ? $this->handovers->insert($pkg) : $this->handovers->update($pkg);
+			$isNew ? $this->insertHandoverRow($pkg) : $this->updateHandoverRow($pkg);
 			// Mail the trustee only on new packages or a scope change — a
 			// routine re-seal of an unchanged package stays silent (MOMOS
 			// finding: per-call mail was an uncapped harassment channel).
@@ -676,7 +729,7 @@ class DmsService
 					$row->setState(self::STATE_PENDING);
 					$row->setPendingSince($now);
 					$row->setUpdatedAt($now);
-					$this->dms->update($row);
+					$this->updateDmsRow($row);
 					return ['kind' => 'pending', 'vetoDays' => (int)$row->getVetoWindowDays()];
 				}
 				$remaining = $deadline->getTimestamp() - $now->getTimestamp();
@@ -690,7 +743,7 @@ class DmsService
 				if ($crossed !== []) {
 					$row->setWarnSentList(array_merge($sent, $crossed));
 					$row->setUpdatedAt($now);
-					$this->dms->update($row);
+					$this->updateDmsRow($row);
 					return ['kind' => 'warn', 'days' => min($crossed)];
 				}
 				return ['kind' => 'none'];
@@ -703,7 +756,7 @@ class DmsService
 					$row->setPendingSince(null);
 					$row->setWarnSentList([]);
 					$row->setUpdatedAt($now);
-					$this->dms->update($row);
+					$this->updateDmsRow($row);
 					return ['kind' => 'none'];
 				}
 				$vetoEnds = (clone $pendingSince)->modify('+' . $row->getVetoWindowDays() . ' days');
@@ -711,7 +764,7 @@ class DmsService
 					$row->setState(self::STATE_RELEASED);
 					$row->setPendingSince(null);
 					$row->setUpdatedAt($now);
-					$this->dms->update($row);
+					$this->updateDmsRow($row);
 					$trustees = [];
 					foreach ($this->handovers->findByOwner($owner) as $pkg) {
 						if ($pkg->getState() === self::PKG_SEALED && $this->handovers->releaseCas($pkg->getHandoverId(), $now)) {

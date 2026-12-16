@@ -9,6 +9,7 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\Db;
 
+use OCA\VaultCheck\Support\UniqueConflict;
 use OCP\AppFramework\Db\DoesNotExistException;
 use OCP\AppFramework\Db\QBMapper;
 use OCP\IDBConnection;
@@ -137,8 +138,13 @@ class ItemMapper extends QBMapper
 	 */
 	public function nextSyncSeq(): int
 	{
+		return $this->nextSyncSeqAttempt(0);
+	}
+
+	private function nextSyncSeqAttempt(int $attempt): int
+	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->select('seq')->from('*PREFIX*vc_sync_counter')
+		$qb->select('seq')->from('vc_sync_counter')
 			->where($qb->expr()->eq('id', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 		$platform = $this->db->getDatabaseProvider();
 		if (in_array($platform, [\OCP\IDBConnection::PLATFORM_MYSQL, \OCP\IDBConnection::PLATFORM_POSTGRES, \OCP\IDBConnection::PLATFORM_ORACLE], true)) {
@@ -151,21 +157,28 @@ class ItemMapper extends QBMapper
 		}
 		if ($row === false) {
 			$ins = $this->db->getQueryBuilder();
-			$ins->insert('*PREFIX*vc_sync_counter')
+			$ins->insert('vc_sync_counter')
 				->values([
 					'id' => $ins->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
 					'seq' => $ins->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT),
 				]);
 			try {
 				$ins->executeStatement();
-			} catch (\Throwable) {
-				// concurrent first-allocation won the insert race; row exists now
+			} catch (\Throwable $e) {
+				if (!UniqueConflict::isUniqueConstraintViolation($e)) {
+					throw $e;
+				}
+				// Concurrent first-allocation won the unique id=1 insert race;
+				// re-read that winner below. Any other database failure is fatal.
 			}
-			return $this->nextSyncSeq();
+			if ($attempt >= 1) {
+				throw new \RuntimeException('Sync counter winner row did not become visible after a unique collision');
+			}
+			return $this->nextSyncSeqAttempt($attempt + 1);
 		}
 		$next = (int)$row['seq'] + 1;
 		$upd = $this->db->getQueryBuilder();
-		$upd->update('*PREFIX*vc_sync_counter')
+		$upd->update('vc_sync_counter')
 			->set('seq', $upd->createNamedParameter($next, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->where($upd->expr()->eq('id', $upd->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
 		$upd->executeStatement();
@@ -307,7 +320,7 @@ class ItemMapper extends QBMapper
 	public function updateCas(ItemEntity $item, int $expectedVersion): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_item')
 			->set('collection_id', $qb->createNamedParameter($item->getCollectionId(), $item->getCollectionId() === null ? \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_NULL : \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('ciphertext', $qb->createNamedParameter($item->getCiphertext()))
 			->set('wrapped_cek', $qb->createNamedParameter($item->getWrappedCek()))
@@ -321,7 +334,16 @@ class ItemMapper extends QBMapper
 			->where($qb->expr()->eq('id', $qb->createNamedParameter((int)$item->getId(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('version', $qb->createNamedParameter($expectedVersion, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->eq('tombstone', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
-		return (int)$qb->executeStatement() === 1;
+		try {
+			return (int)$qb->executeStatement() === 1;
+		} catch (\Throwable $e) {
+			if (!UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw $e;
+			}
+			// Preserve the driver exception for the service layer: it owns the
+			// public item_exists/version_conflict contract.
+			throw $e;
+		}
 	}
 
 	/**
@@ -333,7 +355,7 @@ class ItemMapper extends QBMapper
 	public function clearUntrusted(int $rowId, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_item')
 			->set('untrusted', $qb->createNamedParameter(0, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('sync_seq', $qb->createNamedParameter($this->nextSyncSeq(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
@@ -350,7 +372,7 @@ class ItemMapper extends QBMapper
 	public function markRequestSourced(int $rowId, string $uid, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_item')
 			->set('source', $qb->createNamedParameter('request'))
 			->set('untrusted', $qb->createNamedParameter(1, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
@@ -380,7 +402,7 @@ class ItemMapper extends QBMapper
 	public function updateWrappedCek(int $rowId, string $wrappedCek, \DateTime $now): void
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_item')
 			->set('wrapped_cek', $qb->createNamedParameter($wrappedCek))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('sync_seq', $qb->createNamedParameter($this->nextSyncSeq(), \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))

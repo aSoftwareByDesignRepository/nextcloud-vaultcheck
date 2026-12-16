@@ -14,6 +14,7 @@ use OCA\VaultCheck\Db\ClaimMapper;
 use OCA\VaultCheck\Db\ItemEntity;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Exception\VaultException;
+use OCA\VaultCheck\Support\UniqueConflict;
 use OCP\ICache;
 
 /**
@@ -187,8 +188,9 @@ class ClaimService
 		} catch (\Throwable $e) {
 			// BL-4: lost a concurrent-create race on the (uid, idem_key)
 			// unique index — answer with the winner's row as a replay
-			// instead of surfacing a raw 500.
-			if ($idemKey !== null) {
+			// instead of surfacing a raw 500. Non-unique database failures
+			// must never take this replay branch.
+			if (UniqueConflict::isUniqueConstraintViolation($e) && $idemKey !== null) {
 				$winner = $this->claims->findByIdemKey($uid, $idemKey);
 				if ($winner !== null && $winner->getClaimedAt() === null && $winner->getSubmittedAt() === null) {
 					return [
@@ -198,6 +200,9 @@ class ClaimService
 						'expires_at' => $winner->getExpiresAt()->format(DATE_ATOM),
 					];
 				}
+			}
+			if (UniqueConflict::isUniqueConstraintViolation($e)) {
+				throw new VaultException('claim_conflict', 'Claim link conflict — use a fresh claim id or retry', 409, $e);
 			}
 			throw $e;
 		}

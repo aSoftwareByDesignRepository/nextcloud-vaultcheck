@@ -14,6 +14,7 @@ use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Db\ItemRevEntity;
 use OCA\VaultCheck\Db\ItemRevMapper;
 use OCA\VaultCheck\Exception\VaultException;
+use OCA\VaultCheck\Support\UniqueConflict;
 
 /**
  * Item store (VC-02 personal zone + VC-08 collection zone).
@@ -186,14 +187,18 @@ class ItemService
 				$item = $this->items->insert($item);
 			} catch (\Throwable $e) {
 				// Lost a concurrent-create race on the zone unique index:
-				// the replay path answers with the winner's row.
+				// the replay path answers with the winner's row. Other database
+				// failures propagate instead of masquerading as replays.
+				if (!UniqueConflict::isUniqueConstraintViolation($e)) {
+					throw $e;
+				}
 				$winner = $collectionId === null
 					? $this->items->findByUidAndItemId($uid, $itemId)
 					: $this->items->findByCollectionAndItemId($collectionId, $itemId);
 				if ($winner !== null) {
 					return ['item' => $winner, 'replayed' => true];
 				}
-				throw $e;
+				throw new VaultException('item_exists', 'An item with this id already exists in this zone', 409, $e);
 			}
 			return ['item' => $item, 'replayed' => false];
 		});
@@ -294,7 +299,15 @@ class ItemService
 			$item->setUpdatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
 			$item->setSyncSeq($this->items->nextSyncSeq());
 			$this->saveRevision($prior);
-			if (!$this->items->updateCas($item, $expectedVersion)) {
+			try {
+				$casOk = $this->items->updateCas($item, $expectedVersion);
+			} catch (\Throwable $e) {
+				if (UniqueConflict::isUniqueConstraintViolation($e)) {
+					throw new VaultException('item_exists', 'An item with this id already exists in the target zone', 409, $e);
+				}
+				throw $e;
+			}
+			if (!$casOk) {
 				throw new VaultException('version_conflict', 'Item version conflict — refresh and retry', 409);
 			}
 		});

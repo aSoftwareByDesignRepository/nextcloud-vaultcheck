@@ -78,7 +78,7 @@ class ClaimMapper extends QBMapper
 	public function tryConsume(int $id, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_claim')
 			->set('claimed_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
@@ -95,7 +95,7 @@ class ClaimMapper extends QBMapper
 	public function trySubmit(int $id, string $sealedPayload, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_claim')
 			->set('submitted_payload', $qb->createNamedParameter($sealedPayload))
 			->set('submitted_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
@@ -118,7 +118,7 @@ class ClaimMapper extends QBMapper
 		$row = $qb2->executeQuery()->fetch();
 		$next = ($row === false ? 0 : (int)$row['submit_attempts']) + 1;
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_claim')
 			->set('submit_attempts', $qb->createNamedParameter($next, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)));
@@ -159,7 +159,7 @@ class ClaimMapper extends QBMapper
 	public function markLanded(int $id, string $uid, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
-		$qb->update($this->getTableName())
+		$qb->update('vc_claim')
 			->set('landed_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, \OCP\DB\QueryBuilder\IQueryBuilder::PARAM_INT)))
