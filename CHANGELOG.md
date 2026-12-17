@@ -5,6 +5,51 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 1.5.1 - 2026-12-17
+
+### Security
+
+- companion gate fires only on token-backed Basic (Atlas Lens 2 refinement)
+
+### Fixed
+
+- catalog conflict error literals
+- Grant agent access dialog explains the pairing flow it asks for
+- centre the passphrase eye toggle, shrink "More options" to a 52px row
+- gratis bootstrap claim — strict-shape first-run for the companion (VC-06 BQ-2)
+- workspace Recipe-A rebuild — toggleable full-width filter panel, deduped titles, active-filter chips
+- MOMOS audit pass-19 — directory enumeration privacy, DMS mail dedupe, editor secret visibility, dialog chrome, help popover, l10n catalog repair
+- production-readiness backlog BL-3..BL-7 + adversarial race fixes
+- preserve unknown plaintext keys on item edit
+- CAS + row locks everywhere, commit-order sync_seq cursor (Atlas Lens 1)
+
+### Added
+
+- visible search, sort and type pills — panel no longer hidden behind a toggle
+- tab-session key wrap — passphrase once per tab, navigation no longer relocks
+- VC-20.1 l10n catalogs + durable seat-gate e2e probe
+- VC-20.1 collection seat gate — shared items require a license seat
+- dialog simplification sweep — action-card picker, forgiving unlock, one-exit dialogs
+- app-store screenshots, info.xml entries, capture spec
+
+### Changed
+
+- add VerifyDeployedTree pre-migration guard
+- save pending .env paste, dirty-guard collections, detail focus restore
+- canonical signed-release Makefile targets
+- commit pending worktree changes
+- prove remaining rendered matrix surfaces
+- make seat and health e2e proofs hermetic
+- close web validation residual classes
+- repair untranslated l10n catalog rows
+- close unique-index write race paths
+- harden access chrome and ATLAS web contracts
+- vaults-first overview slice 1: sidebar places, one filter band, detail on demand (pass-25)
+- resync app-feedback l10n consumer copies
+- refreshed app screenshots from capture spec
+- durable VC-20.1 seat-gate Playwright spec (5/5 live)
+- localized info.xml + real app screenshots
+
 ## 1.5.0 - 2026-12-14
 
 Initial public release.
