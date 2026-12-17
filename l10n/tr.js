@@ -549,6 +549,7 @@
 	"Passwords, TOTP and notes" : "Şifreler, TOTP ve notlar",
 	"Passwords, TOTP codes and notes — encrypted on this device before they reach the server." : "Şifreler, TOTP kodları ve notlar — sunucuya ulaşmadan önce bu cihazda şifrelenir.",
 	"Paste .env text" : ".env metnini yapıştırın",
+	"No key=value lines found in the pasted text. Fix it or clear the field." : "No key=value lines found in the pasted text. Fix it or clear the field.",
 	"Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation." : "Satın aldıktan sonra aldığın lisans anahtarını yapıştır. Web uygulaması ücretsiz kalır — bu anahtar kuruluşun için %1$s öğesini açar.",
 	"Paste your %1$s license key below to unlock %2$s. The web app stays free." : "%2$s öğesini açmak için %1$s lisans anahtarını aşağıya yapıştır. Web uygulaması ücretsiz kalır.",
 	"Person" : "Kişi",

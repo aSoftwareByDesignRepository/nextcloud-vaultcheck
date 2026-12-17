@@ -570,6 +570,7 @@
 		"Passwords, TOTP and notes": "Passwords, TOTP and notes",
 		"Passwords, TOTP codes and notes — encrypted on this device before they reach the server.": "Passwords, TOTP codes and notes — encrypted on this device before they reach the server.",
 		"Paste .env text": "Paste .env text",
+		"No key=value lines found in the pasted text. Fix it or clear the field.": "No key=value lines found in the pasted text. Fix it or clear the field.",
 		"Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation.": "Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation.",
 		"Paste your %1$s license key below to unlock %2$s. The web app stays free.": "Paste your %1$s license key below to unlock %2$s. The web app stays free.",
 		"Person": "Person",

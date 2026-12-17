@@ -76,6 +76,10 @@ test.describe.serial('vault health (VC-18)', () => {
 		await expect(editDialog.getByLabel('Title')).toHaveValue('Old router')
 		await page.keyboard.press('Escape')
 		await expect(editDialog).not.toBeVisible()
+		// The item detail dialog stays open under the editor — dismiss it
+		// too; the modal backdrop would otherwise block the nav link.
+		await page.keyboard.press('Escape')
+		await expect(page.locator('dialog[open]')).toHaveCount(0)
 
 		// Reopen the health report for the HIBP legs.
 		await page.locator('#app-navigation a.vc-nav__link[href$="#health"]').click()

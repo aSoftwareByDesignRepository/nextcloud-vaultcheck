@@ -549,6 +549,7 @@
 	"Passwords, TOTP and notes" : "Mots de passe, TOTP et notes",
 	"Passwords, TOTP codes and notes — encrypted on this device before they reach the server." : "Mots de passe, codes TOTP et notes — chiffrés sur cet appareil avant d'atteindre le serveur.",
 	"Paste .env text" : "Coller le texte .env",
+	"No key=value lines found in the pasted text. Fix it or clear the field." : "No key=value lines found in the pasted text. Fix it or clear the field.",
 	"Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation." : "Collez la clé de licence reçue après l'achat. L'application web reste gratuite — cette clé débloque %1$s pour votre organisation.",
 	"Paste your %1$s license key below to unlock %2$s. The web app stays free." : "Collez votre clé de licence %1$s ci-dessous pour débloquer %2$s. L'application web reste gratuite.",
 	"Person" : "Personne",

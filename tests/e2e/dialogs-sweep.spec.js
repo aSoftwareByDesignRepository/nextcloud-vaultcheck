@@ -244,6 +244,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 		await expect(dialog).toBeVisible()
 		await axeTop(page)
 		await dialog.getByRole('button', { name: 'Cancel' }).click()
+		await closeTop(page) // the item detail dialog underneath
 		await expect(page.locator('dialog.vc-dialog[open]')).toHaveCount(0)
 	})
 
@@ -263,7 +264,9 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 		const dialog = page.getByRole('dialog', { name: 'Share item' })
 		await expect(dialog).toBeVisible({ timeout: 15_000 })
 		const fit = await page.evaluate(() => {
-			const d = document.querySelector('dialog.vc-dialog[open]')
+			// topmost = last in DOM order (the item detail stays open below)
+			const open = [...document.querySelectorAll('dialog.vc-dialog[open]')]
+			const d = open[open.length - 1]
 			const foot = d && d.querySelector('.vc-dialog__actions')
 			const fr = foot ? foot.getBoundingClientRect() : null
 			return {

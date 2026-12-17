@@ -57,26 +57,30 @@ test.describe.serial('width + theme matrix', () => {
 			} else {
 				// AC-3.1: hidden pre-selection — list owns the width.
 				await expect(page.locator('#vc-detail')).toBeHidden()
-				// Selecting brings the two-pane layout (and Back, AC-3.2).
+				// Selecting opens the detail as a modal dialog (Back to
+				// list dismisses it).
 				await page.getByRole('button', { name: /Matrix item/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
+				await expect(page.locator('#vc-detail')).toBeVisible()
 				await expect(page.getByRole('button', { name: 'Back to list' })).toBeVisible()
-				const listBox = await page.locator('.vc-list-pane').boundingBox()
 				const detailBox = await page.locator('#vc-detail').boundingBox()
-				expect(listBox, `list pane at ${width}`).toBeTruthy()
-				expect(detailBox, `detail pane at ${width}`).toBeTruthy()
-				expect(detailBox.x, `two-pane side-by-side at ${width}`).toBeGreaterThan(listBox.x + listBox.width - 2)
+				expect(detailBox, `detail dialog at ${width}`).toBeTruthy()
+				expect(detailBox.width, `dialog fits ${width}`).toBeLessThanOrEqual(width)
+				// Close it — the modal blocks the Lock vault header button.
+				await page.getByRole('button', { name: 'Back to list' }).click()
+				await expect(page.locator('#vc-detail')).toBeHidden()
 			}
 			await page.getByRole('button', { name: 'Lock vault' }).click()
 			await expect(page.getByLabel('Vault passphrase')).toBeVisible()
 		}
 	})
 
-	test('narrow width: detail is full-screen within #app-content', async ({ page }) => {
+	test('narrow width: detail opens as a dialog, no overflow', async ({ page }) => {
 		await page.setViewportSize({ width: 375, height: 844 })
 		await unlockWithPassphrase(page, passphrase)
 		await page.getByRole('button', { name: /Matrix item/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
+		await expect(page.locator('#vc-detail')).toBeVisible()
 		const detailBox = await page.locator('#vc-detail').boundingBox()
-		expect(detailBox.width).toBeGreaterThanOrEqual(373)
+		expect(detailBox.width).toBeLessThanOrEqual(375)
 		await assertNoOverflow(page, 375)
 	})
 

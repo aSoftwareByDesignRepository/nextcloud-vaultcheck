@@ -202,7 +202,7 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		// shared item into the collection — close the manage + collections
 		// dialogs via their Done/Close buttons (Escape is not wired for
 		// these dialogs; a reload would re-lock the vault)
-		await manage.getByRole('button', { name: 'Done' }).click()
+		await manage.locator('.vc-dialog__actions').getByRole('button', { name: 'Close' }).click()
 		await expect(manage).toBeHidden()
 		const collsDlg = page.getByRole('dialog', { name: 'Shared vaults' })
 		if (await collsDlg.isVisible()) {
@@ -319,9 +319,9 @@ test.describe.serial('unseated collection member (VC-20.1)', () => {
 		await expect(cta).toBeVisible()
 		await expect(cta).toHaveAttribute('href', /\/apps\/vaultcheck\/license/)
 
-		// withheld row absent, personal row present and opens
+		// withheld row absent, personal row present — its detail dialog is
+		// already open from the save above (modal; no row click needed).
 		await expect(page.getByRole('button', { name: /Gated team login/ })).toHaveCount(0) // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
-		await page.getByRole('button', { name: /Bob personal login/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.getByRole('heading', { name: 'Bob personal login' })).toBeVisible()
 	})
 

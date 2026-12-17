@@ -563,6 +563,7 @@
 		"Passwords, TOTP and notes": "密碼、TOTP 和備註",
 		"Passwords, TOTP codes and notes — encrypted on this device before they reach the server.": "密碼、TOTP 驗證碼和備註——在到達伺服器之前於本裝置上加密。",
 		"Paste .env text": "貼上 .env 文字",
+		"No key=value lines found in the pasted text. Fix it or clear the field.": "No key=value lines found in the pasted text. Fix it or clear the field.",
 		"Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation.": "貼上購買後收到的授權金鑰。網頁版應用程式維持免費——此金鑰為您的組織解鎖 %1$s。",
 		"Paste your %1$s license key below to unlock %2$s. The web app stays free.": "在下方貼上您的 %1$s 授權金鑰以解鎖 %2$s。網頁版應用程式維持免費。",
 		"Person": "成員",

@@ -99,8 +99,9 @@ test.describe.serial('generated secret visibility', () => {
 
 		await dlg.getByRole('button', { name: 'Save item' }).click()
 		await expect(page.getByRole('heading', { name: 'Visible generated login' })).toBeVisible()
-		// Saved detail keeps copy-without-reveal default (masked).
-		const text = await page.locator('#app-content').innerText()
+		// Saved detail keeps copy-without-reveal default (masked). The detail
+		// is a dialog — its content lives outside #app-content.
+		const text = await page.locator('#vc-detail').innerText()
 		expect(text).not.toContain(value)
 	})
 
@@ -137,7 +138,7 @@ test.describe.serial('generated secret visibility', () => {
 		await dlg.getByLabel('Website').fill('example.com')
 		await dlg.getByRole('button', { name: 'Save item' }).click()
 		await expect(page.getByRole('heading', { name: 'Forgiving website login' })).toBeVisible()
-		await expect(page.locator('#app-content')).toContainText('https://example.com')
+		await expect(page.locator('#vc-detail')).toContainText('https://example.com')
 		await closeDialog(page)
 	})
 

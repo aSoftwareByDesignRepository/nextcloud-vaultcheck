@@ -14,7 +14,7 @@ const { provisionUser, deprovisionUser, login, initVault, LABELS } = require('./
  *   01 Create-vault onboarding screen
  *   02 Recovery key screen (zero-knowledge story)
  *   03 Vault list with seeded items + filter panel
- *   04 Item detail pane (login with live TOTP)
+ *   04 Item detail dialog (login with live TOTP)
  *   05 New-item picker card grid
  *   06 Item editor (login form)
  *
@@ -109,11 +109,14 @@ test.describe('App Store screenshots', () => {
 		await page.waitForTimeout(800)
 		await shot(page, '03-vault-list.png')
 
-		// 04 — Item detail (first login item, shows live TOTP)
+		// 04 — Item detail dialog (first login item, shows live TOTP)
 		await page.locator('#vc-item-list [data-vc-id], #vc-item-list .vc-item-row').first().click()
 		await expect(page.locator('#vc-detail .vc-totp__code, #vc-detail .vc-detail, #vc-detail-body').first()).toBeVisible({ timeout: 15_000 })
 		await page.waitForTimeout(600)
 		await shot(page, '04-item-detail.png')
+		// The detail dialog is modal — close it before the New item CTA.
+		await page.keyboard.press('Escape')
+		await expect(page.locator('dialog[open]')).toHaveCount(0)
 
 		// 05 — New-item picker card grid
 		await page.getByRole('button', { name: /new item|add item/i }).first().click() // i18n: fixture user/page locale is explicitly pinned for this copy-contract assertion

@@ -53,10 +53,11 @@ test.describe.serial('vault lifecycle', () => {
 		await page.getByRole('button', { name: 'Save item' }).click()
 		await expect(page.getByRole('heading', { name: 'Example login' })).toBeVisible()
 		// Copy-without-reveal default: plaintext password not in the DOM text.
-		const text = await page.locator('#app-content').innerText()
+		// (The detail is a dialog now — its content lives outside #app-content.)
+		const text = await page.locator('#vc-detail').innerText()
 		expect(text).not.toContain(generatedPassword)
 		await page.getByRole('button', { name: /Reveal Password/i }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
-		await expect(page.locator('#app-content')).toContainText(generatedPassword)
+		await expect(page.locator('#vc-detail')).toContainText(generatedPassword)
 		// TOTP code + countdown render (sha256 default, 6 digits).
 		await expect.poll(async () => page.locator('.vc-totp__code').innerText())
 			.toMatch(/^\d{6}$/)
@@ -149,11 +150,16 @@ test.describe.serial('vault lifecycle', () => {
 			await dialog.getByRole('button', { name: 'Generate password' }).click()
 			await dialog.getByRole('button', { name: 'Save item' }).click()
 			await expect(page.getByRole('heading', { name: title })).toBeVisible()
+			// The detail opens as a modal dialog — dismiss it before the
+			// next page-level action (the backdrop blocks the list/header).
+			await page.locator('#vc-detail').getByRole('button', { name: 'Back to list' }).click()
+			await expect(page.locator('#vc-detail')).toBeHidden()
 		}
 		await addLogin('Zebra Bank', 'zoe@bank.example')
 		await addLogin('Aardvark Mail', 'alice@mail.example')
-		// Vaults-first AC-3.1/3.3: Back dismisses the detail — the pane
-		// stops existing (no placeholder card, no reserved column).
+		// Detail dialog: row click opens it, Back dismisses it.
+		await page.getByRole('button', { name: /Zebra Bank/ }).click()
+		await expect(page.locator('#vc-detail')).toBeVisible()
 		await page.getByRole('button', { name: 'Back to list' }).click()
 		await expect(page.locator('#vc-detail')).toBeHidden()
 		await expect(page.locator('#vc-vault')).not.toContainText('Select an item to view its details')

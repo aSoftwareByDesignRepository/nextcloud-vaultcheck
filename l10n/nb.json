@@ -570,6 +570,7 @@
 		"Passwords, TOTP and notes": "Passord, TOTP og notater",
 		"Passwords, TOTP codes and notes — encrypted on this device before they reach the server.": "Passord, TOTP-koder og notater — kryptert på denne enheten før de når serveren.",
 		"Paste .env text": "Lim inn .env-tekst",
+		"No key=value lines found in the pasted text. Fix it or clear the field.": "No key=value lines found in the pasted text. Fix it or clear the field.",
 		"Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation.": "Lim inn lisensnøkkelen du mottok etter kjøpet. Nettappen forblir gratis — denne nøkkelen låser opp %1$s for organisasjonen din.",
 		"Paste your %1$s license key below to unlock %2$s. The web app stays free.": "Lim inn %1$s-lisensnøkkelen din nedenfor for å låse opp %2$s. Nettappen forblir gratis.",
 		"Person": "Person",

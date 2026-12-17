@@ -155,7 +155,7 @@
 	color: var(--vc-text);
 }
 
-/* ---------- workspace: two-pane >=768, single column below (VIS-03) ---------- */
+/* ---------- workspace: single column; item detail opens as a dialog ---------- */
 
 .vc-workspace {
 	display: grid;
@@ -164,23 +164,8 @@
 	align-items: start;
 }
 
-.vc-list-pane,
-.vc-detail-pane {
+.vc-list-pane {
 	min-width: 0;
-}
-
-@media (min-width: 768px) {
-	/* Two columns only while an item is selected (vaults-first slice
-	   2026-12-15): with no selection the list takes the full width —
-	   no reserved empty detail column. */
-	.vc-workspace--has-detail {
-		grid-template-columns: minmax(20rem, 26rem) 1fr;
-	}
-
-	.vc-workspace--has-detail .vc-list-pane {
-		position: sticky;
-		top: var(--vc-space-4);
-	}
 }
 
 /* Sort lives in the list head (it orders, it does not filter): label
@@ -201,11 +186,12 @@
 	margin: var(--vc-space-4) 0 0;
 }
 
-/* "+ New shared vault" is a <button> wearing the nav-link chrome: the
-   shared grid reserves an icon column for <a> icon+label pairs, so the
-   button spans the full row as a single-column target. */
-#vc-vault-nav-section button.vc-nav__link {
-	grid-template-columns: 1fr;
+/* "+ New shared vault" is a <button> wearing the nav-link chrome: it uses
+   the same two-column icon+label grid as every other row (JS builds the
+   .vc-nav__icon/.vc-nav__label spans), so only the UA button chrome needs
+   stripping — the full ancestor chain keeps these resets above the shared
+   .vc-nav__link rules. */
+#content.app-vaultcheck #app-navigation.vc-nav #vc-vault-nav-section button.vc-nav__link {
 	width: 100%;
 	background: none;
 	border: none;
@@ -213,8 +199,14 @@
 	cursor: pointer;
 	text-align: start;
 }
-#vc-vault-nav-section button.vc-nav__link:hover {
+#content.app-vaultcheck #app-navigation.vc-nav #vc-vault-nav-section button.vc-nav__link:hover {
 	background: var(--vc-bg-soft, var(--color-background-hover));
+}
+
+/* Small gap below the injected section's action row so it never collides
+   with the divider of the group that follows. */
+#content.app-vaultcheck #app-navigation.vc-nav #vc-vault-nav-section button.vc-vault-nav__new {
+	margin-block-end: var(--vc-space-2);
 }
 
 .vc-list-head {
@@ -397,14 +389,7 @@
 	color: var(--vc-primary);
 }
 
-/* ---------- detail pane ---------- */
-
-.vc-detail-pane {
-	background: var(--vc-bg-card);
-	border: 1px solid var(--vc-border-strong);
-	border-radius: var(--vc-radius-lg);
-	padding: var(--vc-space-5);
-}
+/* ---------- detail dialog ---------- */
 
 .vc-detail__head {
 	display: flex;
@@ -414,40 +399,11 @@
 	margin-bottom: var(--vc-space-4);
 }
 
-.vc-detail__title {
-	margin: 0;
-	font-size: var(--vc-fs-xl);
-	line-height: var(--vc-line-tight);
-	overflow-wrap: anywhere;
-}
-
 .vc-detail__actions {
 	margin-inline-start: auto;
 	display: flex;
 	gap: var(--vc-space-2);
 	flex-wrap: wrap;
-}
-
-/* Back-to-list is the detail's visible exit on every viewport
-   (vaults-first slice): the shared .vc-btn display rule needs the
-   ID-scoped override to keep it a real flex target. */
-#app-content.vc-app #vc-detail .vc-back-btn {
-	display: inline-flex;
-	min-height: var(--vc-touch-lg, 48px);
-}
-
-@media (max-width: 767.98px) {
-	/* Full-screen detail within #app-content on narrow screens (VIS-03). */
-	.vc-detail-pane.is-open {
-		position: fixed;
-		inset: var(--vc-overlay-top) 0 0 0;
-		height: var(--vc-overlay-height);
-		overflow-y: auto;
-		border-radius: 0;
-		border: none;
-		z-index: 40;
-		background: var(--vc-bg-card);
-	}
 }
 
 .vc-detail__meta {
@@ -603,6 +559,7 @@
 .vc-manage__name-row {
 	display: flex;
 	align-items: flex-end;
+	flex-wrap: wrap;
 	gap: var(--vc-space-2);
 }
 
@@ -664,7 +621,6 @@
 
 @media (forced-colors: active) {
 	.vc-item-row,
-	.vc-detail-pane,
 	.vc-auth__card,
 	.vc-meter__seg,
 	.vc-recovery__group {
@@ -1053,6 +1009,7 @@
 	font-weight: 600;
 	line-height: var(--vc-line-tight);
 	color: var(--vc-text);
+	margin-top: var(--vc-space-4);
 }
 
 /* DMS trustee/incoming lists: label text left, row actions right-aligned

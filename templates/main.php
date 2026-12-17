@@ -111,6 +111,7 @@ require __DIR__ . '/common/page-start.php';
 		'No agent access granted yet. Grant access from an item in your vault.',
 		'Paste .env text', 'Import variables', 'Copy as .env', 'Copied as .env.',
 		'Imported %1$s variables (%2$s updated, %3$s lines skipped).',
+		'No key=value lines found in the pasted text. Fix it or clear the field.',
 		'Generate PIN', 'New secret generated and shown so you can check it. Tap Save item to keep it.', 'Add variable', 'Remove variable', 'TOTP secret (Base32, optional)',
 		'Change passphrase', 'Current passphrase', 'New passphrase', 'Repeat new passphrase',
 		'Your items stay encrypted with the same vault key; only the passphrase changes.', 'Freeze vault', 'Freeze this vault?', 'Freezing blocks agent tokens, claim links and key handovers until you verify your key again. Item reads still work.',
@@ -611,13 +612,6 @@ $vcStringsJson = json_encode(
 				</div>
 
 			</div>
-
-			<!-- Detail exists only while an item is selected (vaults-first
-			     slice 2026-12-15): no placeholder card, full-width list
-			     otherwise. JS unhides on selectItem, re-hides on close. -->
-			<section class="vc-detail-pane" id="vc-detail" aria-labelledby="vc-detail-title" hidden>
-				<div id="vc-detail-body"></div>
-			</section>
 		</div>
 	</section>
 

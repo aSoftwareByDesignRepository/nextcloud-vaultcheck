@@ -45,7 +45,7 @@ test.describe.serial('de @320px layout', () => {
 		await expect(page.getByRole('heading', { name: 'Matrix-Eintrag' })).toBeVisible()
 	})
 
-	test('unlocked surfaces: list + full-screen detail, no overflow', async ({ page }) => {
+	test('unlocked surfaces: list + detail dialog, no overflow', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase, 'de')
 		await assertNoOverflow(page, 'vault list')
 		// Vaults-first: default scope is All items — the list head names
@@ -57,7 +57,7 @@ test.describe.serial('de @320px layout', () => {
 		await expect(page.locator('#vc-detail').getByRole('heading', { name: 'Matrix-Eintrag' })).toBeVisible()
 		await assertNoOverflow(page, 'item detail')
 		const detailBox = await page.locator('#vc-detail').boundingBox()
-		expect(detailBox.width, 'detail fills the column at 320px').toBeGreaterThanOrEqual(WIDTH - 2)
+		expect(detailBox.width, 'detail dialog fits at 320px').toBeLessThanOrEqual(WIDTH)
 	})
 
 	test('trusted-handover dialog at 320px de', async ({ page }) => {

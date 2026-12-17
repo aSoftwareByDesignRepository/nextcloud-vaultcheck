@@ -2,7 +2,7 @@
 'use strict'
 const { test, expect } = require('@playwright/test')
 const AxeBuilder = require('@axe-core/playwright').default
-const { provisionUser, deprovisionUser, login, initVault } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
 
 /**
  * .env paste import (editor) + Copy-as-.env (detail): a whole .env file
@@ -98,8 +98,8 @@ test.describe.serial('env .env paste import and copy-out', () => {
 		expect(wire).not.toContain('DATABASE_URL')
 		expect(wire).not.toContain('postgres://db.internal')
 
-		// Detail view: masked rows + whole-file copy-out.
-		await page.getByRole('button', { name: /Shop env/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
+		// Detail view: masked rows + whole-file copy-out — the save already
+		// opened this item's detail dialog (modal; no row click needed).
 		const copyBtn = page.getByRole('button', { name: 'Copy as .env' })
 		await expect(copyBtn).toBeVisible()
 		await page.evaluate(() => {
@@ -132,5 +132,58 @@ test.describe.serial('env .env paste import and copy-out', () => {
 		await page.keyboard.press('Escape')
 		await page.getByRole('button', { name: 'Discard' }).click()
 		await expect(page.getByRole('dialog', { name: 'Edit item' })).toBeHidden()
+	})
+
+	// 20261217: a whole .env pasted and saved WITHOUT clicking "Import
+	// variables" used to save an empty item — the paste box is not a
+	// saved field, so its content vanished. Save now applies pending
+	// paste like the Import button.
+	test('paste then Save without Import still stores the variables', async ({ page }) => {
+		await login(page, alice)
+		await page.goto('/apps/vaultcheck/', { waitUntil: 'domcontentloaded' })
+		await unlockWithPassphrase(page, PASS)
+
+		await page.getByRole('button', { name: 'New item' }).click()
+		await page.getByRole('button', { name: 'Environment variables', exact: true }).click()
+		const editor = page.getByRole('dialog', { name: 'New item' })
+		await expect(editor).toBeVisible()
+		await page.getByLabel('Title').fill('Direct save env')
+		await page.getByLabel('Paste .env text').fill(SAMPLE)
+		await page.getByRole('button', { name: 'Save item' }).click()
+
+		// The save opens the detail dialog — variables must be there.
+		const detail = page.getByRole('dialog', { name: 'Direct save env' })
+		await expect(detail).toBeVisible()
+		await expect(detail.getByText('DATABASE_URL')).toBeVisible()
+		await expect(detail.getByText('DUPE')).toBeVisible()
+		await expect(detail.getByText('EMPTY_VALUE')).toBeVisible()
+		await page.evaluate(() => {
+			window.__copiedEnv = null
+			navigator.clipboard.writeText = async (t) => { window.__copiedEnv = t }
+		})
+		await page.getByRole('button', { name: 'Copy as .env' }).click()
+		const copied = await page.evaluate(() => window.__copiedEnv)
+		expect(copied).toContain('DATABASE_URL=postgres://db.internal:5432/shop')
+		expect(copied).toContain('DUPE=second')
+	})
+
+	// The other half of the dead end: paste that parses to zero
+	// variables must block the save with an inline error — never
+	// silently drop the text into an empty item.
+	test('unparseable paste blocks the save with a field error', async ({ page }) => {
+		await login(page, alice)
+		await page.goto('/apps/vaultcheck/', { waitUntil: 'domcontentloaded' })
+		await unlockWithPassphrase(page, PASS)
+
+		await page.getByRole('button', { name: 'New item' }).click()
+		await page.getByRole('button', { name: 'Environment variables', exact: true }).click()
+		const editor = page.getByRole('dialog', { name: 'New item' })
+		await expect(editor).toBeVisible()
+		await page.getByLabel('Title').fill('Blocked save env')
+		await page.getByLabel('Paste .env text').fill('# only a comment\nno assignment here')
+		await page.getByRole('button', { name: 'Save item' }).click()
+
+		await expect(editor).toBeVisible()
+		await expect(editor.getByText('No key=value lines found in the pasted text.')).toBeVisible()
 	})
 })

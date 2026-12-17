@@ -169,7 +169,8 @@ test.describe.serial('dialog chrome', () => {
 		await page.getByText('Chrome login').first().click()
 		await expect(page.getByRole('button', { name: 'Delete' }).first()).toBeVisible()
 		await page.getByRole('button', { name: 'Delete' }).first().click()
-		const confirm = page.locator('dialog.vc-dialog[open]')
+		// The item detail is a modal too — the confirm stacks on top (last).
+		const confirm = page.locator('dialog.vc-dialog[open]').last()
 		await expect(confirm).toBeVisible()
 		expectVisibleChrome(await closeStyle(page))
 		await page.keyboard.press('Escape')

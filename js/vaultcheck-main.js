@@ -1284,6 +1284,22 @@
 	/* Sidebar "Shared vaults" places: injected by app JS into the
 	   synced check-shell body (template stays untouched). */
 	var VAULT_USERS_ICON = '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>';
+	var PLUS_ICON = '<path d="M5 12h14"/><path d="M12 5v14"/>';
+	/* Same icon+label anatomy IconCatalog-rendered nav links use — the
+	   .vc-nav__link grid places the icon in the 1.5rem column so every
+	   label lines up. */
+	function navIcon(paths) {
+		var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+		svg.setAttribute('viewBox', '0 0 24 24');
+		svg.setAttribute('fill', 'none');
+		svg.setAttribute('stroke', 'currentColor');
+		svg.setAttribute('stroke-width', '2');
+		svg.setAttribute('aria-hidden', 'true');
+		svg.setAttribute('focusable', 'false');
+		svg.setAttribute('class', 'vc-icon');
+		svg.innerHTML = paths;
+		return el('span', { class: 'vc-nav__icon', 'aria-hidden': 'true' }, [svg]);
+	}
 	function renderVaultNav() {
 		var navBody = document.querySelector('.vc-nav__body');
 		if (!navBody) return;
@@ -1292,12 +1308,21 @@
 			sec = el('section', { class: 'vc-nav__group', id: 'vc-vault-nav-section', 'aria-labelledby': 'vc-vault-nav-title' });
 			sec.appendChild(el('h3', { class: 'vc-nav__group-label', id: 'vc-vault-nav-title', text: S('Shared vaults') }));
 			sec.appendChild(el('ul', { class: 'vc-nav__list', id: 'vc-vault-nav-list' }));
-			var newBtn = el('button', { type: 'button', class: 'vc-nav__link vc-vault-nav__new', text: '+ ' + S('New shared vault') });
+			var newBtn = el('button', { type: 'button', class: 'vc-nav__link vc-vault-nav__new' }, [
+				navIcon(PLUS_ICON),
+				el('span', { class: 'vc-nav__label' }, [
+					el('span', { class: 'vc-nav__name', text: S('New shared vault') })
+				])
+			]);
 			newBtn.addEventListener('click', function () {
 				if (!state.vmk) { focusUnlockPassphrase(); return; }
 				openCollectionsDialog();
 			});
-			sec.appendChild(newBtn);
+			/* Own list: the ul's inline padding is what makes every label
+			   column line up — a bare section child sits 8px left of it. */
+			sec.appendChild(el('ul', { class: 'vc-nav__list' }, [
+				el('li', { class: 'vc-nav__item' }, [newBtn])
+			]));
 		}
 		var firstGroup = navBody.querySelector('.vc-nav__group');
 		if (firstGroup && sec.previousElementSibling !== firstGroup) {
@@ -1308,16 +1333,7 @@
 		while (list.firstChild) list.removeChild(list.firstChild);
 		state.collections.forEach(function (coll) {
 			if (coll.status !== 'active') return;
-			var iconWrap = el('span', { class: 'vc-nav__icon', 'aria-hidden': 'true' });
-			var svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
-			svg.setAttribute('viewBox', '0 0 24 24');
-			svg.setAttribute('fill', 'none');
-			svg.setAttribute('stroke', 'currentColor');
-			svg.setAttribute('stroke-width', '2');
-			svg.setAttribute('aria-hidden', 'true');
-			svg.setAttribute('focusable', 'false');
-			svg.innerHTML = VAULT_USERS_ICON;
-			iconWrap.appendChild(svg);
+			var iconWrap = navIcon(VAULT_USERS_ICON);
 			var label = el('span', { class: 'vc-nav__label' }, [
 				el('span', { class: 'vc-nav__name', text: coll.name || S('Shared vault') }),
 				el('span', { class: 'vc-nav__hint', text: roleLabelTop(coll.role) })
@@ -1593,12 +1609,6 @@
 		// keep the always-open cost near zero.
 		syncFilterPanel();
 		renderFilterSummary();
-		// Detail exists only while an item is selected: no placeholder
-		// card, full-width list otherwise (vaults-first slice).
-		var detailPane = $('vc-detail');
-		if (detailPane) detailPane.hidden = !state.selectedId;
-		var workspace = document.querySelector('.vc-workspace');
-		if (workspace) workspace.classList.toggle('vc-workspace--has-detail', !!state.selectedId);
 		syncVaultHead();
 		refreshPageActions();
 	}
@@ -1607,7 +1617,8 @@
 		return !!(f.q || f.folder || f.tag || f.type || f.favorite);
 	}
 
-	/* ---------- detail pane ---------- */
+	/* ---------- detail dialog ---------- */
+	var detailDialog = null;
 	function stopTotp() {
 		if (state.totpTimer) { clearInterval(state.totpTimer); state.totpTimer = null; }
 	}
@@ -1719,7 +1730,6 @@
 		var codeEl = el('div', { class: 'vc-totp__code', text: '------', 'aria-hidden': 'true' });
 		var wrap = el('div', { class: 'vc-totp', role: 'status',
 			'aria-label': Sf('Current one-time code: %s', ['------']) }, [
-			el('span', { class: 'vc-detail-field__label', text: S('One-time code') }),
 			codeEl,
 			el('div', { class: 'vc-totp__countdown', text: '' })
 		]);
@@ -1752,19 +1762,17 @@
 		state.totpTimer = window.setInterval(tick, 1000);
 		return fieldNode(S('One-time code'), wrap);
 	}
-	/* No selection = no detail pane at all (vaults-first slice):
-	   clears the body and hides the pane; the list pane takes the
-	   full width again. Kept the historic name — every close/delete/
-	   lock path funnels through here. */
+	/* No selection = no detail dialog at all: closes the open dialog
+	   if any and drops the selection. Kept the historic name — every
+	   close/delete/lock path funnels through here. */
 	function renderDetailPlaceholder() {
 		stopTotp();
 		state.selectedId = null;
-		var body = $('vc-detail-body');
-		if (body) while (body.firstChild) body.removeChild(body.firstChild);
-		var pane = $('vc-detail');
-		if (pane) { pane.classList.remove('is-open'); pane.hidden = true; }
-		var workspace = document.querySelector('.vc-workspace');
-		if (workspace) workspace.classList.remove('vc-workspace--has-detail');
+		if (detailDialog) {
+			var api = detailDialog;
+			detailDialog = null;
+			api.close();
+		}
 	}
 	function closeDetail(returnFocus) {
 		var id = state.selectedId;
@@ -1779,37 +1787,50 @@
 	function selectItem(itemId, rowEl) {
 		var rec = state.items.get(itemId);
 		if (!rec) return;
+		var prev = detailDialog;
+		detailDialog = null;
+		if (prev) {
+			prev.dialog._restoreFocus = null;
+			prev.close();
+		}
 		state.selectedId = itemId;
 		state.lastRowEl = rowEl || null;
 		state.revealed.clear();
 		stopTotp();
-		renderDetail(rec);
+		var p = plainOf(rec);
+		var body = el('div', { class: 'vc-detail', id: 'vc-detail-body' });
+		renderDetail(rec, body);
+		detailDialog = VC.openDialog({
+			title: p && p.title ? String(p.title) : S('Item details'),
+			body: body,
+			hideSubmit: true,
+			cancelLabel: S('Back to list'),
+			wide: true,
+			noDirtyGuard: true
+		});
+		var dlg = detailDialog.dialog;
+		dlg.id = 'vc-detail';
+		dlg.addEventListener('close', function () {
+			if (detailDialog && detailDialog.dialog === dlg) detailDialog = null;
+			if (state.selectedId === itemId) {
+				state.selectedId = null;
+				stopTotp();
+				renderList();
+			}
+		});
 		renderList();
 		state.lastRowEl = rowForItem(itemId) || rowEl || null;
-		var pane = $('vc-detail');
-		if (pane) { pane.hidden = false; pane.classList.add('is-open'); }
-		var workspace = document.querySelector('.vc-workspace');
-		if (workspace) workspace.classList.add('vc-workspace--has-detail');
-		var heading = $('vc-detail-title');
-		if (heading) heading.focus();
+		// renderList() rebuilt the rows — the element openDialog captured
+		// as _restoreFocus is detached; repoint at the live row so closing
+		// the dialog returns focus to it (WCAG 2.4.3, VIS-03).
+		if (state.lastRowEl) detailDialog.dialog._restoreFocus = state.lastRowEl;
 	}
-	function renderDetail(rec) {
-		var body = $('vc-detail-body');
-		if (!body) return;
-		while (body.firstChild) body.removeChild(body.firstChild);
+	function renderDetail(rec, body) {
 		var p = plainOf(rec);
 		if (!p) {
 			body.appendChild(el('p', { class: 'vc-auth__error', role: 'alert', text: errText('decrypt_failed') }));
 			return;
 		}
-		var backBtn = el('button', {
-			type: 'button', class: 'vc-btn vc-btn--secondary vc-back-btn', text: S('Back to list')
-		});
-		backBtn.addEventListener('click', function () { closeDetail(true); });
-		var titleEl = el('h2', {
-			class: 'vc-detail__title', id: 'vc-detail-title', tabindex: '-1',
-			text: String(p.title || '')
-		});
 		var coll = rec.collectionId ? state.collections.get(rec.collectionId) : null;
 		var canEdit = !coll || (coll.ck && roleRank(coll.role) >= 2);
 		var canManage = !!coll && coll.status === 'active' && roleRank(coll.role) >= 3;
@@ -1859,8 +1880,6 @@
 			actionBtns.push(rotBtn);
 		}
 		var head = el('div', { class: 'vc-detail__head' }, [
-			backBtn,
-			titleEl,
 			el('span', { class: 'vc-badge vc-badge--neutral' }, [
 				el('span', { class: 'vc-badge__label', text: typeLabel(p.type || 'login') })
 			]),
@@ -2284,11 +2303,13 @@
 			var importF = areaField('vc-ed-env-import', S('Paste .env text'), '', { rows: '5', spellcheck: 'false' });
 			body.appendChild(importF.node);
 			var importReport = el('p', { class: 'vc-auth__hint', role: 'status', hidden: 'hidden' });
-			var importBtn = el('button', {
-				type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Import variables')
-			});
-			importBtn.addEventListener('click', function () {
-				var parsed = parseEnvText(importF.input.value);
+			/* Parsed text → env rows. Shared by the Import button AND the
+			   Save path: the paste box is not a saved field, so text left
+			   in it at submit time would silently vanish into an empty
+			   item (20261217 whole-.env loss report). `var` so the
+			   onSubmit closure below can reach it. */
+			var applyEnvImport = function (text) {
+				var parsed = parseEnvText(text);
 				/* A successful import supersedes untouched blank rows —
 				   prune them so the form doesn't open with an empty
 				   row sitting on top of the imported variables. */
@@ -2313,9 +2334,22 @@
 						added++;
 					}
 				});
+				return { added: added, updated: updated, skipped: parsed.skipped };
+			};
+			var reportEnvImport = function (res) {
 				importReport.textContent = Sf('Imported %1$s variables (%2$s updated, %3$s lines skipped).',
-					[String(added + updated), String(updated), String(parsed.skipped)]);
+					[String(res.added + res.updated), String(res.updated), String(res.skipped)]);
 				importReport.hidden = false;
+			};
+			var importBtn = el('button', {
+				type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Import variables')
+			});
+			importBtn.addEventListener('click', function () {
+				var res = applyEnvImport(importF.input.value);
+				/* Consumed text leaves the box — leftover text means
+				   "still pending", which the Save path then applies. */
+				if (res.added + res.updated) importF.input.value = '';
+				reportEnvImport(res);
 			});
 			body.appendChild(el('div', { class: 'vc-gen-row' }, [importBtn]));
 			body.appendChild(importReport);
@@ -2431,6 +2465,20 @@
 					plain.private_key = fields.private_key.input.value;
 					plain.fingerprint = val('fingerprint');
 				} else if (type === 'env') {
+					/* Un-imported paste is still the user's data — apply
+					   it like the Import button instead of letting a
+					   whole pasted file die silently (20261217). */
+					if (importF.input.value.trim()) {
+						var pending = applyEnvImport(importF.input.value);
+						if (pending.added + pending.updated) {
+							importF.input.value = '';
+							reportEnvImport(pending);
+						} else {
+							if (VC.markFieldError) VC.markFieldError(importF.input, S('No key=value lines found in the pasted text. Fix it or clear the field.'));
+							importF.input.focus();
+							fail('invalid_payload');
+						}
+					}
 					var vars = [];
 					body.querySelectorAll('.vc-env-row').forEach(function (row) {
 						var k = row.querySelector('[data-env-key]').value.trim();
@@ -2947,6 +2995,7 @@
 			createBtn.disabled = true;
 			createCollectionFlow(name).then(function (coll) {
 				nameF.input.value = '';
+				if (collDlg) collDlg.markClean(); // created — nothing pending anymore
 				renderRows();
 				announce(S('Shared vault created.'));
 				openManageDialog(coll.id);
@@ -2958,10 +3007,20 @@
 			nameF.input
 		]));
 		body.appendChild(el('div', { class: 'vc-gen-row' }, [createBtn]));
-		VC.openDialog({
+		var collDlg = VC.openDialog({
 			title: S('Shared vaults'), body: body,
-			hideSubmit: true, cancelLabel: S('Done'), noDirtyGuard: true
+			hideSubmit: true, cancelLabel: S('Done')
 		});
+		/* Done must not drop a typed vault name silently (env-paste
+		   defect class): the kernel dirty guard covers any input —
+		   keep it only while the name field actually holds a pending
+		   name, so row/manage interactions close without prompting. */
+		var collForm = collDlg.dialog.querySelector('form');
+		if (collForm) {
+			collForm.addEventListener('input', function () {
+				if (!nameF.input.value.trim()) collDlg.markClean();
+			});
+		}
 	}
 	async function openManageDialog(collectionId) {
 		var coll = state.collections.get(collectionId);
@@ -2970,11 +3029,10 @@
 		var dlgApi = null;
 
 		/* ── Collection name: one inline job. Save is enabled only when the
-		   name actually changed to a non-empty value; Enter saves (it used
-		   to submit the dialog form and close unsaved); Done (submit) also
-		   saves a pending rename instead of silently discarding it. ── */
+		   name actually changed to a non-empty value; Enter in the field
+		   saves too (it used to submit the dialog form and close unsaved). ── */
 		var renameF = textField('vc-coll-rename', S('Shared vault name'), coll.name || '');
-		var saveName = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Save name') });
+		var saveName = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Save name') });
 		saveName.disabled = true;
 		function renameDirty() {
 			return renameF.input.value.trim() !== (coll.name || '');
@@ -3005,6 +3063,7 @@
 				return api('/collections/' + coll.id, { method: 'PUT', json: { name_ct: nameCt } });
 			}).then(function () {
 				coll.name = name;
+				if (dlgApi) dlgApi.markClean(); // saved — nothing pending anymore
 				renderList();
 				announce(S('Shared vault renamed.'));
 				saveName.removeAttribute('aria-busy');
@@ -3049,7 +3108,7 @@
 		});
 		var addHint = el('p', { class: 'vc-field__hint', text: S('Expiry applies to people. Groups stay linked until you unlink them.') });
 		addHint.hidden = true;
-		var addBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary vc-btn--small', text: S('Add people') });
+		var addBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Add people') });
 		addBtn.disabled = true;
 		var peoplePicker = pickerField('vc-coll-add-people', directorySearchBoth(), function (ids) {
 			addBtn.disabled = !(ids || []).length;
@@ -3111,7 +3170,7 @@
 			addHint
 		]));
 		/* ── Danger zone: separated from the everyday jobs above. ── */
-		var deleteBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Delete shared vault') });
+		var deleteBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger', text: S('Delete shared vault') });
 		deleteBtn.addEventListener('click', function () {
 			VC.confirmDialog(S('Delete this shared vault?'),
 				S('All items in this shared vault will be removed for everyone. This cannot be undone.'),
@@ -3186,7 +3245,7 @@
 						method: 'PUT', json: { role: role }
 					});
 				}));
-				var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Remove') });
+				var removeBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger', text: S('Remove') });
 				removeBtn.addEventListener('click', function () {
 					VC.confirmDialog(S('Remove member?'), Sf('Remove %s from this shared vault?', [m.display_name]) + ' ' + S('They keep whatever they could already read. The shared vault key will be rotated so they cannot read new changes.'),
 						{ confirmLabel: S('Remove'), danger: true }).then(function (ok) {
@@ -3212,7 +3271,7 @@
 						method: 'POST', json: { gid: g.gid, role: role }
 					});
 				}));
-				var unlink = el('button', { type: 'button', class: 'vc-btn vc-btn--danger vc-btn--small', text: S('Unlink group') });
+				var unlink = el('button', { type: 'button', class: 'vc-btn vc-btn--danger', text: S('Unlink group') });
 				unlink.addEventListener('click', function () {
 					api('/collections/' + coll.id + '/groups/' + encodeURIComponent(g.gid), { method: 'DELETE' })
 						.then(function () { announce(S('Group unlinked.')); return loadItems().then(renderMembers); })
@@ -3224,15 +3283,23 @@
 		}
 		peoplePicker.init();
 		renderMembers();
+		/* Single exit: rename is saved by its own "Save name" button (or
+		   Enter), so a Done that secretly also-saves just duplicates the
+		   close — one obvious Close, matching the one-exit dialog rule. */
 		dlgApi = VC.openDialog({
 			title: S('Manage shared vault'), body: body,
-			submitLabel: S('Done'), cancelLabel: S('Close'), noDirtyGuard: true, wide: true,
-			onSubmit: async function () {
-				if (!renameDirty()) return;
-				var ok = await saveRename();
-				if (!ok) return false;
-			}
+			hideSubmit: true, cancelLabel: S('Close'), wide: true
 		});
+		/* Close must not drop a typed rename silently ("never closes
+		   unsaved", 20261214): the kernel dirty guard covers any
+		   input — reset it for everything that isn't a pending rename
+		   (picker searches, role/expiry selects). */
+		var mgForm = dlgApi.dialog.querySelector('form');
+		if (mgForm) {
+			mgForm.addEventListener('input', function () {
+				if (!renameDirty()) dlgApi.markClean();
+			});
+		}
 	}
 
 	function expiryFromPreset(preset) {
@@ -4120,7 +4187,7 @@
 		});
 		var children = [
 			el('p', { class: 'vc-dialog__text', text: S('Anyone with this link can open it once. After that it stops working.') }),
-			el('div', { class: 'vc-secret__row' }, [input, el('span', { class: 'vc-secret__actions' }, [copy])])
+			el('div', { class: 'vc-copy-row' }, [input, copy])
 		];
 		if (pass) {
 			var passInput = el('input', {
@@ -4134,13 +4201,13 @@
 			passCopy.addEventListener('click', function () {
 				copyText(pass, 'Passphrase copied.').catch(function (e) { reportError(e); });
 			});
-			children.push(el('div', { class: 'vc-secret__row' }, [passInput, el('span', { class: 'vc-secret__actions' }, [passCopy])]));
+			children.push(el('div', { class: 'vc-copy-row' }, [passInput, passCopy]));
 			children.push(el('p', { class: 'vc-callout vc-callout--warning', text: S('Share the passphrase through a different channel than the link.') }));
 		}
 		children.push(el('p', { class: 'vc-callout vc-callout--warning', text: S('Send the whole link — including the part after #. Without it, the secret cannot be opened.') }));
 		VC.openDialog({
 			title: S('Link ready'), noDirtyGuard: true,
-			body: el('div', {}, children),
+			body: el('div', { class: 'vc-form' }, children),
 			hideSubmit: true, cancelLabel: S('Done')
 		});
 	}
@@ -4416,7 +4483,7 @@
 			rec.untrusted = false;
 			if (rec.plain) rec.plain.source = 'request';
 			renderList();
-			renderDetail(rec);
+			selectItem(rec.itemId, state.lastRowEl);
 			announce(S('Item trusted.'));
 		} catch (e) { reportError(e); }
 	}

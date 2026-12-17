@@ -74,8 +74,11 @@ test('ATLAS_UI_INVARIANTS vault surface', async ({ page }) => {
 		await assertNoInjection(page)
 
 		// Mutation freshness: the row appears without a manual refresh; after
-		// delete it leaves the same surface again.
+		// delete it leaves the same surface again. The save opened the item's
+		// detail dialog — close it before touching the list again.
 		await expect(page.locator(CONTENT)).toContainText(STAMP)
+		await page.keyboard.press('Escape')
+		await expect(page.locator('#vc-detail')).toBeHidden()
 		await page.getByRole('button', { name: new RegExp(STAMP) }).click()
 		await page.getByRole('button', { name: 'Delete', exact: true }).click()
 		await page.getByRole('button', { name: 'Delete item' }).click()
@@ -91,6 +94,10 @@ test('ATLAS_UI_INVARIANTS vault surface', async ({ page }) => {
 			submit: () => submit.click({ force: true, timeout: 3000 }).catch(() => {}),
 		})
 		await expect(page.getByRole('button', { name: new RegExp(`${STAMP}-double`) })).toBeVisible()
+		// The save opened that item's detail dialog — the modal backdrop
+		// blocks the New item CTA until it is dismissed.
+		await page.keyboard.press('Escape')
+		await expect(page.locator('#vc-detail')).toBeHidden()
 
 		// Form survival on injected server failure: inputs stay put and an
 		// honest error toast is rendered.

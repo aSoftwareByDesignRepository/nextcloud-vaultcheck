@@ -52,9 +52,14 @@ test.describe.serial('keyboard-only flow', () => {
 		expect(focusedId, 'an item row must be reachable by Tab').toBeTruthy()
 
 		await page.keyboard.press('Enter')
-		const heading = page.getByRole('heading', { name: 'Keyboard item' })
-		await expect(heading).toBeVisible()
-		await expect(heading).toBeFocused()
+		const detail = page.locator('#vc-detail')
+		await expect(detail).toBeVisible()
+		await expect(detail.getByRole('heading', { name: 'Keyboard item' })).toBeVisible()
+		// Focus moves inside the detail dialog (first actionable control).
+		await expect.poll(() => page.evaluate(() => {
+			const d = document.querySelector('#vc-detail')
+			return !!(d && d.contains(document.activeElement))
+		})).toBe(true)
 
 		await page.keyboard.press('Escape')
 		const row = page.locator(`[data-item-id="${focusedId}"]`)

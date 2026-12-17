@@ -228,6 +228,24 @@
 	flex: 1 1 auto;
 }
 
+/* Trusted handover (DMS) form fields are rendered without a .vc-form wrapper.
+   Give them their own vertical gap so labels and inputs aren't cramped — gaps/layout
+   and spacing not working properly in the trusted Handover thingy. */
+:is(#app-content.vc-app, .vc-dialog) .vc-field + .vc-field {
+	margin-block-start: var(--vc-space-3);
+}
+
+/* …but not where a parent already owns the rhythm: .vc-form uses gap (the
+   margin would double every inset) and .vc-field-row/.vc-env-row/.vc-copy-row
+   lay fields out horizontally (margin-top on the second field pushes it out
+   of line with its row-mates — the misaligned selects in Manage shared vault). */
+:is(#app-content.vc-app, .vc-dialog) .vc-form > .vc-field + .vc-field,
+:is(#app-content.vc-app, .vc-dialog) .vc-field-row > .vc-field + .vc-field,
+:is(#app-content.vc-app, .vc-dialog) .vc-env-row > .vc-field + .vc-field,
+:is(#app-content.vc-app, .vc-dialog) .vc-copy-row > .vc-field + .vc-field {
+	margin-block-start: 0;
+}
+
 :is(#app-content.vc-app, .vc-dialog) .vc-field-row {
 	display: flex;
 	flex-wrap: wrap;
@@ -751,6 +769,14 @@
 	font-size: var(--vc-fs-lg);
 }
 
+/* One spacing owner: inside gap-owning columns the margin would double
+   every inset (same rule as dialog form vs __form — §4). Plain-flow
+   callouts keep margin-block above. */
+:is(#app-content.vc-app, .vc-dialog) .vc-form .vc-callout,
+.vc-dialog__body > .vc-callout {
+	margin-block: 0;
+}
+
 /* ── Misc text / state helpers ─────────────────────────────── */
 
 :is(#app-content.vc-app, .vc-dialog) .vc-empty {
@@ -794,10 +820,23 @@
 
 :is(#app-content.vc-app, .vc-dialog) .vc-copy-row {
 	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
 	gap: var(--vc-space-2);
 }
 
-:is(#app-content.vc-app, .vc-dialog) .vc-copy-row .vc-input { flex: 1; }
+/* flex-basis (not width) sets the input's share — .vc-input is width:100%
+   in dialogs, which used to claim the whole line and wrap the button. */
+:is(#app-content.vc-app, .vc-dialog) .vc-copy-row .vc-input {
+	flex: 1 1 12rem;
+	min-width: 0;
+	font-family: var(--vc-mono);
+}
+
+:is(#app-content.vc-app, .vc-dialog) .vc-copy-row .vc-btn {
+	flex: 0 0 auto;
+	white-space: nowrap;
+}
 
 #app-content.vc-app .vc-steps {
 	margin: 0;
@@ -904,7 +943,7 @@ dialog.vc-dialog form {
 
 .vc-dialog__head {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	justify-content: space-between;
 	gap: var(--vc-space-3);
 	padding-block-end: var(--vc-space-3);
@@ -972,6 +1011,7 @@ dialog.vc-dialog button.vc-dialog__close:hover,
 	flex-direction: column;
 	gap: var(--vc-space-4);
 	overflow-y: auto;
+	scrollbar-gutter: stable both-edges;
 	min-height: 0;
 	flex: 1 1 auto;
 }

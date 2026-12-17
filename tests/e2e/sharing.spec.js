@@ -176,6 +176,10 @@ test.describe.serial('collection sharing lifecycle', () => {
 		expect(zoneText).toBe('Team vault')
 		await page.getByRole('button', { name: 'Save item' }).click()
 		await expect(page.getByRole('heading', { name: 'Scoped login' })).toBeVisible()
+		// The save opened the item's detail dialog — close it before
+		// touching the nav (the modal blocks page-level clicks).
+		await page.locator('#vc-detail').getByRole('button', { name: 'Back to list' }).click()
+		await expect(page.locator('#vc-detail')).toBeHidden()
 		// AC-1.3: My Vault shows only personal items (alice has none left),
 		// All items returns the grouped view.
 		await page.locator('#app-navigation a[href$="#vault-mine"]').click()

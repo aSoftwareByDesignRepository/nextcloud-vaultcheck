@@ -549,6 +549,7 @@
 	"Passwords, TOTP and notes" : "Пароли, TOTP и заметки",
 	"Passwords, TOTP codes and notes — encrypted on this device before they reach the server." : "Пароли, коды TOTP и заметки — шифруются на этом устройстве до того, как попадут на сервер.",
 	"Paste .env text" : "Вставить текст .env",
+	"No key=value lines found in the pasted text. Fix it or clear the field." : "No key=value lines found in the pasted text. Fix it or clear the field.",
 	"Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation." : "Вставьте лицензионный ключ, полученный после покупки. Веб-приложение остаётся бесплатным — этот ключ открывает %1$s для вашей организации.",
 	"Paste your %1$s license key below to unlock %2$s. The web app stays free." : "Вставьте ниже ваш лицензионный ключ %1$s, чтобы разблокировать %2$s. Веб-приложение остаётся бесплатным.",
 	"Person" : "Person",

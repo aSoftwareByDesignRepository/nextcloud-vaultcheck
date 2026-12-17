@@ -549,6 +549,7 @@
 	"Passwords, TOTP and notes" : "Adgangskoder, TOTP og noter",
 	"Passwords, TOTP codes and notes — encrypted on this device before they reach the server." : "Adgangskoder, TOTP-koder og noter — krypteret på denne enhed, før de når serveren.",
 	"Paste .env text" : "Indsæt .env-tekst",
+	"No key=value lines found in the pasted text. Fix it or clear the field." : "No key=value lines found in the pasted text. Fix it or clear the field.",
 	"Paste the license key you received after purchase. The web app stays free — this key unlocks %1$s for your organisation." : "Indsæt licensnøglen, du modtog efter købet. Webappen forbliver gratis — denne nøgle låser %1$s op for din organisation.",
 	"Paste your %1$s license key below to unlock %2$s. The web app stays free." : "Indsæt din %1$s-licensnøgle nedenfor for at låse %2$s op. Webappen forbliver gratis.",
 	"Person" : "Person",
