@@ -87,6 +87,7 @@ use OCP\IUserManager;
 use OCP\Lock\ILockingProvider;
 use OCP\User\Events\UserDeletedEvent;
 use Psr\Log\LoggerInterface;
+use OCA\VaultCheck\Repair\VerifyDeployedTree;
 
 class Application extends App implements IBootstrap
 {
@@ -99,6 +100,9 @@ class Application extends App implements IBootstrap
 
 	public function register(IRegistrationContext $context): void
 	{
+		$context->registerService(VerifyDeployedTree::class, function ($c): VerifyDeployedTree {
+			return new VerifyDeployedTree();
+		});
 		// Repair steps — explicit registration, full constructor args
 		// (never rely on autowiring here).
 		$context->registerService(EnsureVaultCheckSchema::class, function ($c): EnsureVaultCheckSchema {

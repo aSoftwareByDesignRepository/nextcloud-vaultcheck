@@ -299,6 +299,9 @@ VaultCheck kimlik bilgilerini (girişler, TOTP sırları, güvenli notlar) **yal
 	     NavGate — a static entry would advertise the app to users the
 	     configurable access door denies. -->
 	<repair-steps>
+		<pre-migration>
+			<step>OCA\VaultCheck\Repair\VerifyDeployedTree</step>
+		</pre-migration>
 		<install>
 			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
 			<step>OCA\VaultCheck\Repair\EnsureVaultCheckDefaults</step>
