@@ -1348,6 +1348,31 @@
 		});
 		syncVaultNavActive();
 	}
+	function syncCollectionProjections(opts) {
+		opts = opts || {};
+		renderVaultNav();
+		if (typeof state.vaultScope === 'number' && !state.collections.has(state.vaultScope)) {
+			setVaultScope('all');
+		} else {
+			syncVaultNavActive();
+			syncVaultHead();
+			if (opts.renderList) renderList();
+		}
+		document.dispatchEvent(new CustomEvent('vc:collections-changed'));
+	}
+	function focusAfterCollectionDelete() {
+		var collectionsDialog = document.querySelector('dialog[data-vc-collections-dialog]');
+		if (collectionsDialog && collectionsDialog.open) {
+			var dialogTarget = collectionsDialog.querySelector('.vc-dialog__actions button:not([disabled])')
+				|| collectionsDialog.querySelector('.vc-dialog__close');
+			if (dialogTarget) {
+				dialogTarget.focus();
+				return;
+			}
+		}
+		var allItems = document.querySelector('#app-navigation a[href$="#vault-all"]');
+		if (allItems) allItems.focus();
+	}
 	function syncVaultNavActive() {
 		document.querySelectorAll('#app-navigation a.vc-nav__link').forEach(function (a) {
 			var href = a.getAttribute('href') || '';
@@ -2754,15 +2779,7 @@
 		}
 		/* Sidebar places + scope title follow membership changes
 		   (create/rename/delete/leave) without a reload. */
-		renderVaultNav();
-		if (typeof state.vaultScope === 'number' && !state.collections.has(state.vaultScope)) {
-			state.vaultScope = 'all';
-			syncVaultNavActive();
-			syncVaultHead();
-			renderList();
-		} else {
-			syncVaultHead();
-		}
+		syncCollectionProjections();
 	}
 	async function rotateCollection(collectionId) {
 		var coll = state.collections.get(collectionId);
@@ -2984,7 +3001,7 @@
 			ck: ck, wrappedCk: wrappedCk, members: undefined, groups: undefined
 		};
 		state.collections.set(coll.id, coll);
-		renderList();
+		syncCollectionProjections({ renderList: true });
 		return coll;
 	}
 	function openCollectionsDialog() {
@@ -3047,6 +3064,11 @@
 			title: S('Shared vaults'), body: body,
 			hideSubmit: true, cancelLabel: S('Done')
 		});
+		collDlg.dialog.setAttribute('data-vc-collections-dialog', '1');
+		document.addEventListener('vc:collections-changed', renderRows);
+		collDlg.dialog.addEventListener('close', function () {
+			document.removeEventListener('vc:collections-changed', renderRows);
+		});
 		/* Done must not drop a typed vault name silently (env-paste
 		   defect class): the kernel dirty guard covers any input —
 		   keep it only while the name field actually holds a pending
@@ -3100,7 +3122,7 @@
 			}).then(function () {
 				coll.name = name;
 				if (dlgApi) dlgApi.markClean(); // saved — nothing pending anymore
-				renderList();
+				syncCollectionProjections({ renderList: true });
 				announce(S('Shared vault renamed.'));
 				saveName.removeAttribute('aria-busy');
 				syncSaveName();
@@ -3218,12 +3240,13 @@
 				if (coll.ck) CR.wipe(coll.ck);
 				state.collections.delete(coll.id);
 				state.items.forEach(function (r, id) { if (r.collectionId === coll.id) state.items.delete(id); });
-				renderList();
-				renderDetailPlaceholder();
+				if (state.selectedId && !state.items.has(state.selectedId)) renderDetailPlaceholder();
+				syncCollectionProjections({ renderList: true });
 				announce(S('Shared vault deleted.'));
 				/* close this dialog — leaving it open on a deleted
 				   collection strands every control in it */
 				if (dlgApi) dlgApi.close();
+				focusAfterCollectionDelete();
 			}).catch(function (e) { reportError(e); });
 		});
 		body.appendChild(el('div', { class: 'vc-manage__danger' }, [
