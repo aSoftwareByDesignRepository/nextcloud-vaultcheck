@@ -158,7 +158,7 @@ test.describe.serial('vault lifecycle', () => {
 		await addLogin('Zebra Bank', 'zoe@bank.example')
 		await addLogin('Aardvark Mail', 'alice@mail.example')
 		// Detail dialog: row click opens it, Back dismisses it.
-		await page.getByRole('button', { name: /Zebra Bank/ }).click()
+		await page.locator('#vc-item-list .vc-item-row').last().click()
 		await expect(page.locator('#vc-detail')).toBeVisible()
 		await page.getByRole('button', { name: 'Back to list' }).click()
 		await expect(page.locator('#vc-detail')).toBeHidden()

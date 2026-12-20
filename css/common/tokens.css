@@ -94,6 +94,7 @@ body,
 
 	--vc-bg-soft: color-mix(in srgb, var(--color-main-background) 96%, var(--color-main-text) 4%);
 	--vc-bg-card: var(--color-main-background);
+	--vc-card: var(--vc-bg-card);
 	--vc-bg-stripe: color-mix(in srgb, var(--color-main-background) 92%, var(--color-main-text) 8%);
 	--vc-bg-hover: var(--color-background-hover);
 	--vc-text: var(--color-main-text);
@@ -144,6 +145,7 @@ body,
 	--vc-danger-fill: var(--color-element-error, var(--color-error));
 	--vc-danger-on-fill: var(--color-primary-element-text, var(--color-primary-text));
 	--vc-danger-ink: var(--color-error-text, var(--color-error));
+	--vc-danger: var(--vc-danger-ink);
 
 	/*
 	 * Notification icon wells — pale tint + semantic stroke (see .vc-page-header__icon).

@@ -56,7 +56,7 @@ test.describe.serial('detail dialog: competitor anatomy + aligned actions', () =
 
 	test('head: one CTA + one ⋮ overflow holding every secondary action', async ({ page }) => {
 		await unlock(page, user)
-		await page.getByRole('button', { name: /Detail login/ }).click()
+		await page.locator('#vc-item-list .vc-item-row').first().click()
 		const detail = page.locator('#vc-detail')
 		await expect(detail).toBeVisible()
 
@@ -86,7 +86,7 @@ test.describe.serial('detail dialog: competitor anatomy + aligned actions', () =
 
 	test('field rows: actions share one trailing edge on one line, ≥44px', async ({ page }) => {
 		await unlock(page, user)
-		await page.getByRole('button', { name: /Detail login/ }).click()
+		await page.locator('#vc-item-list .vc-item-row').first().click()
 		const detail = page.locator('#vc-detail')
 		await expect(detail).toBeVisible()
 
@@ -128,7 +128,7 @@ test.describe.serial('detail dialog: competitor anatomy + aligned actions', () =
 		await page.evaluate(() => {
 			navigator.clipboard.writeText = async (t) => { window.__copiedSecret = t }
 		})
-		await page.getByRole('button', { name: /Detail login/ }).click()
+		await page.locator('#vc-item-list .vc-item-row').first().click()
 		const detail = page.locator('#vc-detail')
 		await expect(detail).toBeVisible()
 
@@ -153,7 +153,7 @@ test.describe.serial('detail dialog: competitor anatomy + aligned actions', () =
 
 	test('kebab pick still opens the target dialog (no dead ends)', async ({ page }) => {
 		await unlock(page, user)
-		await page.getByRole('button', { name: /Detail login/ }).click()
+		await page.locator('#vc-item-list .vc-item-row').first().click()
 		const detail = page.locator('#vc-detail')
 		await expect(detail).toBeVisible()
 		await detailAction(page, 'History')
@@ -166,7 +166,7 @@ test.describe.serial('detail dialog: competitor anatomy + aligned actions', () =
 	test('375px: same anatomy, no overflow, axe clean', async ({ page }) => {
 		await unlock(page, user)
 		await page.setViewportSize({ width: 375, height: 700 })
-		await page.getByRole('button', { name: /Detail login/ }).click()
+		await page.locator('#vc-item-list .vc-item-row').first().click()
 		const detail = page.locator('#vc-detail')
 		await expect(detail).toBeVisible({ timeout: 15_000 })
 
