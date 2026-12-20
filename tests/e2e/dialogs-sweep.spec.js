@@ -2,7 +2,7 @@
 'use strict'
 const { test, expect } = require('@playwright/test')
 const AxeBuilder = require('@axe-core/playwright').default
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, detailAction } = require('./helpers/vault')
 
 /**
  * Dialog sweep regressions (2026-12-14 gauntlet):
@@ -107,7 +107,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 	test('share item: move/copy choices are giant labelled rows', async ({ page }) => {
 		await unlock(page, user)
 		await openSweepItem(page)
-		await page.getByRole('button', { name: 'Share', exact: true }).click()
+		await detailAction(page, 'Share')
 		const dialog = page.getByRole('dialog', { name: 'Share item' })
 		await expect(dialog).toBeVisible()
 		await expectGiantChoices(page)
@@ -118,7 +118,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 	test('item history: exactly one exit, no Cancel/Close pair', async ({ page }) => {
 		await unlock(page, user)
 		await openSweepItem(page)
-		await page.getByRole('button', { name: 'History' }).click()
+		await detailAction(page, 'History')
 		const dialog = page.getByRole('dialog', { name: 'Item history' })
 		await expect(dialog).toBeVisible()
 		await expectSingleExit(dialog)
@@ -130,7 +130,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 	test('grant agent access: every field select is labelled', async ({ page }) => {
 		await unlock(page, user)
 		await openSweepItem(page)
-		await page.getByRole('button', { name: 'Agent access' }).click()
+		await detailAction(page, 'Agent access')
 		const dialog = page.getByRole('dialog', { name: 'Grant agent access' })
 		await expect(dialog).toBeVisible()
 		// axe previously failed here with select-name ×6
@@ -239,7 +239,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 	test('delete confirm keeps Cancel + danger action, axe clean', async ({ page }) => {
 		await unlock(page, user)
 		await openSweepItem(page)
-		await page.getByRole('button', { name: 'Delete', exact: true }).click()
+		await detailAction(page, 'Delete')
 		const dialog = page.getByRole('dialog', { name: 'Delete this item?' })
 		await expect(dialog).toBeVisible()
 		await axeTop(page)
@@ -256,11 +256,7 @@ test.describe.serial('dialog sweep: every modal, one obvious exit, giant targets
 			if (row) row.click()
 		})
 		await page.waitForTimeout(800)
-		await page.evaluate(() => {
-			const btns = [...document.querySelectorAll('button')]
-			const share = btns.find(b => b.textContent.trim() === 'Share')
-			if (share) share.click()
-		})
+		await detailAction(page, 'Share')
 		const dialog = page.getByRole('dialog', { name: 'Share item' })
 		await expect(dialog).toBeVisible({ timeout: 15_000 })
 		const fit = await page.evaluate(() => {

@@ -343,6 +343,7 @@ $vcStringsJson = json_encode(
 	<template data-vc-icon="env"><?php print_unescaped(IconCatalog::render('clipboard-list')); ?></template>
 	<template data-vc-icon="chevron"><?php print_unescaped(IconCatalog::render('chevron-right')); ?></template>
 	<template data-vc-icon="review"><?php print_unescaped(IconCatalog::render('review')); ?></template>
+	<template data-vc-icon="copy"><?php print_unescaped(IconCatalog::render('copy')); ?></template>
 
 	<!-- Locked state: passphrase unlock + recovery-key alternative -->
 	<section id="vc-locked" class="vc-auth" hidden aria-labelledby="vc-locked-title">

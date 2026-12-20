@@ -1628,11 +1628,28 @@
 			valueNode
 		]);
 	}
-	function copyButton(value, labelText, copiedMsgid) {
+	/* Detail-field actions are icon buttons pinned at the trailing edge —
+	   the competitor recipe (Bitwarden/1Password): one aligned column of
+	   44x44 glyph controls instead of ragged text buttons whose widths
+	   differ per action and locale. aria-label keeps the spoken name
+	   contract ("Copy Username"); title gives the sighted tooltip. Falls
+	   back to the text label when the sprite template is missing so the
+	   control never ships empty. */
+	function iconAction(iconName, labelText) {
 		var btn = el('button', {
-			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
-			'aria-label': Sf('Copy %s', [labelText]), text: S('Copy')
+			type: 'button', class: 'vc-icon-btn',
+			'aria-label': labelText, title: labelText
 		});
+		var svg = iconClone(iconName);
+		if (svg) {
+			btn.appendChild(el('span', { class: 'vc-icon-btn__icon', 'aria-hidden': 'true' }, [svg]));
+		} else {
+			btn.textContent = labelText;
+		}
+		return btn;
+	}
+	function copyButton(value, labelText, copiedMsgid) {
+		var btn = iconAction('copy', Sf('Copy %s', [labelText]));
 		btn.addEventListener('click', function () {
 			copyText(value, copiedMsgid).catch(function (e) { reportError(e); });
 		});
@@ -1659,15 +1676,13 @@
 		var actions = el('span', { class: 'vc-secret__actions' });
 		actions.appendChild(copyButton(String(value || ''), labelText));
 		var revealed = false;
-		var revealBtn = el('button', {
-			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
-			'aria-label': Sf('Reveal %s', [labelText]), text: S('Reveal')
-		});
+		var revealBtn = iconAction('review', Sf('Reveal %s', [labelText]));
 		function setRevealed(on) {
 			revealed = on;
 			val.textContent = on ? String(value || '') : masked;
-			revealBtn.textContent = on ? S('Hide') : S('Reveal');
-			revealBtn.setAttribute('aria-label', on ? Sf('Hide %s', [labelText]) : Sf('Reveal %s', [labelText]));
+			var lbl = on ? Sf('Hide %s', [labelText]) : Sf('Reveal %s', [labelText]);
+			revealBtn.setAttribute('aria-label', lbl);
+			revealBtn.setAttribute('title', lbl);
 			revealBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
 		}
 		revealBtn.setAttribute('aria-pressed', 'false');
@@ -1760,7 +1775,18 @@
 		tick();
 		stopTotp();
 		state.totpTimer = window.setInterval(tick, 1000);
-		return fieldNode(S('One-time code'), wrap);
+		/* Competitor parity: the live code is copyable straight off the row
+		   (reads codeEl at click time — the code rotates every period, so
+		   a build-time bound value would go stale). */
+		var copyTotp = iconAction('copy', Sf('Copy %s', [S('One-time code')]));
+		copyTotp.addEventListener('click', function () {
+			copyText(codeEl.textContent || '').catch(function (e) { reportError(e); });
+		});
+		var row = el('div', { class: 'vc-secret__row' }, [
+			wrap,
+			el('span', { class: 'vc-secret__actions' }, [copyTotp])
+		]);
+		return fieldNode(S('One-time code'), row);
 	}
 	/* No selection = no detail dialog at all: closes the open dialog
 	   if any and drops the selection. Kept the historic name — every
@@ -1836,48 +1862,58 @@
 		var canManage = !!coll && coll.status === 'active' && roleRank(coll.role) >= 3;
 		var actionBtns = [];
 		if (canEdit) {
-			var editBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Edit') });
+			var editBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--primary', text: S('Edit') });
 			editBtn.addEventListener('click', function () { openEditor(p.type || 'login', rec); });
 			actionBtns.push(editBtn);
-			var delBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--danger', text: S('Delete') });
-			delBtn.addEventListener('click', function () { deleteItem(rec); });
-			actionBtns.push(delBtn);
 		}
-		var histBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('History') });
-		histBtn.addEventListener('click', function () { openHistoryDialog(rec); });
-		actionBtns.push(histBtn);
+		/* Secondary and destructive actions collapse into one ⋮ overflow —
+		   competitor anatomy (Bitwarden/1Password) and §3.20a: the common
+		   case owns a visible button, the rest lives one tap behind a
+		   labeled menu instead of a ragged wrap of same-weight buttons.
+		   Delete goes last, marked danger — a destructive control does not
+		   sit at the same visual weight as Edit. */
+		var menuItems = [];
+		menuItems.push({ id: 'history', label: S('History'), onPick: function () { openHistoryDialog(rec); } });
 		if (!rec.collectionId) {
-			var shareBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Share') });
-			shareBtn.addEventListener('click', function () { openShareDialog(rec); });
-			actionBtns.push(shareBtn);
+			menuItems.push({ id: 'share', label: S('Share'), onPick: function () { openShareDialog(rec); } });
 		}
 		// VC-12: one-time link issuance — personal items owner-only,
 		// collection items manager-only (server enforces the same gate).
 		if (!rec.collectionId || canManage) {
-			var linkBtn2 = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Share via link') });
-			linkBtn2.addEventListener('click', function () { openClaimLinkDialog(rec); });
-			actionBtns.push(linkBtn2);
-			var agentBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Agent access') });
-			agentBtn.addEventListener('click', function () { openAgentGrantDialog(rec); });
-			actionBtns.push(agentBtn);
+			menuItems.push({ id: 'claim-link', label: S('Share via link'), onPick: function () { openClaimLinkDialog(rec); } });
+			menuItems.push({ id: 'agent', label: S('Agent access'), onPick: function () { openAgentGrantDialog(rec); } });
 		}
 		if (rec.untrusted) {
-			var trustBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Trust this item') });
-			trustBtn.addEventListener('click', function () { trustItem(rec); });
-			actionBtns.push(trustBtn);
+			menuItems.push({ id: 'trust', label: S('Trust this item'), onPick: function () { trustItem(rec); } });
 		}
 		if (rec.collectionId && canManage) {
-			var manageBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Manage members') });
-			manageBtn.addEventListener('click', function () { openManageDialog(rec.collectionId); });
-			actionBtns.push(manageBtn);
+			menuItems.push({ id: 'manage', label: S('Manage members'), onPick: function () { openManageDialog(rec.collectionId); } });
 		}
 		if (coll && coll.rotationPending && coll.ck && roleRank(coll.role) >= 3) {
-			var rotBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary', text: S('Rotate shared vault key') });
-			rotBtn.addEventListener('click', function () {
+			menuItems.push({ id: 'rotate', label: S('Rotate shared vault key'), onPick: function () {
 				rotateCollection(coll.id).then(function () { selectItem(rec.itemId, state.lastRowEl); })
 					.catch(function (e) { reportError(e); });
+			} });
+		}
+		if (canEdit) {
+			menuItems.push({ id: 'delete', label: S('Delete'), danger: true, onPick: function () { deleteItem(rec); } });
+		}
+		if (menuItems.length && window.CheckViewComponents && window.CheckViewComponents.kebabMenu) {
+			actionBtns.push(window.CheckViewComponents.kebabMenu({
+				className: 'vc-kebab', label: S('Actions'), items: menuItems
+			}).el);
+		} else {
+			/* Pack JS absent (asset load failure): never strand the actions —
+			   degrade to plain buttons so every flow stays reachable. */
+			menuItems.forEach(function (it) {
+				var b = el('button', {
+					type: 'button',
+					class: it.danger ? 'vc-btn vc-btn--danger' : 'vc-btn vc-btn--secondary',
+					text: it.label
+				});
+				b.addEventListener('click', it.onPick);
+				actionBtns.push(b);
 			});
-			actionBtns.push(rotBtn);
 		}
 		var head = el('div', { class: 'vc-detail__head' }, [
 			el('span', { class: 'vc-badge vc-badge--neutral' }, [

@@ -221,6 +221,18 @@ async function lockVault(page, lang = 'en') {
 	await expect(page.getByLabel(L.vaultPassphrase)).toBeVisible()
 }
 
+/**
+ * Pick an action out of the item detail dialog's ⋮ overflow (§3.20a —
+ * the only visible head buttons are Edit + the Actions kebab).
+ * @param {import('@playwright/test').Page} page
+ * @param {string} name exact English menuitem label
+ */
+async function detailAction(page, name) {
+	const detail = page.locator('#vc-detail')
+	await detail.getByRole('button', { name: 'Actions', exact: true }).click()
+	await detail.getByRole('menuitem', { name, exact: true }).click()
+}
+
 module.exports = {
 	occ,
 	LABELS,
@@ -232,4 +244,5 @@ module.exports = {
 	initVault,
 	unlockWithPassphrase,
 	lockVault,
+	detailAction,
 }

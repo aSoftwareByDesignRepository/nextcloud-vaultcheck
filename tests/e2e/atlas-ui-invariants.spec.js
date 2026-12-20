@@ -17,7 +17,7 @@ const {
 	countApiRequests,
 	trackConsoleErrors,
 } = require('../../../_shared/e2e/atlas-ui-invariants')
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, detailAction } = require('./helpers/vault')
 
 const PASS = 'correct horse battery staple 42!'
 const CONTENT = '#app-content'
@@ -80,7 +80,7 @@ test('ATLAS_UI_INVARIANTS vault surface', async ({ page }) => {
 		await page.keyboard.press('Escape')
 		await expect(page.locator('#vc-detail')).toBeHidden()
 		await page.getByRole('button', { name: new RegExp(STAMP) }).click()
-		await page.getByRole('button', { name: 'Delete', exact: true }).click()
+		await detailAction(page, 'Delete')
 		await page.getByRole('button', { name: 'Delete item' }).click()
 		await expect(page.locator(CONTENT)).not.toContainText(STAMP)
 

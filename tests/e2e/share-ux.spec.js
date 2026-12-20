@@ -1,7 +1,7 @@
 // @ts-check
 'use strict'
 const { test, expect } = require('@playwright/test')
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, detailAction } = require('./helpers/vault')
 
 /**
  * VC-10 usability legs:
@@ -45,7 +45,7 @@ test.describe.serial('share usability (VC-10)', () => {
 
 		// 1: open the share dialog (Share into defaults to "New shared vault",
 		// move radio pre-checked — no extra decisions needed).
-		await page.getByRole('button', { name: 'Share', exact: true }).click()
+		await detailAction(page, 'Share')
 		interactions++
 		const dialog = page.getByRole('dialog', { name: 'Share item' })
 		await expect(dialog).toBeVisible()
@@ -82,7 +82,7 @@ test.describe.serial('share usability (VC-10)', () => {
 		// Member list answers it durably: bob listed, pending, waiting —
 		// never presented as fully shared before his first unlock. The item
 		// detail itself offers "Manage members" — no nav digging needed.
-		await page.getByRole('button', { name: 'Manage members' }).click()
+		await detailAction(page, 'Manage members')
 		const manage = page.getByRole('dialog', { name: 'Manage shared vault' })
 		await expect(manage).toBeVisible()
 		const bobRow = manage.locator('.vc-env-row', { hasText: bob.uid })

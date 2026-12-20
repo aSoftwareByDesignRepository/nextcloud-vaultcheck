@@ -1,7 +1,7 @@
 // @ts-check
 'use strict'
 const { test, expect } = require('@playwright/test')
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, lockVault, occ } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, lockVault, occ, detailAction } = require('./helpers/vault')
 
 /**
  * VC-08/09/10/15 slice-2 sharing (serial — two vaults, one collection):
@@ -119,7 +119,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		const personal = (before.body.items || []).find((i) => !i.collection_id)
 		expect(personal).toBeTruthy()
 		// quick-share: existing collection, pick bob, confirm names him
-		await page.getByRole('button', { name: 'Share', exact: true }).click()
+		await detailAction(page, 'Share')
 		await expect(page.getByRole('dialog', { name: 'Share item' })).toBeVisible()
 		await page.getByLabel('Share into').selectOption({ label: 'Team vault' })
 		await page.locator('#vc-share-people').fill(bob.uid)
@@ -215,7 +215,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await setupAs(page, bob)
 		await unlockWithPassphrase(page, PASS)
 		await page.getByRole('button', { name: /Shared login v2/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
-		await page.getByRole('button', { name: 'History' }).click()
+		await detailAction(page, 'History')
 		await expect(page.getByRole('dialog', { name: 'Item history' })).toBeVisible()
 		await expect(page.getByRole('dialog', { name: 'Item history' })).toContainText('Version 1')
 		await page.keyboard.press('Escape')
@@ -225,7 +225,7 @@ test.describe.serial('collection sharing lifecycle', () => {
 		await setupAs(page, alice)
 		await unlockWithPassphrase(page, PASS)
 		await page.getByRole('button', { name: /Shared login v2/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
-		await page.getByRole('button', { name: 'History' }).click()
+		await detailAction(page, 'History')
 		await expect(page.getByRole('dialog', { name: 'Item history' })).toBeVisible()
 		const row = page.locator('.vc-env-row', { hasText: 'Version 1' })
 		await expect(row).toContainText('Shared login')

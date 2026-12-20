@@ -1,7 +1,7 @@
 // @ts-check
 'use strict'
 const { test, expect } = require('@playwright/test')
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, lockVault } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, lockVault, detailAction } = require('./helpers/vault')
 
 /**
  * VC-03 slice-1 happy path (serial — one vault lifecycle):
@@ -132,7 +132,7 @@ test.describe.serial('vault lifecycle', () => {
 	test('delete item with confirm', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
 		await page.getByRole('button', { name: /Example login edited/ }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
-		await page.getByRole('button', { name: 'Delete', exact: true }).click()
+		await detailAction(page, 'Delete')
 		await expect(page.getByRole('dialog', { name: 'Delete this item?' })).toBeVisible()
 		await page.getByRole('button', { name: 'Delete item' }).click()
 		await expect(page.getByText('Your vault is empty.')).toBeVisible()

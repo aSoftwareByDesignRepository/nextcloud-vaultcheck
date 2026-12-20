@@ -1,0 +1,11 @@
+# check-app-css-ownership waivers.
+# Format: <path-substring>:<message-substring> — see scripts/check-app-css-ownership.py.
+# Inline justification comments remain in the CSS for human audit.
+
+# vaultcheck-main.css — .vc-detail__head .vc-kebab { opacity: 1 }:
+# the pack hover-gates .vc-kebab for dense repeated list rows
+# (pointer:fine discovery-by-hover). In the item-detail dialog head the
+# kebab is the ONLY route to secondary/destructive actions (Edit is the
+# single visible CTA, §3.20a) — hiding it behind hover would dead-end
+# discoverability on a singular chrome row, not a repeated list row.
+css/vaultcheck-main.css:vc-kebab

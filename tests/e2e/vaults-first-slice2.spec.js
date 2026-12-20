@@ -1,7 +1,7 @@
 // @ts-check
 'use strict'
 const { test, expect } = require('@playwright/test')
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, detailAction } = require('./helpers/vault')
 
 /**
  * Slice 2 of the vaults-first overview (FM-06 editor organization visible
@@ -79,7 +79,7 @@ test.describe.serial('vaults-first slice 2: editor organization + share flow', (
 		await page.getByRole('button', { name: 'Save item' }).click()
 		await expect(page.getByRole('heading', { name: 'Slice2 Share Title' })).toBeVisible()
 
-		await page.getByRole('button', { name: 'Share', exact: true }).click()
+		await detailAction(page, 'Share')
 		const dialog = page.getByRole('dialog', { name: 'Share item' })
 		await expect(dialog).toBeVisible()
 		const nameField = dialog.getByLabel('New vault name')
@@ -117,7 +117,7 @@ test.describe.serial('vaults-first slice 2: editor organization + share flow', (
 		await editor.getByRole('button', { name: 'Save item' }).click()
 		await expect(page.getByRole('heading', { name: 'Slice2 Existing Vault Share' })).toBeVisible()
 
-		await page.getByRole('button', { name: 'Share', exact: true }).click()
+		await detailAction(page, 'Share')
 		const dialog = page.getByRole('dialog', { name: 'Share item' })
 		await expect(dialog).toBeVisible()
 		// New-vault name field is hidden once an existing destination is chosen.

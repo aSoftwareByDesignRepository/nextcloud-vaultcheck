@@ -18,10 +18,10 @@ release:
 	@mkdir -p $(release_dir)
 	@staging=$$(mktemp -d) && \
 		mkdir -p "$$staging/$(app_name)" && \
-		rsync -a --exclude='.git' --exclude='$(build_dir)' --exclude='.github' \
-			--exclude='node_modules' --exclude='tests' --exclude='e2e' \
-			--exclude='.phpunit.result.cache' --exclude='.phpunit.cache' --exclude='test-results' \
-			--exclude='scripts' --exclude='vendor' --exclude='infection.json5' \
+		rsync -a --exclude='.git' --exclude='/$(build_dir)' --exclude='.github' \
+			--exclude='node_modules' --exclude='/tests' --exclude='/e2e' \
+			--exclude='.phpunit.result.cache' --exclude='.phpunit.cache' --exclude='/test-results' \
+			--exclude='/scripts' --exclude='/vendor' --exclude='infection.json5' \
 			--exclude='playwright.config.js' --exclude='vitest.config.js' \
 			--exclude='package.json' --exclude='package-lock.json' \
 			--exclude='phpunit.xml' --exclude='phpunit.integration.xml' --exclude='composer.lock' \
@@ -35,11 +35,21 @@ release:
 
 verify-release:
 	@test -f $(archive_path) || (echo "Error: Run 'make release' first"; exit 1)
-	@if tar -tzf $(archive_path) | grep -Eq '/(\.git/|node_modules/|build/|tests/|e2e/|test-results/|scripts/|vendor/|\.auth/)'; then \
+	@if tar -tzf $(archive_path) | grep -Eq '^$(app_name)/(\.git|node_modules|$(build_dir)|tests|e2e|test-results|scripts|vendor|\.auth)/'; then \
 		echo "Error: release archive contains forbidden development paths"; \
-		tar -tzf $(archive_path) | grep -E '/(\.git/|node_modules/|build/|tests/|e2e/|test-results/|scripts/|vendor/|\.auth/)' || true; \
+		tar -tzf $(archive_path) | grep -E '^$(app_name)/(\.git|node_modules|$(build_dir)|tests|e2e|test-results|scripts|vendor|\.auth)/' || true; \
 		exit 1; \
 	fi
+	@listing=$$(mktemp) && \
+		trap 'rm -f "$$listing"' EXIT && \
+		tar -tzf $(archive_path) | sed 's#^$(app_name)/##' | sort > "$$listing" && \
+		missing=$$(find appinfo js css img l10n templates lib -type f ! -name 'signature.json' | sort | while IFS= read -r f; do grep -qxF "$$f" "$$listing" || echo "$$f"; done) && \
+		if [ -n "$$missing" ]; then \
+			echo "Error: release archive is missing runtime files:"; \
+			echo "$$missing"; \
+			exit 1; \
+		fi && \
+		echo "Every runtime file is present in the archive."
 	@echo "Release archive layout looks clean."
 
 verify-signature-manifest:
@@ -53,9 +63,9 @@ verify-signature-manifest:
 			echo "Error: signature.json missing from signed archive"; \
 			exit 1; \
 		fi && \
-		if grep -Eq '"([^"]*/)?(\.git|node_modules|build|tests|e2e|test-results|scripts|vendor|\.auth)\\/' "$$sig"; then \
+		if grep -Eq '"(\.git|node_modules|build|tests|e2e|test-results|scripts|vendor|\.auth)/' "$$sig"; then \
 			echo "Error: signature.json references forbidden development paths"; \
-			grep -E '"([^"]*/)?(\.git|node_modules|build|tests|e2e|test-results|scripts|vendor|\.auth)\\/' "$$sig" || true; \
+			grep -E '"(\.git|node_modules|build|tests|e2e|test-results|scripts|vendor|\.auth)/' "$$sig" || true; \
 			exit 1; \
 		fi
 	@echo "Signature manifest sanity check passed."

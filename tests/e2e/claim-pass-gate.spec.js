@@ -2,7 +2,7 @@
 'use strict'
 const { test, expect } = require('@playwright/test')
 const cryptoNode = require('node:crypto')
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, detailAction } = require('./helpers/vault')
 const { api, passHash } = require('./helpers/claim')
 
 /**
@@ -38,7 +38,7 @@ test.describe.serial('claim passphrase gate (SEC-C08 default-on)', () => {
 		await page.getByRole('button', { name: 'Save item' }).click()
 		await expect(page.getByRole('heading', { name: 'Gate item' })).toBeVisible()
 
-		await page.getByRole('button', { name: 'Share via link' }).click()
+		await detailAction(page, 'Share via link')
 		const dialog = page.getByRole('dialog', { name: 'Share via link' })
 		await expect(dialog).toBeVisible()
 
@@ -76,7 +76,7 @@ test.describe.serial('claim passphrase gate (SEC-C08 default-on)', () => {
 	test('explicit opt-out: checkbox warns + creates an ungated claim', async ({ page }) => {
 		await unlockWithPassphrase(page, passphrase)
 		await page.locator('.vc-item-row', { hasText: 'Gate item' }).first().click()
-		await page.getByRole('button', { name: 'Share via link' }).click()
+		await detailAction(page, 'Share via link')
 		const dialog = page.getByRole('dialog', { name: 'Share via link' })
 		await expect(dialog).toBeVisible()
 

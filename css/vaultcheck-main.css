@@ -391,9 +391,18 @@
 
 /* ---------- detail dialog ---------- */
 
+/* Competitor anatomy (Bitwarden/1Password): badge left, ONE obvious
+   forward action (Edit) plus a ⋮ overflow for secondary/destructive
+   actions — never a ragged wrap of same-weight buttons. */
+.vc-detail {
+	display: flex;
+	flex-direction: column;
+	min-width: 0;
+}
+
 .vc-detail__head {
 	display: flex;
-	align-items: flex-start;
+	align-items: center;
 	gap: var(--vc-space-3);
 	flex-wrap: wrap;
 	margin-bottom: var(--vc-space-4);
@@ -402,8 +411,16 @@
 .vc-detail__actions {
 	margin-inline-start: auto;
 	display: flex;
+	align-items: center;
 	gap: var(--vc-space-2);
-	flex-wrap: wrap;
+	flex-wrap: nowrap;
+}
+
+/* The pack hover-gates .vc-kebab on pointer:fine (dense repeated rows).
+   In the detail head it is the only route to secondary actions, so it
+   stays permanently visible — discovery beats decluttering here. */
+.vc-detail__head .vc-kebab { /* cssown:ok — deliberate: un-gate the pack hover reveal on this singular chrome row */
+	opacity: 1;
 }
 
 .vc-detail__meta {
@@ -412,11 +429,26 @@
 	margin: 0 0 var(--vc-space-4);
 }
 
+/* Fields read as a hairline-separated list; every row pins its actions
+   to the same trailing edge. */
 .vc-detail-fields {
 	display: flex;
 	flex-direction: column;
-	gap: var(--vc-space-4);
+	gap: 0;
 	margin: 0;
+}
+
+.vc-detail-field {
+	padding-block: var(--vc-space-3);
+	min-width: 0;
+}
+
+.vc-detail-field:first-child {
+	padding-block-start: 0;
+}
+
+.vc-detail-field + .vc-detail-field {
+	border-top: 1px solid var(--vc-border);
 }
 
 .vc-detail-field__label {
@@ -430,6 +462,8 @@
 .vc-detail-field__value {
 	overflow-wrap: anywhere;
 	white-space: pre-wrap;
+	flex: 1 1 auto;
+	min-width: 0;
 }
 
 .vc-detail-field__value--mono {
@@ -437,11 +471,14 @@
 	font-size: var(--vc-fs-sm);
 }
 
+/* Value takes the free space; actions never wrap under it — one aligned
+   column of icon controls at the row's trailing edge. */
 .vc-secret__row {
 	display: flex;
 	align-items: center;
-	gap: var(--vc-space-2);
-	flex-wrap: wrap;
+	gap: var(--vc-space-2) var(--vc-space-3);
+	flex-wrap: nowrap;
+	min-width: 0;
 }
 
 .vc-secret__value {
@@ -452,10 +489,18 @@
 	font-size: var(--vc-fs-md);
 }
 
+.vc-secret__row .vc-totp {
+	flex: 1 1 auto;
+	min-width: 0;
+}
+
 .vc-secret__actions {
 	display: flex;
-	gap: var(--vc-space-2);
-	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--vc-space-1);
+	flex-wrap: nowrap;
+	flex: 0 0 auto;
+	margin-inline-start: auto;
 }
 
 /* ---------- TOTP ---------- */
@@ -1301,6 +1346,72 @@ span.vc-pass-toggle__icon {
 	width: var(--vc-space-5, 24px);
 	height: var(--vc-space-5, 24px);
 	flex: 0 0 auto;
+}
+/* Detail-field icon actions (Copy / Reveal / TOTP copy): 44x44 ghost
+   buttons pinned at the field row's trailing edge — the competitor
+   pattern. Same NC-core armor family as .vc-pass-toggle (bare classes
+   get repainted to 34px + margins by button:not(.button-vue), 20261215).
+   Pressed state (revealed secret) = primary tint so the toggle reads at
+   a glance; title + aria-label carry the spoken name. */
+#content.app-vaultcheck .vc-icon-btn,
+#app-content.vc-app .vc-icon-btn,
+.vc-dialog .vc-icon-btn {
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: var(--vc-touch, 44px);
+	height: var(--vc-touch, 44px);
+	min-width: var(--vc-touch, 44px);
+	min-height: var(--vc-touch, 44px);
+	margin: 0 !important;
+	padding: 0;
+	border: 1px solid transparent;
+	border-radius: var(--vc-radius-sm);
+	background: transparent;
+	color: var(--vc-muted-on-tint);
+	cursor: pointer;
+	line-height: 0;
+	box-sizing: border-box;
+	flex: 0 0 auto;
+}
+#content.app-vaultcheck .vc-icon-btn:hover,
+#app-content.vc-app .vc-icon-btn:hover,
+.vc-dialog .vc-icon-btn:hover {
+	background: var(--vc-bg-soft);
+	color: var(--vc-text);
+}
+#content.app-vaultcheck .vc-icon-btn:focus-visible,
+#app-content.vc-app .vc-icon-btn:focus-visible,
+.vc-dialog .vc-icon-btn:focus-visible {
+	outline: 3px solid var(--color-primary-element);
+	outline-offset: -2px;
+}
+#content.app-vaultcheck .vc-icon-btn[aria-pressed="true"],
+#app-content.vc-app .vc-icon-btn[aria-pressed="true"],
+.vc-dialog .vc-icon-btn[aria-pressed="true"] {
+	color: var(--color-primary-element);
+	background: var(--vc-tint-info);
+}
+.vc-icon-btn__icon {
+	width: 20px;
+	height: 20px;
+}
+span.vc-icon-btn__icon {
+	display: grid;
+	place-items: center;
+	line-height: 0;
+}
+.vc-icon-btn__icon svg {
+	display: block;
+	width: 20px;
+	height: 20px;
+	flex: 0 0 auto;
+}
+#content.app-vaultcheck .vc-icon-btn:disabled,
+#app-content.vc-app .vc-icon-btn:disabled,
+.vc-dialog .vc-icon-btn:disabled {
+	opacity: 0.5;
+	cursor: default;
 }
 /* Choice rows in dialogs (Share move/copy radios, HIBP + backup + link
    passphrase checkboxes): the whole label row is the ≥48px target — the

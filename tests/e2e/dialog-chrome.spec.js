@@ -2,7 +2,7 @@
 'use strict'
 const { test, expect } = require('@playwright/test')
 const AxeBuilder = require('@axe-core/playwright').default
-const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase } = require('./helpers/vault')
+const { provisionUser, deprovisionUser, login, initVault, unlockWithPassphrase, detailAction } = require('./helpers/vault')
 
 /**
  * 20261215 dialog-chrome defect: the close × was a transparent 44px box
@@ -167,8 +167,8 @@ test.describe.serial('dialog chrome', () => {
 		await page.keyboard.press('Escape')
 
 		await page.getByText('Chrome login').first().click()
-		await expect(page.getByRole('button', { name: 'Delete' }).first()).toBeVisible()
-		await page.getByRole('button', { name: 'Delete' }).first().click()
+		// Delete lives in the detail head's ⋮ Actions overflow (§3.20a).
+		await detailAction(page, 'Delete')
 		// The item detail is a modal too — the confirm stacks on top (last).
 		const confirm = page.locator('dialog.vc-dialog[open]').last()
 		await expect(confirm).toBeVisible()
