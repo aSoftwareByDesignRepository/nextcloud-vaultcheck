@@ -344,6 +344,178 @@
           ]
         }
       ]
+    },
+    {
+      "id": "collection-rotation-wire",
+      "param": "base_key_version+wraps+item_wraps",
+      "description": "POST /api/v1/collections/{id}/rotate requires integer base_key_version, a wraps OBJECT keyed by every active member uid, and an item_wraps OBJECT keyed by every live item id. The companion performs the zero-knowledge CK/CEK rewrap client-side; array-shaped wraps or missing item_wraps are deterministic 422s.",
+      "errorCodes": [
+        "validation_failed",
+        "rotation_incomplete",
+        "key_version_conflict"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/CollectionService.php",
+          "needles": [
+            "base_key_version",
+            "item_wraps",
+            "rotation_incomplete",
+            "assertValidSealEnvelope"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "base_key_version",
+            "item_wraps",
+            "rotateCollection"
+          ]
+        }
+      ],
+      "mobile": [
+        {
+          "file": "src/api/client.ts",
+          "needles": [
+            "base_key_version",
+            "item_wraps",
+            "rotateCollection"
+          ]
+        },
+        {
+          "file": "src/vault/collections.ts",
+          "needles": [
+            "base_key_version",
+            "item_wraps",
+            "fetchCollectionMembers",
+            "randomKey",
+            "itemAad"
+          ]
+        },
+        {
+          "file": "src/screens/CollectionDetailScreen.tsx",
+          "needles": [
+            "rotateCk",
+            "wrapConflictTitle"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "dms-handover-incoming",
+      "param": "incoming",
+      "description": "GET /api/v1/dms/handovers returns {incoming:[...]} with peer_name/owner/state identity. The companion parses incoming as authoritative (legacy handovers only as a compatibility fallback) and renders a non-empty package row instead of the empty state.",
+      "errorCodes": [
+        "not_found"
+      ],
+      "server": [
+        {
+          "file": "lib/Controller/DmsController.php",
+          "needles": [
+            "incoming",
+            "stateFor"
+          ]
+        },
+        {
+          "file": "lib/Service/DmsService.php",
+          "needles": [
+            "incoming",
+            "peer_name",
+            "handover_id"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "dms.incoming",
+            "peer_name",
+            "Claim handover"
+          ]
+        }
+      ],
+      "mobile": [
+        {
+          "file": "src/vault/handovers.ts",
+          "needles": [
+            "incoming",
+            "handovers",
+            "peer_name",
+            "handoverDisplayLabel"
+          ]
+        },
+        {
+          "file": "src/screens/SecurityScreen.tsx",
+          "needles": [
+            "parseIncomingHandovers",
+            "handoverDisplayLabel",
+            "dms.handovers"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "vault-unlock-key-verification",
+      "param": "op+nonce_b64",
+      "description": "POST /api/v1/vault/unlock requires op='unlock' plus the nonce unsealed from GET /vault/unlock-challenge. Successful verification marks the session key-verified for owner-security mutations; op='alive' proofs never satisfy this gate. The companion performs the ceremony after local unlock/init and retries before DMS veto mutations.",
+      "errorCodes": [
+        "unlock_challenge_invalid",
+        "forbidden"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/VaultKeyService.php",
+          "needles": [
+            "OP_UNLOCK",
+            "issueUnlockChallenge",
+            "verifyUnlock",
+            "markKeyVerified"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "proveUnlockChallenge",
+            "unlock-challenge",
+            "nonce_b64"
+          ]
+        }
+      ],
+      "mobile": [
+        {
+          "file": "src/api/client.ts",
+          "needles": [
+            "fetchUnlockChallenge",
+            "postUnlock",
+            "/vault/unlock-challenge",
+            "/vault/unlock",
+            "nonce_b64"
+          ]
+        },
+        {
+          "file": "src/vault/unlock.ts",
+          "needles": [
+            "proveUnlock",
+            "ensureKeyVerified",
+            "fetchUnlockChallenge",
+            "postUnlock",
+            "payload.op !== 'unlock'"
+          ]
+        },
+        {
+          "file": "src/screens/SecurityScreen.tsx",
+          "needles": [
+            "ensureKeyVerified",
+            "postDmsVeto",
+            "mutationFailed"
+          ]
+        }
+      ]
     }
   ]
 }
