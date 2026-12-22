@@ -664,43 +664,89 @@
 	 * Returns {code, expiresIn}. Throws `.code='totp_params_unsupported'`
 	 * on out-of-range parameters.
 	 */
-	async function totp(secretBytes, options) {
-		const opts = options || {};
-		const algo = opts.algo || 'sha256';
-		const digits = opts.digits === undefined ? 6 : opts.digits;
-		const period = opts.period === undefined ? 30 : opts.period;
-		const t = opts.t === undefined ? Math.floor(Date.now() / 1000) : Math.floor(opts.t);
-		if ((algo !== 'sha1' && algo !== 'sha256' && algo !== 'sha512')
-			|| (digits !== 6 && digits !== 8)
-			|| !(period >= 15 && period <= 60)) {
-			const e = new Error('totp_params_unsupported');
-			e.code = 'totp_params_unsupported';
-			throw e;
-		}
-		const counter = Math.floor(t / period);
+	function otpParamsError() {
+		const e = new Error('totp_params_unsupported');
+		e.code = 'totp_params_unsupported';
+		return e;
+	}
+
+	function otpCounterMessage(counter) {
 		const msg = new Uint8Array(8);
 		const mdv = new DataView(msg.buffer);
 		mdv.setUint32(0, Math.floor(counter / 0x100000000));
 		mdv.setUint32(4, counter >>> 0);
+		return msg;
+	}
 
-		let hash;
-		if (algo === 'sha1') {
-			hash = hmacWith(sha1Pure, 64, secretBytes, msg);
-		} else {
-			const s = await sodium();
-			const hashFn = algo === 'sha256'
-				? ((b) => s.crypto_hash_sha256(b))
-				: ((b) => s.crypto_hash_sha512(b));
-			const blockSize = algo === 'sha256' ? 64 : 128;
-			hash = hmacWith(hashFn, blockSize, secretBytes, msg);
-		}
+	async function otpHmac(secretBytes, msg, algo) {
+		if (algo === 'sha1') return hmacWith(sha1Pure, 64, secretBytes, msg);
+		const s = await sodium();
+		const hashFn = algo === 'sha256'
+			? ((b) => s.crypto_hash_sha256(b))
+			: ((b) => s.crypto_hash_sha512(b));
+		return hmacWith(hashFn, algo === 'sha256' ? 64 : 128, secretBytes, msg);
+	}
+
+	/** RFC 4226 §5.3 dynamic truncation → 31-bit integer. */
+	function otpDynamicTruncate(hash) {
 		const offset = hash[hash.length - 1] & 0x0f;
-		const binary = (((hash[offset] & 0x7f) << 24)
+		return (((hash[offset] & 0x7f) << 24)
 			| ((hash[offset + 1] & 0xff) << 16)
 			| ((hash[offset + 2] & 0xff) << 8)
 			| (hash[offset + 3] & 0xff)) >>> 0;
+	}
+
+	const STEAM_ALPHABET = '23456789BCDFGHJKMNPQRTVWXY';
+
+	async function totp(secretBytes, options) {
+		const opts = options || {};
+		const steam = opts.encoding === 'steam';
+		/* Steam Guard is SHA-1 / 30 s by definition; digits:5 is display-only
+		   and must never reach the numeric path (AC-71). */
+		const algo = steam ? 'sha1' : (opts.algo || 'sha256');
+		const digits = steam ? 5 : (opts.digits === undefined ? 6 : opts.digits);
+		const period = steam ? 30 : (opts.period === undefined ? 30 : opts.period);
+		const t = opts.t === undefined ? Math.floor(Date.now() / 1000) : Math.floor(opts.t);
+		if ((algo !== 'sha1' && algo !== 'sha256' && algo !== 'sha512')
+			|| (steam ? (opts.digits !== undefined && opts.digits !== 5) : (digits !== 6 && digits !== 8))
+			|| !(period >= 15 && period <= 60)) {
+			throw otpParamsError();
+		}
+		const counter = Math.floor(t / period);
+		const hash = await otpHmac(secretBytes, otpCounterMessage(counter), algo);
+		const binary = otpDynamicTruncate(hash);
+		if (steam) {
+			let value = binary;
+			let code = '';
+			for (let i = 0; i < 5; i++) {
+				code += STEAM_ALPHABET[value % 26];
+				value = Math.floor(value / 26);
+			}
+			return { code, expiresIn: period - (t % period) };
+		}
 		const code = String(binary % Math.pow(10, digits)).padStart(digits, '0');
 		return { code, expiresIn: period - (t % period) };
+	}
+
+	/**
+	 * RFC 4226 HOTP. Options: algo (sha1|sha256|sha512), digits (6|8),
+	 * counter (safe integer >= 0). Throws totp_params_unsupported on
+	 * invalid parameters. Never mutates the counter.
+	 */
+	async function hotp(secretBytes, options) {
+		const opts = options || {};
+		const algo = opts.algo || 'sha256';
+		const digits = opts.digits === undefined ? 6 : opts.digits;
+		const counter = opts.counter === undefined ? 0 : opts.counter;
+		if ((algo !== 'sha1' && algo !== 'sha256' && algo !== 'sha512')
+			|| (digits !== 6 && digits !== 8)
+			|| !Number.isSafeInteger(counter) || counter < 0) {
+			throw otpParamsError();
+		}
+		const hash = await otpHmac(secretBytes, otpCounterMessage(counter), algo);
+		const binary = otpDynamicTruncate(hash);
+		const code = String(binary % Math.pow(10, digits)).padStart(digits, '0');
+		return { code, counter };
 	}
 
 	// ── Password generation (CSPRNG, unambiguous charset) ──────────────────
@@ -1091,6 +1137,1002 @@
 		}
 	}
 
+
+	// ── OTP payload parsing (AIM-01) ──────────────────────────────────────
+	// One implementation shared by web, companion and CLI. Pure and
+	// synchronous: no I/O, logging, network or DOM. Error messages are the
+	// stable code only (plus derived indices), never a substring of the
+	// input, so they are safe to log.
+
+	const OTP_LIMITS = Object.freeze({
+		textBytes: 16 * 1024,
+		protoBytes: 12 * 1024,
+		entries: 500,
+		secretChars: 128,
+		labelChars: 128,
+		protoDepth: 2,
+		varintBytes: 10,
+		jsonDepth: 8,
+	});
+
+	function otpError(code, detail) {
+		const e = new Error(detail === undefined ? code : code + ': ' + detail);
+		e.code = code;
+		if (detail !== undefined) e.detail = detail;
+		return e;
+	}
+
+	function otpUtf8Len(s) { return new TextEncoder().encode(String(s)).length; }
+
+	function otpWipe(bytes) { if (bytes && bytes.fill) bytes.fill(0); }
+
+	function otpDecodeUtf8(bytes) {
+		try { return new TextDecoder('utf-8', { fatal: false }).decode(bytes); } catch (e) {
+			let out = '';
+			for (let i = 0; i < bytes.length; i++) out += String.fromCharCode(bytes[i]);
+			return out;
+		}
+	}
+
+	const OTP_B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+
+	function otpBase32Encode(bytes) {
+		let out = '', bits = 0, bitCount = 0;
+		for (let i = 0; i < bytes.length; i++) {
+			bits = (bits << 8) | bytes[i];
+			bitCount += 8;
+			while (bitCount >= 5) {
+				bitCount -= 5;
+				out += OTP_B32[(bits >>> bitCount) & 31];
+			}
+		}
+		if (bitCount > 0) out += OTP_B32[(bits << (5 - bitCount)) & 31];
+		return out;
+	}
+
+	/** RFC 4648 base32 (no padding); throws otp_secret_invalid on bad input. */
+	function base32Decode(input) {
+		const s = String(input).toUpperCase().replace(/[\s-]/g, '').replace(/=+$/, '');
+		const out = [];
+		let bits = 0, value = 0;
+		for (const ch of s) {
+			const idx = OTP_B32.indexOf(ch);
+			if (idx === -1) throw otpError('otp_secret_invalid');
+			value = (value << 5) | idx;
+			bits += 5;
+			if (bits >= 8) { out.push((value >>> (bits - 8)) & 0xff); bits -= 8; }
+		}
+		return new Uint8Array(out);
+	}
+
+	/** Normalize a Base32 secret: uppercase, no padding/spaces/dashes. */
+	function otpNormalizeSecret(raw) {
+		if (typeof raw !== 'string') throw otpError('otp_secret_invalid');
+		const s = raw.toUpperCase().replace(/[\s-]/g, '').replace(/=+$/, '');
+		if (s === '' || s.length > OTP_LIMITS.secretChars) throw otpError('otp_secret_invalid');
+		for (const ch of s) if (OTP_B32.indexOf(ch) === -1) throw otpError('otp_secret_invalid');
+		const rem = s.length % 8;
+		if (rem === 1 || rem === 3 || rem === 6) throw otpError('otp_secret_invalid');
+		return s;
+	}
+
+	/** NFC, strip C0/C1 controls + bidi overrides, trim, cap at 128 chars. */
+	function otpSanitizeLabel(raw) {
+		let s = raw === undefined || raw === null ? '' : String(raw);
+		if (s.length > 4096) s = s.slice(0, 4096);
+		if (typeof s.normalize === 'function') { try { s = s.normalize('NFC'); } catch (e) { /* keep */ } }
+		const kept = [];
+		for (const ch of s) {
+			const cp = ch.codePointAt(0);
+			if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) continue;
+			if (cp >= 0x202a && cp <= 0x202e) continue;
+			if (cp >= 0x2066 && cp <= 0x2069) continue;
+			kept.push(ch);
+			if (kept.length >= OTP_LIMITS.labelChars) break;
+		}
+		return kept.join('').trim();
+	}
+
+	function otpDecodeComponent(s, plusAsSpace) {
+		if (plusAsSpace) s = s.replace(/\+/g, ' ');
+		try { return decodeURIComponent(s); } catch (e) { throw otpError('otp_uri_invalid'); }
+	}
+
+	function otpParseQuery(q) {
+		const params = Object.create(null);
+		if (!q) return params;
+		for (const pair of q.split('&')) {
+			if (pair === '') continue;
+			const eq = pair.indexOf('=');
+			const k = otpDecodeComponent(eq === -1 ? pair : pair.slice(0, eq), true);
+			const v = eq === -1 ? '' : otpDecodeComponent(pair.slice(eq + 1), true);
+			/* first occurrence wins — defined here so JS and PHP agree */
+			if (!(k in params)) params[k] = v;
+		}
+		return params;
+	}
+
+	function otpAlgoName(raw) {
+		const a = String(raw === undefined ? 'SHA1' : raw).toUpperCase().replace(/[-_\s]/g, '');
+		if (a === 'SHA1') return 'SHA1';
+		if (a === 'SHA256') return 'SHA256';
+		if (a === 'SHA512') return 'SHA512';
+		if (a === 'MD5') return 'MD5';
+		return null;
+	}
+
+	function otpSkip(reason, index) {
+		return { entries: [], skipped: [{ index: index, reason: reason }], duplicates: 0 };
+	}
+
+	function otpParseDigits(raw) {
+		if (raw === undefined || raw === '') return 6;
+		if (!/^\d+$/.test(raw)) throw otpError('otp_uri_invalid');
+		return parseInt(raw, 10);
+	}
+
+	function otpParseCounter(raw) {
+		if (raw === undefined || raw === '') return 0;
+		if (!/^\d+$/.test(raw)) return NaN;
+		const n = parseInt(raw, 10);
+		return Number.isSafeInteger(n) ? n : NaN;
+	}
+
+	/**
+	 * Parse one otpauth:// URI (Key URI Format).
+	 * @returns {{entries: Array, skipped: Array, duplicates: number}}
+	 */
+	function parseOtpAuth(uri) {
+		if (typeof uri !== 'string') throw otpError('otp_uri_invalid');
+		const text = uri.trim();
+		if (otpUtf8Len(text) > OTP_LIMITS.textBytes) throw otpError('otp_payload_too_large');
+		const m = /^otpauth:\/\/([^/?#]*)([^?#]*)(?:\?([^#]*))?/i.exec(text);
+		if (!m) {
+			if (/^[a-z][a-z0-9+.-]*:/i.test(text)) throw otpError('otp_scheme_unknown');
+			throw otpError('otp_uri_invalid');
+		}
+		const kindRaw = m[1].toLowerCase();
+		if (kindRaw !== 'totp' && kindRaw !== 'hotp' && kindRaw !== 'steam') throw otpError('otp_uri_invalid');
+		const params = otpParseQuery(m[3] || '');
+		const label = otpDecodeComponent(m[2].replace(/^\//, ''), false);
+		/* The label is always split on its first ':' (AC-01: the account is
+		   the part after it); an explicit issuer parameter only wins as the
+		   issuer VALUE. */
+		let issuer = '';
+		let account = label;
+		const labelColon = label.indexOf(':');
+		if (labelColon !== -1) { issuer = label.slice(0, labelColon); account = label.slice(labelColon + 1); }
+		if (params.issuer !== undefined) issuer = params.issuer;
+		issuer = otpSanitizeLabel(issuer);
+		account = otpSanitizeLabel(account);
+		if (params.secret === undefined) throw otpError('otp_secret_invalid');
+		const secret = otpNormalizeSecret(params.secret);
+
+		const steam = kindRaw === 'steam' || String(params.encoder || '').toLowerCase() === 'steam';
+		const kind = steam ? 'steam' : kindRaw;
+		const digitsProvided = params.digits !== undefined && params.digits !== '';
+		let digits = otpParseDigits(params.digits);
+		if (steam && !digitsProvided) digits = 5;
+		let period = params.period === undefined || params.period === ''
+			? 30
+			: (/^\d+$/.test(params.period) ? parseInt(params.period, 10) : NaN);
+		if (Number.isNaN(period)) throw otpError('otp_uri_invalid');
+		const algo = otpAlgoName(params.algorithm);
+		if (algo === null || algo === 'MD5') return otpSkip('algo_unsupported', 0);
+		if (steam) {
+			if (digits !== 5) return otpSkip('digits_unsupported', 0);
+			digits = 5;
+			period = 30;
+		} else if (digits !== 6 && digits !== 8) {
+			return otpSkip('digits_unsupported', 0);
+		}
+		if (kind !== 'hotp' && !(period >= 15 && period <= 60)) return otpSkip('period_unsupported', 0);
+		if (kind === 'hotp') {
+			const counter = otpParseCounter(params.counter);
+			if (!Number.isSafeInteger(counter) || counter < 0) return otpSkip('counter_invalid', 0);
+			return {
+				entries: [{ kind: 'hotp', secret: secret, algo: algo, digits: digits, period: 30, counter: counter, issuer: issuer, account: account }],
+				skipped: [], duplicates: 0,
+			};
+		}
+		const entry = { kind: kind, secret: secret, algo: algo, digits: digits, period: period, issuer: issuer, account: account };
+		if (steam) entry.kind = 'steam';
+		return { entries: [entry], skipped: [], duplicates: 0 };
+	}
+
+	// ── Google Authenticator migration (community-documented protobuf) ──
+
+	const OTP_B64 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
+
+	function otpB64Decode(input) {
+		const s = String(input).replace(/\s+/g, '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, '');
+		if (s === '') return new Uint8Array(0);
+		if (s.length % 4 === 1) throw otpError('otp_payload_invalid');
+		const out = [];
+		let bits = 0, value = 0;
+		for (const ch of s) {
+			const idx = OTP_B64.indexOf(ch);
+			if (idx === -1) throw otpError('otp_payload_invalid');
+			value = (value << 6) | idx;
+			bits += 6;
+			if (bits >= 8) { out.push((value >>> (bits - 8)) & 0xff); bits -= 8; }
+		}
+		return new Uint8Array(out);
+	}
+
+	function otpMakeVarintReader(bytes) {
+		let pos = 0;
+		return {
+			get pos() { return pos; },
+			remaining() { return bytes.length - pos; },
+			done() { return pos >= bytes.length; },
+			bytes(n) {
+				if (n > bytes.length - pos) throw otpError('otp_payload_invalid');
+				const chunk = bytes.subarray(pos, pos + n);
+				pos += n;
+				return chunk;
+			},
+			varint() {
+				let result = 0, shift = 0, count = 0;
+				for (;;) {
+					if (pos >= bytes.length) throw otpError('otp_payload_invalid');
+					const b = bytes[pos++];
+					count += 1;
+					if (count > OTP_LIMITS.varintBytes) throw otpError('otp_payload_invalid');
+					if (shift < 53) result += (b & 0x7f) * Math.pow(2, shift);
+					else if ((b & 0x7f) !== 0) result = Number.MAX_SAFE_INTEGER + 1;
+					shift += 7;
+					if ((b & 0x80) === 0) return result;
+				}
+			},
+		};
+	}
+
+	/** Parse one decoded MigrationPayload message. */
+	function otpParseMigrationBytes(bytes) {
+		const r = otpMakeVarintReader(bytes);
+		const raw = [];
+		let version = 0, batchSize = 0, batchIndex = 0, batchId = 0;
+		while (!r.done()) {
+			const tag = r.varint();
+			const field = Math.floor(tag / 8), wire = tag % 8;
+			if (field === 0) throw otpError('otp_payload_invalid');
+			if (wire === 0) {
+				const v = r.varint();
+				if (field === 2) version = v;
+				else if (field === 3) batchSize = v;
+				else if (field === 4) batchIndex = v;
+				else if (field === 5) batchId = v;
+			} else if (wire === 2) {
+				const len = r.varint();
+				const chunk = r.bytes(len);
+				if (field === 1) raw.push(otpParseOtpParameters(chunk));
+			} else if (wire === 1) {
+				r.bytes(8);
+			} else if (wire === 5) {
+				r.bytes(4);
+			} else {
+				throw otpError('otp_payload_invalid');
+			}
+		}
+		/* Only version 1 is understood; unknown semantics are never guessed. */
+		if (version !== 1) throw otpError('otp_format_unsupported');
+		if (batchSize > 0 && batchIndex >= batchSize) throw otpError('otp_batch_mismatch');
+		const entries = [], skipped = [];
+		for (const e of raw) {
+			if (e.skip) skipped.push({ index: entries.length + skipped.length, reason: e.skip });
+			else entries.push(e.entry);
+		}
+		if (entries.length > OTP_LIMITS.entries) throw otpError('otp_payload_too_large');
+		const result = { entries: entries, skipped: skipped, duplicates: 0 };
+		if (batchSize > 0) result.batch = { id: String(batchId), index: batchIndex, size: batchSize };
+		return result;
+	}
+
+	/** Parse one OtpParameters message → {entry} | {skip: reason}. */
+	function otpParseOtpParameters(bytes) {
+		const r = otpMakeVarintReader(bytes);
+		let secretBytes = null, name = '', issuer = '';
+		let algorithm = 0, digitsEnum = 0, typeEnum = 0, counter = 0, counterBig = false;
+		while (!r.done()) {
+			const tag = r.varint();
+			const field = Math.floor(tag / 8), wire = tag % 8;
+			if (field === 0) throw otpError('otp_payload_invalid');
+			if (wire === 0) {
+				const v = r.varint();
+				if (field === 4) algorithm = v;
+				else if (field === 5) digitsEnum = v;
+				else if (field === 6) typeEnum = v;
+				else if (field === 7) { counter = v; counterBig = !Number.isSafeInteger(v); }
+			} else if (wire === 2) {
+				const len = r.varint();
+				const chunk = r.bytes(len);
+				if (field === 1) secretBytes = chunk;
+				else if (field === 2) name = otpDecodeUtf8(chunk);
+				else if (field === 3) issuer = otpDecodeUtf8(chunk);
+			} else if (wire === 1) {
+				r.bytes(8);
+			} else if (wire === 5) {
+				r.bytes(4);
+			} else {
+				throw otpError('otp_payload_invalid');
+			}
+		}
+		if (!secretBytes || secretBytes.length === 0) return { skip: 'secret_invalid' };
+		const secret = otpBase32Encode(secretBytes);
+		if (secret.length > OTP_LIMITS.secretChars) return { skip: 'entry_oversize' };
+		const algo = algorithm === 0 || algorithm === 1 ? 'SHA1'
+			: algorithm === 2 ? 'SHA256'
+				: algorithm === 4 ? 'SHA512'
+					: algorithm === 3 ? 'MD5' : null;
+		if (algo === null || algo === 'MD5') return { skip: 'algo_unsupported' };
+		const digits = digitsEnum === 0 || digitsEnum === 1 ? 6 : digitsEnum === 2 ? 8 : null;
+		if (digits === null) return { skip: 'digits_unsupported' };
+		const iss = otpSanitizeLabel(issuer);
+		const acc = otpSanitizeLabel(name);
+		if (typeEnum === 1) {
+			if (counterBig) return { skip: 'counter_invalid' };
+			return { entry: { kind: 'hotp', secret: secret, algo: algo, digits: digits, period: 30, counter: counter, issuer: iss, account: acc } };
+		}
+		return { entry: { kind: 'totp', secret: secret, algo: algo, digits: digits, period: 30, issuer: iss, account: acc } };
+	}
+
+	/** Parse one otpauth-migration:// payload. */
+	function parseOtpMigration(text) {
+		if (typeof text !== 'string') throw otpError('otp_payload_invalid');
+		const t = text.trim();
+		if (otpUtf8Len(t) > OTP_LIMITS.textBytes) throw otpError('otp_payload_too_large');
+		const m = /^otpauth-migration:\/\/[^?#]*(?:\?([^#]*))?/i.exec(t);
+		if (!m) {
+			if (/^[a-z][a-z0-9+.-]*:/i.test(t)) throw otpError('otp_scheme_unknown');
+			throw otpError('otp_payload_invalid');
+		}
+		const params = otpParseQuery(m[1] || '');
+		if (params.data === undefined) throw otpError('otp_payload_invalid');
+		const bytes = otpB64Decode(params.data);
+		try {
+			if (bytes.length > OTP_LIMITS.protoBytes) throw otpError('otp_payload_too_large');
+			return otpParseMigrationBytes(bytes);
+		} finally {
+			otpWipe(bytes);
+		}
+	}
+
+	function otpEntryKey(e) {
+		return [e.kind, e.issuer, e.account, e.secret, e.algo, e.digits,
+			e.kind === 'hotp' ? 'c' + e.counter : 'p' + e.period].join('\u0000');
+	}
+
+	/** Merge GA multi-QR batches; rejects partial/mixed sets, dedupes. */
+	function mergeOtpMigration(payloads) {
+		if (!Array.isArray(payloads) || payloads.length === 0) throw otpError('otp_no_entries');
+		const parsed = payloads.map(function (p) {
+			const r = typeof p === 'string' ? parseOtpMigration(p) : p;
+			if (!r || !Array.isArray(r.entries)) throw otpError('otp_payload_invalid');
+			return r;
+		});
+		const batched = parsed.filter(function (r) { return !!r.batch; });
+		let ordered = parsed;
+		if (batched.length) {
+			if (batched.length !== parsed.length) throw otpError('otp_batch_mismatch');
+			const id = batched[0].batch.id, size = batched[0].batch.size;
+			const seen = Object.create(null);
+			for (const r of parsed) {
+				if (r.batch.id !== id || r.batch.size !== size) throw otpError('otp_batch_mismatch');
+				if (seen[r.batch.index]) throw otpError('otp_batch_mismatch');
+				seen[r.batch.index] = r;
+			}
+			const missing = [];
+			for (let i = 0; i < size; i++) if (!seen[i]) missing.push(i);
+			if (missing.length) throw otpError('otp_batch_incomplete', 'missing ' + missing.join(','));
+			ordered = [];
+			for (let i = 0; i < size; i++) ordered.push(seen[i]);
+		}
+		const all = [];
+		for (const r of ordered) for (const e of r.entries) all.push(e);
+		const out = [], keys = Object.create(null);
+		let duplicates = 0;
+		for (const e of all) {
+			const k = otpEntryKey(e);
+			if (keys[k]) { duplicates += 1; continue; }
+			keys[k] = true;
+			out.push(e);
+		}
+		if (out.length > OTP_LIMITS.entries) throw otpError('otp_payload_too_large');
+		if (out.length === 0) {
+			let skipped = 0;
+			for (const r of ordered) skipped += r.skipped.length;
+			if (skipped === 0) throw otpError('otp_no_entries');
+		}
+		const result = { entries: out, skipped: [], duplicates: duplicates };
+		ordered.forEach(function (r) { result.skipped = result.skipped.concat(r.skipped); });
+		if (batched.length) result.batch = { id: batched[0].batch.id, index: batched[0].batch.index, size: batched[0].batch.size };
+		return result;
+	}
+
+	// ── Third-party JSON formats (AIM-10) ─────────────────────────────────
+	//
+	// The registry lives with the parser so every client shares one shape
+	// detection. Entry shape: {id, detect(doc), parse(doc), requires,
+	// supportsEncryption}. `requires` names the KDF an encrypted export
+	// needs; this core exposes Argon2id only, so scrypt/pbkdf2 formats are
+	// detected and then refused with otp_format_unsupported (AC-76)
+	// instead of attempting a wrong KDF. Field names follow the vendors'
+	// documented export shapes (Aegis vault.md, 2FAS exchange JSON,
+	// andOTP plain backup, FreeOTP+ JSON, Bitwarden Authenticator JSON,
+	// Authy authenticator_tokens); an unverified shape is never guessed.
+
+	const OTP_JSON_MAX_BYTES = 5 * 1024 * 1024;
+
+	/** Own-property read that can never reach a polluted prototype. */
+	function otpGet(obj, key) {
+		if (!obj || typeof obj !== 'object') return undefined;
+		if (key === '__proto__' || key === 'constructor' || key === 'prototype') return undefined;
+		if (!Object.prototype.hasOwnProperty.call(obj, key)) return undefined;
+		return obj[key];
+	}
+
+	/** Reject JSON deeper than OTP_LIMITS.jsonDepth (recursion is bounded). */
+	function otpJsonDepthCheck(value) {
+		function walk(v, depth) {
+			if (depth > OTP_LIMITS.jsonDepth) throw otpError('otp_payload_invalid');
+			if (v === null || typeof v !== 'object') return;
+			if (Array.isArray(v)) {
+				for (let i = 0; i < v.length; i++) walk(v[i], depth + 1);
+				return;
+			}
+			const keys = Object.keys(v);
+			for (let i = 0; i < keys.length; i++) walk(v[keys[i]], depth + 1);
+		}
+		walk(value, 1);
+	}
+
+	/** Accept a parsed document or JSON text; text is capped at 5 MiB. */
+	function otpJsonDoc(doc) {
+		if (typeof doc === 'string') {
+			if (otpUtf8Len(doc) > OTP_JSON_MAX_BYTES) throw otpError('otp_payload_too_large');
+			const text = doc.charCodeAt(0) === 0xfeff ? doc.slice(1) : doc;
+			try { doc = JSON.parse(text); } catch (e) { throw otpError('otp_payload_invalid'); }
+		} else if (doc === null || typeof doc !== 'object') {
+			throw otpError('otp_payload_invalid');
+		}
+		otpJsonDepthCheck(doc);
+		return doc;
+	}
+
+	/** Read an optional array field, capped at OTP_LIMITS.entries rows. */
+	function otpJsonArray(obj, key) {
+		const v = otpGet(obj, key);
+		if (v === undefined || v === null) return null;
+		if (!Array.isArray(v)) throw otpError('otp_payload_invalid');
+		if (v.length > OTP_LIMITS.entries) throw otpError('otp_payload_too_large');
+		return v;
+	}
+
+	function otpJsonStr(v) {
+		if (typeof v === 'string') return v;
+		if (typeof v === 'number' && isFinite(v)) return String(v);
+		return '';
+	}
+
+	function otpJsonInt(v) {
+		if (typeof v === 'number') return Number.isSafeInteger(v) ? v : NaN;
+		if (typeof v === 'string' && /^\d+$/.test(v)) {
+			const n = parseInt(v, 10);
+			return Number.isSafeInteger(n) ? n : NaN;
+		}
+		return NaN;
+	}
+
+	/** Capability gate: the platform cannot run the format's KDF. */
+	function otpFormatGate(id, kdf) {
+		const e = otpError('otp_format_unsupported');
+		e.format = id;
+		if (kdf !== undefined) e.requires = kdf;
+		return e;
+	}
+
+	/**
+	 * One third-party row → the shared OtpEntry contract.
+	 * → entry | {skip: OtpSkipReason}. `type_unsupported` is the registry
+	 * extension for an OTP flavor with no OtpEntry kind (e.g. Aegis
+	 * Yandex), reported instead of silently dropping the row.
+	 */
+	function otpJsonEntry(f) {
+		const kind = otpJsonStr(f.type).toLowerCase() || 'totp';
+		let secret;
+		try { secret = otpNormalizeSecret(f.secret); } catch (e) { return { skip: 'secret_invalid' }; }
+		/* Algorithm first: MD5 is always reported as unsupported, whatever
+		   the row's OTP flavor is (Aegis MOTP is MD5). */
+		const algo = otpAlgoName(f.algo);
+		if (algo === null || algo === 'MD5') return { skip: 'algo_unsupported' };
+		if (kind !== 'totp' && kind !== 'hotp' && kind !== 'steam') return { skip: 'type_unsupported' };
+		let digits;
+		if (kind === 'steam') {
+			digits = f.digits === undefined || f.digits === null || f.digits === ''
+				? 5 : otpJsonInt(f.digits);
+			if (digits !== 5) return { skip: 'digits_unsupported' };
+		} else {
+			digits = f.digits === undefined || f.digits === null || f.digits === '' ? 6 : otpJsonInt(f.digits);
+			if (Number.isNaN(digits)) return { skip: 'digits_unsupported' };
+		}
+		const period = f.period === undefined || f.period === null || f.period === '' ? 30 : otpJsonInt(f.period);
+		const issuer = otpSanitizeLabel(f.issuer);
+		const account = otpSanitizeLabel(f.account);
+		if (kind === 'hotp') {
+			if (digits !== 6 && digits !== 8) return { skip: 'digits_unsupported' };
+			const counter = f.counter === undefined || f.counter === null || f.counter === '' ? 0 : otpJsonInt(f.counter);
+			if (Number.isNaN(counter) || counter < 0) return { skip: 'counter_invalid' };
+			return { kind: 'hotp', secret: secret, algo: algo, digits: digits, period: 30, counter: counter, issuer: issuer, account: account };
+		}
+		if (kind === 'steam') {
+			return { kind: 'steam', secret: secret, algo: algo, digits: 5, period: 30, issuer: issuer, account: account };
+		}
+		if (Number.isNaN(period)) return { skip: 'period_unsupported' };
+		if (digits !== 6 && digits !== 8) return { skip: 'digits_unsupported' };
+		if (!(period >= 15 && period <= 60)) return { skip: 'period_unsupported' };
+		return { kind: 'totp', secret: secret, algo: algo, digits: digits, period: period, issuer: issuer, account: account };
+	}
+
+	// ── Aegis (vault.md: version/header/db, entries[].info) ────────────────
+
+	function otpDetectAegis(doc) {
+		if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+		if (otpGet(doc, 'version') !== 1) return false;
+		const header = otpGet(doc, 'header');
+		if (!header || typeof header !== 'object') return false;
+		const db = otpGet(doc, 'db');
+		if (db && typeof db === 'object' && otpGet(db, 'entries') !== undefined) return true;
+		if (typeof db === 'string' && (otpGet(header, 'slots') !== undefined || otpGet(header, 'params') !== undefined)) return true;
+		return false;
+	}
+
+	function otpParseAegis(doc) {
+		const db = otpGet(doc, 'db');
+		if (typeof db === 'string') throw otpFormatGate('aegis', 'scrypt');
+		if (!db || typeof db !== 'object') throw otpError('otp_payload_invalid');
+		const rows = otpJsonArray(db, 'entries');
+		if (rows === null) throw otpError('otp_payload_invalid');
+		return rows.map(function (row) {
+			if (!row || typeof row !== 'object') return { skip: 'secret_invalid' };
+			const info = otpGet(row, 'info');
+			if (!info || typeof info !== 'object') return { skip: 'secret_invalid' };
+			return otpJsonEntry({
+				type: otpGet(row, 'type'),
+				secret: otpGet(info, 'secret'),
+				algo: otpGet(info, 'algo'),
+				digits: otpGet(info, 'digits'),
+				period: otpGet(info, 'period'),
+				counter: otpGet(info, 'counter'),
+				issuer: otpGet(row, 'issuer'),
+				account: otpGet(row, 'name'),
+			});
+		});
+	}
+
+	// ── 2FAS (.2fas exchange JSON: schemaVersion/services/otp) ────────────
+
+	function otpDetectTwoFas(doc) {
+		if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+		if (Array.isArray(otpGet(doc, 'services'))) return true;
+		return typeof otpGet(doc, 'servicesEncrypted') === 'string';
+	}
+
+	function otpParseTwoFas(doc) {
+		/* Encrypted backups: PBKDF2-HMAC-SHA256 + AES-256-GCM. */
+		if (typeof otpGet(doc, 'servicesEncrypted') === 'string') throw otpFormatGate('2fas', 'pbkdf2');
+		const rows = otpJsonArray(doc, 'services');
+		if (rows === null) throw otpError('otp_payload_invalid');
+		return rows.map(function (row) {
+			if (!row || typeof row !== 'object') return { skip: 'secret_invalid' };
+			const otp = otpGet(row, 'otp');
+			const info = otp && typeof otp === 'object' ? otp : {};
+			const type = otpGet(info, 'tokenType') !== undefined ? otpGet(info, 'tokenType') : otpGet(info, 'type');
+			const issuer = otpJsonStr(otpGet(info, 'issuer')) !== '' ? otpGet(info, 'issuer') : otpGet(row, 'name');
+			const account = otpGet(info, 'account') !== undefined ? otpGet(info, 'account') : otpGet(info, 'label');
+			return otpJsonEntry({
+				type: type,
+				secret: otpGet(row, 'secret'),
+				algo: otpGet(info, 'algorithm'),
+				digits: otpGet(info, 'digits'),
+				period: otpGet(info, 'period'),
+				counter: otpGet(info, 'counter'),
+				issuer: issuer,
+				account: account,
+			});
+		});
+	}
+
+	// ── andOTP (plain backup: bare array, or {accounts: []} wrapper) ───────
+
+	function otpLooksLikeAndOtpRow(row) {
+		if (!row || typeof row !== 'object' || Array.isArray(row)) return false;
+		if (otpGet(row, 'secret') === undefined) return false;
+		const type = otpJsonStr(otpGet(row, 'type')).toUpperCase();
+		if (type !== 'TOTP' && type !== 'HOTP' && type !== 'STEAM') return false;
+		return otpGet(row, 'label') !== undefined || otpGet(row, 'issuer') !== undefined;
+	}
+
+	function otpDetectAndOtp(doc) {
+		if (Array.isArray(doc)) return doc.some(otpLooksLikeAndOtpRow);
+		if (!doc || typeof doc !== 'object') return false;
+		const rows = otpGet(doc, 'accounts');
+		return Array.isArray(rows) && rows.some(otpLooksLikeAndOtpRow);
+	}
+
+	function otpParseAndOtp(doc) {
+		const rows = Array.isArray(doc) ? doc : otpJsonArray(doc, 'accounts');
+		if (rows === null) throw otpError('otp_payload_invalid');
+		if (rows.length > OTP_LIMITS.entries) throw otpError('otp_payload_too_large');
+		return rows.map(function (row) {
+			if (!row || typeof row !== 'object') return { skip: 'secret_invalid' };
+			return otpJsonEntry({
+				type: otpGet(row, 'type'),
+				secret: otpGet(row, 'secret'),
+				algo: otpGet(row, 'algorithm'),
+				digits: otpGet(row, 'digits'),
+				period: otpGet(row, 'period'),
+				counter: otpGet(row, 'counter'),
+				issuer: otpGet(row, 'issuer'),
+				account: otpGet(row, 'label'),
+			});
+		});
+	}
+
+	// ── FreeOTP+ (JSON backup: tokens[] with signed-byte secrets) ─────────
+
+	function otpDetectFreeOtp(doc) {
+		if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+		const rows = otpGet(doc, 'tokens');
+		return Array.isArray(rows) && (rows.length === 0 || (rows[0] && typeof rows[0] === 'object'));
+	}
+
+	function otpParseFreeOtp(doc) {
+		const rows = otpJsonArray(doc, 'tokens');
+		if (rows === null) throw otpError('otp_payload_invalid');
+		return rows.map(function (row) {
+			if (!row || typeof row !== 'object') return { skip: 'secret_invalid' };
+			let secret = otpGet(row, 'secret_base32');
+			if (typeof secret !== 'string' || secret === '') {
+				const list = otpGet(row, 'secret');
+				if (!Array.isArray(list) || list.length === 0) return { skip: 'secret_invalid' };
+				const bytes = new Uint8Array(list.length);
+				for (let i = 0; i < list.length; i++) {
+					const n = list[i];
+					if (!Number.isInteger(n) || n < -128 || n > 255) return { skip: 'secret_invalid' };
+					bytes[i] = n & 0xff;
+				}
+				secret = otpBase32Encode(bytes);
+			}
+			return otpJsonEntry({
+				type: otpGet(row, 'type'),
+				secret: secret,
+				algo: otpGet(row, 'algo'),
+				digits: otpGet(row, 'digits'),
+				period: otpGet(row, 'period'),
+				counter: otpGet(row, 'counter'),
+				issuer: otpGet(row, 'issuerExt') !== undefined ? otpGet(row, 'issuerExt') : otpGet(row, 'issuerInt'),
+				account: otpGet(row, 'label'),
+			});
+		});
+	}
+
+	// ── Bitwarden Authenticator (items[].login.totp) ──────────────────────
+
+	function otpDetectBitwardenAuth(doc) {
+		if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+		if (!Array.isArray(otpGet(doc, 'items'))) return false;
+		return typeof otpGet(doc, 'encrypted') === 'boolean';
+	}
+
+	function otpParseBitwardenAuth(doc) {
+		/* The Authenticator export cannot be encrypted; an encrypted
+		   Bitwarden vault export hides its KDF, so no KDF is claimed. */
+		if (otpGet(doc, 'encrypted') === true) throw otpFormatGate('bitwarden-auth');
+		const rows = otpJsonArray(doc, 'items');
+		if (rows === null) throw otpError('otp_payload_invalid');
+		const out = [];
+		for (const row of rows) {
+			if (!row || typeof row !== 'object') { out.push({ skip: 'secret_invalid' }); continue; }
+			const login = otpGet(row, 'login');
+			const totpRaw = otpGet(login, 'totp');
+			/* Items without a TOTP field are not OTP entries at all. */
+			if (typeof totpRaw !== 'string' || totpRaw.trim() === '') continue;
+			const totpText = totpRaw.trim();
+			const issuer = otpGet(row, 'name');
+			const account = otpGet(login, 'username');
+			if (/^otpauth:\/\//i.test(totpText)) {
+				let parsed;
+				try { parsed = parseOtpAuth(totpText); } catch (e) { out.push({ skip: 'secret_invalid' }); continue; }
+				if (parsed.entries.length) out.push(parsed.entries[0]);
+				else out.push({ skip: parsed.skipped.length ? parsed.skipped[0].reason : 'secret_invalid' });
+				continue;
+			}
+			if (/^steam:\/\//i.test(totpText)) {
+				out.push(otpJsonEntry({ type: 'steam', secret: totpText.slice(8), digits: 5, algo: 'SHA1', period: 30, issuer: issuer, account: account }));
+				continue;
+			}
+			out.push(otpJsonEntry({ type: 'totp', secret: totpText, algo: 'SHA1', digits: 6, period: 30, issuer: issuer, account: account }));
+		}
+		return out;
+	}
+
+	// ── Authy (authenticator_tokens: PBKDF2-HMAC-SHA1 + AES-256-CBC) ──────
+
+	function otpDetectAuthy(doc) {
+		if (!doc || typeof doc !== 'object' || Array.isArray(doc)) return false;
+		const rows = otpGet(doc, 'authenticator_tokens');
+		return Array.isArray(rows) && (rows.length === 0 || (rows[0] && typeof rows[0] === 'object'));
+	}
+
+	function otpParseAuthy(doc) {
+		const rows = otpJsonArray(doc, 'authenticator_tokens');
+		if (rows === null) throw otpError('otp_payload_invalid');
+		for (const row of rows) {
+			if (otpGet(row, 'encrypted_seed') !== undefined) throw otpFormatGate('authy', 'pbkdf2');
+		}
+		/* No encrypted seed means no verifiable token shape to import. */
+		return [];
+	}
+
+	const OTP_JSON_FORMATS = [
+		{ id: 'aegis', requires: 'scrypt', supportsEncryption: true, detect: otpDetectAegis, parse: otpParseAegis },
+		{ id: '2fas', requires: 'pbkdf2', supportsEncryption: true, detect: otpDetectTwoFas, parse: otpParseTwoFas },
+		{ id: 'authy', requires: 'pbkdf2', supportsEncryption: true, detect: otpDetectAuthy, parse: otpParseAuthy },
+		{ id: 'freeotp', requires: 'none', supportsEncryption: false, detect: otpDetectFreeOtp, parse: otpParseFreeOtp },
+		{ id: 'andotp', requires: 'none', supportsEncryption: false, detect: otpDetectAndOtp, parse: otpParseAndOtp },
+		{ id: 'bitwarden-auth', requires: 'none', supportsEncryption: false, detect: otpDetectBitwardenAuth, parse: otpParseBitwardenAuth },
+	];
+
+	/**
+	 * Describe the registered format a document matches (no parse, no
+	 * secret access): → {id, requires, supportsEncryption} | null.
+	 */
+	function detectAuthenticatorFormat(doc) {
+		doc = otpJsonDoc(doc);
+		for (const r of OTP_JSON_FORMATS) {
+			if (r.detect(doc)) return { id: r.id, requires: r.requires, supportsEncryption: r.supportsEncryption };
+		}
+		return null;
+	}
+
+	/**
+	 * Parse a third-party authenticator export (AIM-10).
+	 * doc: parsed JSON value or JSON text (≤ 5 MiB, depth ≤ 8).
+	 * format: optional registry id; omitted = shape detection.
+	 */
+	function parseAuthenticatorJson(doc, format) {
+		doc = otpJsonDoc(doc);
+		const fmt = format === undefined || format === null ? null : String(format);
+		let reg = null;
+		for (const r of OTP_JSON_FORMATS) {
+			if (fmt === null) { if (r.detect(doc)) { reg = r; break; } }
+			else if (r.id === fmt) { reg = r; break; }
+		}
+		if (!reg) throw otpError('otp_format_unsupported');
+		const raw = reg.parse(doc);
+		if (!Array.isArray(raw)) throw otpError('otp_payload_invalid');
+		if (raw.length > OTP_LIMITS.entries) throw otpError('otp_payload_too_large');
+		const entries = [], skipped = [];
+		raw.forEach(function (e, i) {
+			if (e && e.skip) skipped.push({ index: i, reason: e.skip });
+			else entries.push(e);
+		});
+		if (entries.length > OTP_LIMITS.entries) throw otpError('otp_payload_too_large');
+		if (entries.length === 0 && skipped.length === 0) throw otpError('otp_no_entries');
+		return { entries: entries, skipped: skipped, duplicates: 0 };
+	}
+
+	// ── AIM-17 otpauth URI builder ─────────────────────────────────────────
+
+	/** RFC 3986 percent-encoding (encodeURIComponent plus !'()*). */
+	function otpUriEncode(s) {
+		return encodeURIComponent(String(s)).replace(/[!'()*]/g, function (c) {
+			return '%' + c.charCodeAt(0).toString(16).toUpperCase();
+		});
+	}
+
+	/**
+	 * Build the canonical otpauth:// URI for one OtpEntry (AIM-17):
+	 *   otpauth://totp/<issuer>:<account>?secret=<b32>&issuer=<issuer>
+	 *     &algorithm=<SHA1|SHA256|SHA512>&digits=<6|8>&period=<n>
+	 * HOTP uses the hotp scheme + counter=<n>; Steam keeps digits=5 and
+	 * adds encoder=steam. An empty issuer is omitted from label and query.
+	 * parseOtpAuth(otpauthUri(entry)) returns the same entry for labels
+	 * whose issuer has no ':' (AC-77 fields always round-trip).
+	 */
+	function otpauthUri(entry) {
+		if (!entry || typeof entry !== 'object') throw otpError('otp_uri_invalid');
+		const kind = entry.kind === undefined ? 'totp' : String(entry.kind).toLowerCase();
+		if (kind !== 'totp' && kind !== 'hotp' && kind !== 'steam') throw otpError('otp_uri_invalid');
+		const secret = otpNormalizeSecret(entry.secret);
+		const algo = otpAlgoName(entry.algo);
+		if (algo === null || algo === 'MD5') throw otpError('otp_uri_invalid');
+		const issuer = otpSanitizeLabel(entry.issuer);
+		const account = otpSanitizeLabel(entry.account);
+		let label;
+		if (issuer !== '') label = otpUriEncode(issuer) + ':' + otpUriEncode(account);
+		else label = (account.indexOf(':') === -1 ? '' : ':') + otpUriEncode(account);
+		let query = 'secret=' + otpUriEncode(secret);
+		if (issuer !== '') query += '&issuer=' + otpUriEncode(issuer);
+		query += '&algorithm=' + otpUriEncode(algo);
+		if (kind === 'hotp') {
+			const digits = entry.digits === undefined ? 6 : otpJsonInt(entry.digits);
+			if (digits !== 6 && digits !== 8) throw otpError('otp_uri_invalid');
+			const counter = entry.counter === undefined ? 0 : otpJsonInt(entry.counter);
+			if (Number.isNaN(counter) || counter < 0) throw otpError('otp_uri_invalid');
+			return 'otpauth://hotp/' + label + '?' + query + '&digits=' + digits + '&counter=' + counter;
+		}
+		if (kind === 'steam') {
+			if (entry.digits !== undefined && otpJsonInt(entry.digits) !== 5) throw otpError('otp_uri_invalid');
+			return 'otpauth://totp/' + label + '?' + query + '&digits=5&period=30&encoder=steam';
+		}
+		const digits = entry.digits === undefined ? 6 : otpJsonInt(entry.digits);
+		if (digits !== 6 && digits !== 8) throw otpError('otp_uri_invalid');
+		const period = entry.period === undefined ? 30 : otpJsonInt(entry.period);
+		if (Number.isNaN(period) || period < 15 || period > 60) throw otpError('otp_uri_invalid');
+		return 'otpauth://totp/' + label + '?' + query + '&digits=' + digits + '&period=' + period;
+	}
+
+	// ── AIM-12 keyed dedupe index ──────────────────────────────────────────
+
+	const SHA256_K = [
+		0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+		0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+		0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+		0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+		0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+		0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+		0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+		0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
+	];
+
+	/**
+	 * Pure-JS SHA-256 (FIPS 180-4). libsodium has SHA-256 but only behind
+	 * the async sodium() gate; the keyed dedupe index is synchronous and
+	 * pure, so it uses hmacWith() with this hash instead.
+	 */
+	function sha256Pure(message) {
+		const ml = message.length;
+		const bitLenHi = Math.floor(ml / 0x20000000);
+		const bitLenLo = (ml << 3) >>> 0;
+		const withPad = ml + 1;
+		const padLen = (56 - (withPad % 64) + 64) % 64;
+		const total = withPad + padLen + 8;
+		const msg = new Uint8Array(total);
+		msg.set(message);
+		msg[ml] = 0x80;
+		const dv = new DataView(msg.buffer);
+		dv.setUint32(total - 8, bitLenHi >>> 0);
+		dv.setUint32(total - 4, bitLenLo);
+
+		let h0 = 0x6a09e667, h1 = 0xbb67ae85, h2 = 0x3c6ef372, h3 = 0xa54ff53a;
+		let h4 = 0x510e527f, h5 = 0x9b05688c, h6 = 0x1f83d9ab, h7 = 0x5be0cd19;
+		const w = new Uint32Array(64);
+		const rotr = (x, n) => ((x >>> n) | (x << (32 - n))) >>> 0;
+
+		for (let off = 0; off < total; off += 64) {
+			for (let t = 0; t < 16; t++) w[t] = dv.getUint32(off + t * 4);
+			for (let t = 16; t < 64; t++) {
+				const s0 = (rotr(w[t - 15], 7) ^ rotr(w[t - 15], 18) ^ (w[t - 15] >>> 3)) >>> 0;
+				const s1 = (rotr(w[t - 2], 17) ^ rotr(w[t - 2], 19) ^ (w[t - 2] >>> 10)) >>> 0;
+				w[t] = (w[t - 16] + s0 + w[t - 7] + s1) >>> 0;
+			}
+			let a = h0, b = h1, c = h2, d = h3, e = h4, f = h5, g = h6, h = h7;
+			for (let t = 0; t < 64; t++) {
+				const S1 = (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) >>> 0;
+				const ch = ((e & f) ^ (~e & g)) >>> 0;
+				const t1 = (h + S1 + ch + SHA256_K[t] + w[t]) >>> 0;
+				const S0 = (rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) >>> 0;
+				const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+				const t2 = (S0 + maj) >>> 0;
+				h = g; g = f; f = e; e = (d + t1) >>> 0;
+				d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+			}
+			h0 = (h0 + a) >>> 0; h1 = (h1 + b) >>> 0; h2 = (h2 + c) >>> 0; h3 = (h3 + d) >>> 0;
+			h4 = (h4 + e) >>> 0; h5 = (h5 + f) >>> 0; h6 = (h6 + g) >>> 0; h7 = (h7 + h) >>> 0;
+		}
+		const out = new Uint8Array(32);
+		const odv = new DataView(out.buffer);
+		odv.setUint32(0, h0); odv.setUint32(4, h1); odv.setUint32(8, h2); odv.setUint32(12, h3);
+		odv.setUint32(16, h4); odv.setUint32(20, h5); odv.setUint32(24, h6); odv.setUint32(28, h7);
+		return out;
+	}
+
+	function otpToHexLower(bytes) {
+		let out = '';
+		for (let i = 0; i < bytes.length; i++) out += (bytes[i] < 16 ? '0' : '') + bytes[i].toString(16);
+		return out;
+	}
+
+	/** Canonical dedupe string: secret|algo|digits|period (counter for HOTP). */
+	function otpDedupeCanonical(entry) {
+		if (!entry || typeof entry !== 'object') throw otpError('otp_payload_invalid');
+		const secret = otpNormalizeSecret(entry.secret);
+		const algo = otpAlgoName(entry.algo);
+		if (algo === null || algo === 'MD5') throw otpError('otp_payload_invalid');
+		const digits = otpJsonInt(entry.digits);
+		if (Number.isNaN(digits)) throw otpError('otp_payload_invalid');
+		const kind = entry.kind === undefined ? 'totp' : String(entry.kind).toLowerCase();
+		if (kind === 'hotp') {
+			const counter = otpJsonInt(entry.counter);
+			if (Number.isNaN(counter) || counter < 0) throw otpError('otp_payload_invalid');
+			return secret + '|' + algo + '|' + digits + '|' + counter;
+		}
+		const period = entry.period === undefined ? 30 : otpJsonInt(entry.period);
+		if (Number.isNaN(period)) throw otpError('otp_payload_invalid');
+		return secret + '|' + algo + '|' + digits + '|' + period;
+	}
+
+	/**
+	 * AIM-12: lowercase hex HMAC-SHA256(sessionKey, canonical entry
+	 * string). Keyed so the index never holds a bare secret hash.
+	 */
+	function otpDedupeKey(entry, sessionKeyBytes) {
+		if (!(sessionKeyBytes instanceof Uint8Array) || sessionKeyBytes.length === 0) {
+			throw otpError('otp_dedupe_key_invalid');
+		}
+		const mac = hmacWith(sha256Pure, 64, sessionKeyBytes, utf8(otpDedupeCanonical(entry)));
+		return otpToHexLower(mac);
+	}
+
+	/**
+	 * AIM-12: {dedupeKeyHex: {titles: [existing item titles]}} for a set of
+	 * vault entries. Only keyed hashes and titles are stored, never a
+	 * secret; the map is wiped with the session key on lock.
+	 */
+	function buildOtpDedupeIndex(entries, sessionKeyBytes) {
+		if (!Array.isArray(entries)) throw otpError('otp_payload_invalid');
+		const index = {};
+		for (const e of entries) {
+			const key = otpDedupeKey(e, sessionKeyBytes);
+			const title = otpSanitizeLabel(e.issuer
+				? (e.account ? e.issuer + ' (' + e.account + ')' : e.issuer)
+				: e.account) || 'Authenticator';
+			if (!Object.prototype.hasOwnProperty.call(index, key)) index[key] = { titles: [] };
+			if (index[key].titles.indexOf(title) === -1) index[key].titles.push(title);
+		}
+		return index;
+	}
+
+	// ── AIM-11 HOTP counter merge ──────────────────────────────────────────
+
+	/**
+	 * Merge a local and a remote HOTP counter after a sync conflict:
+	 * the maximum wins (never loses a code), both values are reported so
+	 * the UI can show the conflict notice. Negative or non-safe integers
+	 * are rejected with hotp_counter_invalid.
+	 */
+	function mergeHotpCounter(local, remote) {
+		if (!Number.isSafeInteger(local) || local < 0 || !Number.isSafeInteger(remote) || remote < 0) {
+			throw otpError('hotp_counter_invalid');
+		}
+		return { counter: Math.max(local, remote), conflict: local !== remote, values: [local, remote] };
+	}
+
+	// ── AIM-14 backup codes ────────────────────────────────────────────────
+
+	/**
+	 * Parse pasted backup codes: one per line, trimmed, deduped,
+	 * case preserved (codes are case-sensitive), 4–20 alphanumeric
+	 * characters each. Blank lines are ignored; every other bad line is
+	 * returned in `invalid` so nothing is silently dropped.
+	 */
+	function parseBackupCodes(text) {
+		if (typeof text !== 'string') throw otpError('otp_payload_invalid');
+		const codes = [], invalid = [], seen = Object.create(null);
+		const lines = text.split(/\r\n|\r|\n/);
+		for (const line of lines) {
+			const t = line.trim();
+			if (t === '') continue;
+			if (!/^[A-Za-z0-9]{4,20}$/.test(t)) { invalid.push(t); continue; }
+			if (seen[t]) continue;
+			seen[t] = true;
+			codes.push(t);
+		}
+		return { codes: codes, invalid: invalid };
+	}
+
 	// ── exports ────────────────────────────────────────────────────────────
 
 	const api = {
@@ -1115,7 +2157,11 @@
 		exportManifestCanonical, signExportManifest, verifyExportManifest,
 		toB64Url: async (bytes) => { const s = await sodium(); return toB64UrlSync(s, bytes); },
 		fromB64Url: async (str) => { const s = await sodium(); return fromB64UrlSync(s, str); },
-		totp, totpDefault,
+		totp, hotp, totpDefault, STEAM_ALPHABET,
+		parseOtpAuth, parseOtpMigration, mergeOtpMigration, parseAuthenticatorJson,
+		detectAuthenticatorFormat, otpauthUri,
+		otpDedupeKey, buildOtpDedupeIndex, mergeHotpCounter, parseBackupCodes,
+		base32Decode, otpNormalizeSecret, otpSanitizeLabel, OTP_LIMITS,
 		PASSWORD_CHARSET, generatePassword, generatePin, pickWord,
 	};
 

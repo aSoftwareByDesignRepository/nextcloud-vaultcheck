@@ -39,6 +39,16 @@ class DmsNotificationService
 	 * sent-list in the DMS row and are not churn-guarded here.
 	 */
 	private const CHURN_WINDOW = 86400;
+	/**
+	 * Per-pair dedupe is keyed on the trustee the attacker chooses, so it
+	 * bounds repeat mail to ONE victim but not victim rotation (MOMOS
+	 * 2026-12-21: add/remove 20 trustees, repeat with the next 20). This
+	 * attacker-uncontrolled dimension caps owner-triggered trustee mail per
+	 * day across all victims.
+	 */
+	public const OWNER_DAILY_MAIL_CAP = 20;
+	/** Churn keys older than this are dead weight; swept by RetentionPurgeJob. */
+	public const CHURN_KEY_RETENTION_SECONDS = 172800;
 
 	public function __construct(
 		private readonly INotificationManager $notifications,
@@ -77,7 +87,7 @@ class DmsNotificationService
 	/** Anti-takeover: trustee learns they were newly named. */
 	public function trusteeAdded(string $trustee, string $owner): void
 	{
-		if ($this->churnGuard('ta_' . sha1($owner . '/' . $trustee))) {
+		if ($this->churnGuard('ta_' . sha1($owner . '/' . $trustee), $owner)) {
 			return;
 		}
 		$this->send($trustee, 'dms_trustee_added', ['owner' => $this->name($owner)], 'trustee_added');
@@ -86,7 +96,7 @@ class DmsNotificationService
 	/** Anti-takeover: trustee learns the package was revoked/account lost. */
 	public function trusteeRemoved(string $trustee, string $owner): void
 	{
-		if ($this->churnGuard('tr_' . sha1($owner . '/' . $trustee))) {
+		if ($this->churnGuard('tr_' . sha1($owner . '/' . $trustee), $owner)) {
 			return;
 		}
 		$this->send($trustee, 'dms_trustee_removed', ['owner' => $this->name($owner)], 'trustee_removed');
@@ -95,7 +105,7 @@ class DmsNotificationService
 	/** Anti-takeover: trustees learn the owner shortened the interval. */
 	public function trusteeConfigChanged(string $trustee, string $owner): void
 	{
-		if ($this->churnGuard('cc_' . sha1($owner . '/' . $trustee))) {
+		if ($this->churnGuard('cc_' . sha1($owner . '/' . $trustee), $owner)) {
 			return;
 		}
 		$this->send($trustee, 'dms_config_changed', ['owner' => $this->name($owner)], 'config_changed');
@@ -104,7 +114,7 @@ class DmsNotificationService
 	/** CK rotated under a scoped collection — owner must re-seal. */
 	public function rekeyRequired(string $owner): void
 	{
-		if ($this->churnGuard('rk_' . sha1($owner))) {
+		if ($this->churnGuard('rk_' . sha1($owner), $owner)) {
 			return;
 		}
 		$this->send($owner, 'dms_rekey', [], 'rekey');
@@ -119,18 +129,57 @@ class DmsNotificationService
 	// ── plumbing ────────────────────────────────────────────────────────
 
 	/**
-	 * True when this key already fired within CHURN_WINDOW. Stamps BEFORE
-	 * the send attempt: a failing mailer must not unlock a retry flood.
+	 * True when this key already fired within CHURN_WINDOW or the owner's
+	 * daily ceiling is spent. Stamps BEFORE the send attempt: a failing
+	 * mailer must not unlock a retry flood.
 	 */
-	private function churnGuard(string $key): bool
+	private function churnGuard(string $key, string $owner): bool
 	{
 		$now = time();
-		$last = (int)$this->config->getAppValue(self::APP, 'vc_ntfy_' . $key, '0');
+		$stored = 'vc_ntfy_' . $key;
+		$last = (int)$this->config->getAppValue(self::APP, $stored, '0');
 		if ($now - $last < self::CHURN_WINDOW) {
 			return true;
 		}
-		$this->config->setAppValue(self::APP, 'vc_ntfy_' . $key, (string)$now);
+		// The per-pair key above is keyed on the victim, a dimension the
+		// attacker chooses. The daily owner budget is not: rotating victims
+		// cannot buy more mail than this per day.
+		$budgetKey = 'vc_ntfy_cap_' . sha1($owner) . '_' . gmdate('Ymd', $now);
+		$spent = (int)$this->config->getAppValue(self::APP, $budgetKey, '0');
+		if ($spent >= self::OWNER_DAILY_MAIL_CAP) {
+			return true;
+		}
+		$this->config->setAppValue(self::APP, $budgetKey, (string)($spent + 1));
+		$this->config->setAppValue(self::APP, $stored, (string)$now);
 		return false;
+	}
+
+	/**
+	 * Delete churn/budget keys past their retention window (daily job leg).
+	 * Every mailed (kind, owner, trustee) pair otherwise leaves a permanent
+	 * appconfig row; the budget keys add one per owner per active day.
+	 */
+	public function purgeChurnState(int $keepSeconds = self::CHURN_KEY_RETENTION_SECONDS): int
+	{
+		$cutoff = time() - $keepSeconds;
+		$deleted = 0;
+		foreach ($this->config->getAppKeys(self::APP) as $key) {
+			if (!str_starts_with($key, 'vc_ntfy_')) {
+				continue;
+			}
+			$value = (string)$this->config->getAppValue(self::APP, $key, '');
+			if (str_starts_with($key, 'vc_ntfy_cap_')) {
+				$dt = \DateTimeImmutable::createFromFormat('!Ymd', substr($key, -8), new \DateTimeZone('UTC'));
+				$expired = $dt !== false && $dt->getTimestamp() < $cutoff;
+			} else {
+				$expired = ctype_digit($value) && (int)$value < $cutoff;
+			}
+			if ($expired) {
+				$this->config->deleteAppValue(self::APP, $key);
+				$deleted++;
+			}
+		}
+		return $deleted;
 	}
 
 	private function name(string $uid): string

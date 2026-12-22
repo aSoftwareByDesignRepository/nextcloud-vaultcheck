@@ -41,6 +41,17 @@ class ClaimService
 	public const POW_MAX_BITS = 20;
 	public const SUBMIT_MAX_ATTEMPTS = 10;
 	public const MAX_CLAIM_CIPHER_BYTES = 2097168;
+	/**
+	 * Pass-gate guessing bound (MOMOS 2026-12-21). The only active limit was
+	 * the per-IP anon rate limit; rotating source addresses reset it and the
+	 * declared NC bruteforce protection never registered an attempt because
+	 * the 401 responses were not marked throttled. Failures are counted per
+	 * CLAIM (an attacker-uncontrolled row) and arm an exponential lock.
+	 */
+	public const PASS_FREE_ATTEMPTS = 3;
+	public const PASS_BACKOFF_BASE_SECONDS = 30;
+	public const PASS_BACKOFF_MAX_SECONDS = 3600;
+	private const PASS_GUARD_TTL = 86400;
 
 	public function __construct(
 		private readonly ClaimMapper $claims,
@@ -574,9 +585,43 @@ class ClaimService
 		if ($expected === null) {
 			return;
 		}
+		$this->assertPassBackoff($row);
 		if ($passHash === null || !hash_equals($expected, $passHash)) {
+			$this->notePassFailure($row);
 			throw new VaultException('claim_pass_required', 'A passphrase is required for this claim link', 401);
 		}
+	}
+
+	/**
+	 * Per-claim lock armed by repeated pass failures. Keyed on the stored
+	 * claim hash (the attacker already knows the link; the row is not
+	 * something they can mint or clear), never on the source address.
+	 */
+	private function assertPassBackoff(ClaimEntity $row): void
+	{
+		$until = (int)$this->cache->get($this->passGuardKey($row));
+		if ($until > time()) {
+			throw new VaultException('rate_limited', 'Too many passphrase attempts. Try again later.', 429);
+		}
+	}
+
+	private function notePassFailure(ClaimEntity $row): void
+	{
+		$attempts = (int)$row->getSubmitAttempts() + 1;
+		$this->claims->bumpAttempts((int)$row->getId(), self::now());
+		if ($attempts <= self::PASS_FREE_ATTEMPTS) {
+			return;
+		}
+		$delay = min(
+			self::PASS_BACKOFF_MAX_SECONDS,
+			self::PASS_BACKOFF_BASE_SECONDS * (2 ** ($attempts - self::PASS_FREE_ATTEMPTS - 1)),
+		);
+		$this->cache->set($this->passGuardKey($row), (string)(time() + $delay), self::PASS_GUARD_TTL);
+	}
+
+	private function passGuardKey(ClaimEntity $row): string
+	{
+		return 'vc_claim_pass_' . $row->getClaimHash();
 	}
 
 	/** Per-IP public-surface throttle (F17; cache-backed, 30/min). */

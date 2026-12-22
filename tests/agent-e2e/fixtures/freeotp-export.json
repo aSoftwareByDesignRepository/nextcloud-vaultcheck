@@ -1,0 +1,22 @@
+{
+  "tokens": [
+    {
+      "issuer": "FreeOTP",
+      "label": "grace@example.com",
+      "secret": "MZXW6YTBOI======",
+      "algorithm": "SHA1",
+      "digits": 6,
+      "period": 30,
+      "type": "TOTP"
+    },
+    {
+      "issuer": "FreeOTP HOTP",
+      "label": "heidi@example.com",
+      "secret": "MZXW6YTBOI",
+      "algorithm": "SHA1",
+      "digits": 6,
+      "counter": 4,
+      "type": "HOTP"
+    }
+  ]
+}

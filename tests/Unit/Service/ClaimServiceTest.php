@@ -38,6 +38,8 @@ final class ClaimServiceTest extends TestCase
 	private bool $landedOk = true;
 	/** @var array<int,ClaimEntity> rows by claim hash */
 	private array $rows = [];
+	/** @var array<string,mixed> distributed-cache stand-in */
+	private array $cacheStore = [];
 
 	protected function setUp(): void
 	{
@@ -81,7 +83,22 @@ final class ClaimServiceTest extends TestCase
 			static fn (callable $fn): mixed => $fn());
 		$this->items->method('countActiveByUid')->willReturn(0);
 		$this->vaultKeys->method('getVault')->willReturn(null);
-		$this->cache->method('get')->willReturn(0);
+		$this->claims->method('bumpAttempts')->willReturnCallback(
+			function (int $id): int {
+				foreach ($this->rows as $r) {
+					if ((int)$r->getId() === $id) {
+						$r->setSubmitAttempts((int)$r->getSubmitAttempts() + 1);
+					}
+				}
+				return 1;
+			});
+		$this->cache->method('get')->willReturnCallback(
+			fn (string $key): mixed => $this->cacheStore[$key] ?? null);
+		$this->cache->method('set')->willReturnCallback(
+			function (string $key, mixed $value, int $ttl = 0): bool {
+				$this->cacheStore[$key] = $value;
+				return true;
+			});
 
 		$this->svc = new ClaimService(
 			$this->claims, $this->items, $this->collections,
@@ -393,6 +410,24 @@ final class ClaimServiceTest extends TestCase
 			fn () => $this->svc->fetchClaim(self::CLAIM_ID, hash('sha256', 'wrong'), null));
 		$out = $this->svc->fetchClaim(self::CLAIM_ID, hash('sha256', 'pw'), null);
 		$this->assertSame('send', $out['mode']);
+	}
+
+	/**
+	 * MOMOS 2026-12-21: the pass gate's only bound was the per-IP anon rate
+	 * limit; rotating source addresses reset it. Failures must arm a lock on
+	 * the CLAIM itself, so a fresh IP cannot buy another guess.
+	 */
+	public function testPassGateBackoffBindsPerClaimNotPerIp(): void
+	{
+		$this->storeClaim(['claim_pass_hash' => hash('sha256', 'right')]);
+		for ($i = 1; $i <= ClaimService::PASS_FREE_ATTEMPTS + 1; $i++) {
+			$this->assertVaultError('claim_pass_required', 401,
+				fn () => $this->svc->fetchClaim(self::CLAIM_ID, hash('sha256', 'wrong'), '10.0.0.' . $i));
+		}
+		// The correct passphrase from a brand-new address is refused while the
+		// per-claim lock is armed: guessing cost is bound to the claim, not IP.
+		$this->assertVaultError('rate_limited', 429,
+			fn () => $this->svc->fetchClaim(self::CLAIM_ID, hash('sha256', 'right'), '10.0.0.99'));
 	}
 
 	public function testFetchUnknownIdIs404(): void

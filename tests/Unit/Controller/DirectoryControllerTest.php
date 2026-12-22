@@ -98,6 +98,28 @@ final class DirectoryControllerTest extends TestCase
 		$this->assertSame('not_found', $res->getData()['error']);
 	}
 
+	/**
+	 * MOMOS 2026-12-21: full-match-only restricts user search to exact
+	 * matches, but the group roster endpoint would hand out every member
+	 * anyway. It must honor that restriction too.
+	 */
+	public function testGroupMembersDeniedToNonMemberWhenFullMatchRestricted(): void
+	{
+		$caller = $this->createMock(IUser::class);
+		$this->userSession->method('getUser')->willReturn($caller);
+		$group = $this->createMock(IGroup::class);
+		$group->method('inGroup')->with($caller)->willReturn(false);
+		$this->groupManager->method('get')->with('staff')->willReturn($group);
+
+		$res = $this->controller(
+			['shareapi_restrict_user_enumeration_full_match' => true],
+			'x',
+		)->groupMembers('staff');
+
+		$this->assertSame(404, $res->getStatus());
+		$this->assertSame('not_found', $res->getData()['error']);
+	}
+
 	public function testGroupMembersAllowedForMember(): void
 	{
 		$caller = $this->createMock(IUser::class);

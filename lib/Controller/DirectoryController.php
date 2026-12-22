@@ -166,9 +166,12 @@ class DirectoryController extends Controller
 			return new JSONResponse(['error' => 'not_found'], 404);
 		}
 		// Uniform 404 when the caller may not enumerate foreign groups —
-		// never distinguish "no such group" from "not your group".
+		// never distinguish "no such group" from "not your group". Both
+		// enumeration restrictions apply: full-match-only is still an
+		// enumeration restriction, and the member roster would bypass it
+		// entirely (MOMOS 2026-12-21).
 		$caller = $this->callerUser();
-		if ($this->enumerationRestrictToGroup()
+		if (($this->enumerationRestrictToGroup() || $this->enumerationFullMatch())
 			&& ($caller === null || !$group->inGroup($caller))) {
 			return new JSONResponse(['error' => 'not_found'], 404);
 		}

@@ -1,0 +1,33 @@
+{
+  "services": [
+    {
+      "name": "2FAS Site",
+      "secret": "MFRGGZDFMZTWQ2LK",
+      "updatedAt": 1700000000000,
+      "otp": {
+        "token": "MFRGGZDFMZTWQ2LK",
+        "account": "carol@example.com",
+        "issuer": "2FAS Issuer",
+        "digits": 8,
+        "period": 60,
+        "algorithm": "SHA256",
+        "type": "TOTP"
+      }
+    },
+    {
+      "name": "2FAS Counter",
+      "secret": "NBSWY3DPEB3W64TMMQ",
+      "updatedAt": 1700000000000,
+      "otp": {
+        "account": "dave@example.com",
+        "issuer": "2FAS Counter",
+        "digits": 6,
+        "algorithm": "SHA1",
+        "type": "HOTP",
+        "counter": 7
+      }
+    }
+  ],
+  "groups": [],
+  "schemaVersion": 4
+}

@@ -206,6 +206,7 @@ class Application extends App implements IBootstrap
 				$c->get(CollectionService::class),
 				new ClaimMapper($db),
 				$c->get(AgentService::class),
+				$c->get(DmsNotificationService::class),
 				$c->get(LoggerInterface::class),
 				new HandoverMapper($db),
 			);
@@ -232,6 +233,7 @@ class Application extends App implements IBootstrap
 				$c->get(VaultKeyService::class),
 				$c->get(ICacheFactory::class)->createDistributed(self::APP_ID),
 				$c->get(LicenseService::class),
+				$c->get(IUserManager::class),
 			);
 		});
 		$context->registerService(ExportService::class, function ($c): ExportService {

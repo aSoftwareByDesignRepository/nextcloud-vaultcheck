@@ -54,7 +54,9 @@ async function api(method, p, body, auth) {
 }
 function run(cmd, args, opts = {}) {
 	return new Promise((res) => {
-		const p = execFile(cmd, args, { env: { ...process.env, ...opts.env }, timeout: 30000 },
+		// 503-item bulk uploads run ~24 s per 100 items on the docker dev
+		// instance; 30 s killed the import mid-upload (126 of 503 landed).
+		const p = execFile(cmd, args, { env: { ...process.env, ...opts.env }, timeout: 180000 },
 			(e, so, se) => res({ code: e ? e.code ?? 1 : 0, stdout: so, stderr: se }));
 		if (opts.stdin) { p.stdin.write(opts.stdin); p.stdin.end(); }
 	});

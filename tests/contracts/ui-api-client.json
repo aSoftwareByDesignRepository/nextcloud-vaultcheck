@@ -156,6 +156,36 @@
       "mobileReason": "pairing is owner-side on web; companion holds no agent mint surface"
     },
     {
+      "id": "agent-manager-listing",
+      "param": "collection_id+owner",
+      "description": "GET /api/v1/agents returns the caller's own grants plus collection-scoped grants for collections the caller actively manages, each with collection_id, owner_uid and owner_display_name so the dialog can name the owner and offer revoke; revocation is authorized for the issuer or a manager of that collection (others get the uniform 404).",
+      "errorCodes": [
+        "not_found"
+      ],
+      "server": [
+        {
+          "file": "lib/Service/AgentService.php",
+          "needles": [
+            "findForCollections",
+            "owner_uid",
+            "managedCollectionIds",
+            "revocableAgent"
+          ]
+        }
+      ],
+      "web": [
+        {
+          "file": "js/vaultcheck-main.js",
+          "needles": [
+            "owner_display_name",
+            "Granted by %s"
+          ]
+        }
+      ],
+      "mobile": null,
+      "mobileReason": "agent grants are managed on web; companion holds no grant surface"
+    },
+    {
       "id": "dms-config-schedule",
       "param": "checkin_days+warn_days+veto_window_days",
       "description": "PUT /api/v1/dms accepts the check-in interval (int 7-365), the warn-days list (ints 1..checkin_days, CSV or array) and the post-miss veto window (int >=0). Invalid values return 422 validation_failed. The schedule form in the handover dialog collects all three.",

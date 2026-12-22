@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## Unreleased
+
+### Added
+
+- Authenticator import: paste `otpauth` links, Google Authenticator QR batches or third-party exports in the web app, scan QR codes in the companion, or import from the command line. Plain exports from Aegis, 2FAS, andOTP, FreeOTP and Bitwarden Authenticator are recognised; encrypted exports are refused with a pointer to re-export unencrypted.
+- HOTP and Steam Guard one-time codes. The HOTP counter only moves when you explicitly generate the next code, and conflicting counters merge to the higher value with a visible notice.
+- OTP parity across web and companion: metadata badge and parameter display, per-item `otpauth` URI reveal behind re-authentication, backup codes stored as linked notes, clock-skew setting, next-code preview, issuer avatars, pinning and list sorting.
+- Duplicate detection against your vault when importing, with a per-row override and a duplicate count in the health report.
+- Undo for the last import in the web app and the companion.
+- Claim-link QR display. The QR is drawn in your browser because the part of the link that unlocks the secret never goes to the server; the link stays available as text.
+
+### Fixed
+
+- Editing an item no longer rewrites its one-time-code parameters to SHA-256/6/30. Imported SHA-1, 8-digit, 60-second and Steam entries keep working after an edit.
+
 ## 1.5.2 - 2026-12-20
 
 ### Fixed

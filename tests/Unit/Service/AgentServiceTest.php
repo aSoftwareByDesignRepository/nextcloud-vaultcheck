@@ -16,6 +16,7 @@ use OCA\VaultCheck\Service\AuditService;
 use OCA\VaultCheck\Service\CollectionService;
 use OCA\VaultCheck\Service\VaultKeyService;
 use OCP\ICache;
+use OCP\IUserManager;
 use PHPUnit\Framework\MockObject\MockObject;
 use PHPUnit\Framework\TestCase;
 
@@ -90,6 +91,7 @@ final class AgentServiceTest extends TestCase
 		$this->svc = new AgentService(
 			$this->agents, $this->agentItems, $this->items,
 			$this->collections, $this->audit, $this->vaultKeys, $this->cache,
+			null, $this->createMock(IUserManager::class),
 		);
 	}
 
@@ -199,6 +201,10 @@ final class AgentServiceTest extends TestCase
 			? $overrides['revoked_at']
 			: null);
 		$row->setIdemKey($overrides['idem_key'] ?? null);
+		$scopeArr = json_decode($row->getScopeJson(), true) ?: [];
+		$row->setCollectionId(
+			($scopeArr['scope'] ?? '') === 'collection' ? (int)($scopeArr['collection_id'] ?? 0) : null,
+		);
 		$row->setCreatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
 		$row->setUpdatedAt(new \DateTime('now', new \DateTimeZone('UTC')));
 		$this->rows[$row->getId()] = $row;
@@ -367,6 +373,27 @@ final class AgentServiceTest extends TestCase
 		$this->assertSame([], $out['grants']);
 	}
 
+	/**
+	 * A package carrying a collection CK must not be delivered after the
+	 * issuer lost authority over that collection (same rule as fetch).
+	 */
+	public function testPendingGrantsSkipsCollectionGrantAfterIssuerLosesManagerRole(): void
+	{
+		$this->storeAgent([
+			'bootstrap_hash' => self::hex64('boot-secret'),
+			'claimed_at' => null,
+			'scope_json' => json_encode([
+				'scope' => 'collection', 'item_ids' => null, 'collection_id' => 7,
+				'fields' => [], 'inject_targets' => [], 'created_channel' => 'pairing',
+			]),
+		]);
+		$this->collections->method('assertActiveRole')->willThrowException(
+			new VaultException('not_found', 'Collection not found', 404));
+		$this->agents->expects($this->never())->method('tryClaimPackage');
+		$out = $this->svc->pendingGrants('boot-secret', '1.2.3.4');
+		$this->assertSame([], $out['grants']);
+	}
+
 	// ── agent fetch ──────────────────────────────────────────────────────
 
 	public function testFetchHappyPathReturnsViews(): void
@@ -453,6 +480,32 @@ final class AgentServiceTest extends TestCase
 		});
 	}
 
+	/**
+	 * Q1 / MOMOS 2026-12-21: a collection grant must not outlive the
+	 * issuer's manager authority. Removal/demotion kills it at the next
+	 * fetch with the uniform dead-grant shape.
+	 */
+	public function testFetchCollectionGrantStopsAfterIssuerLosesManagerRole(): void
+	{
+		$this->storeAgent(['scope_json' => json_encode([
+			'scope' => 'collection', 'item_ids' => null, 'collection_id' => 7,
+			'fields' => [], 'inject_targets' => [], 'created_channel' => 'web',
+		])]);
+		$this->collections->expects($this->once())->method('assertActiveRole')
+			->with(self::UID, 7, 'manager')
+			->willThrowException(new VaultException('insufficient_role', 'demoted', 403));
+		$this->assertVaultError('grant_revoked', 410, function (): void {
+			$this->svc->fetchAgentItems(self::TOKEN, '1.2.3.4');
+		});
+	}
+
+	public function testFetchItemGrantDoesNotConsultCollectionRole(): void
+	{
+		$this->storeAgent(); // item scope
+		$this->collections->expects($this->never())->method('assertActiveRole');
+		$this->svc->fetchAgentItems(self::TOKEN, '1.2.3.4');
+	}
+
 	// ── owner surface ────────────────────────────────────────────────────
 
 	public function testListAgents(): void
@@ -461,6 +514,75 @@ final class AgentServiceTest extends TestCase
 		$out = $this->svc->listAgents(self::UID);
 		$this->assertCount(1, $out);
 		$this->assertSame('active', $out[0]['status']);
+		$this->assertTrue($out[0]['mine']);
+	}
+
+	private static function collectionScope(int $id): string
+	{
+		return json_encode([
+			'scope' => 'collection', 'item_ids' => null, 'collection_id' => $id,
+			'fields' => [], 'inject_targets' => [], 'created_channel' => 'web',
+		]);
+	}
+
+	/**
+	 * Manager visibility (MOMOS 2026-12-21 follow-up): a collection manager
+	 * sees the grants covering their collection so they can revoke a foreign
+	 * one without an API call. Grants on collections they do not manage stay
+	 * invisible.
+	 */
+	public function testListAgentsIncludesManagedCollectionGrants(): void
+	{
+		$this->storeAgent(['uid' => 'bob', 'scope_json' => self::collectionScope(7)]);
+		$this->storeAgent(['uid' => 'carol', 'scope_json' => self::collectionScope(8)]);
+		$this->collections->method('managedCollectionIds')->with(self::UID)->willReturn([7]);
+		$this->agents->method('findForCollections')->willReturnCallback(
+			fn (array $ids): array => array_values(array_filter(
+				$this->rows,
+				static fn (AgentEntity $r): bool => $r->getCollectionId() !== null
+					&& in_array($r->getCollectionId(), $ids, true),
+			)));
+
+		$out = $this->svc->listAgents(self::UID);
+		$this->assertCount(1, $out);
+		$this->assertFalse($out[0]['mine']);
+		$this->assertSame('bob', $out[0]['owner_uid']);
+		$this->assertSame(7, $out[0]['collection_id']);
+	}
+
+	public function testListAgentsDeduplicatesOwnCollectionGrant(): void
+	{
+		$this->storeAgent(['scope_json' => self::collectionScope(7)]);
+		$this->collections->method('managedCollectionIds')->willReturn([7]);
+		$this->agents->method('findForCollections')->willReturnCallback(
+			fn (): array => array_values($this->rows));
+
+		$out = $this->svc->listAgents(self::UID);
+		$this->assertCount(1, $out, 'own grant listed once, not once per query');
+		$this->assertTrue($out[0]['mine']);
+	}
+
+	public function testListAgentsSkipsForeignGrantsWhenNoManagedCollection(): void
+	{
+		$this->storeAgent(['uid' => 'bob', 'scope_json' => self::collectionScope(7)]);
+		$this->collections->method('managedCollectionIds')->willReturn([]);
+		$this->agents->expects($this->never())->method('findForCollections');
+		$this->assertSame([], $this->svc->listAgents(self::UID));
+	}
+
+	public function testCreateCollectionGrantStoresIndexedCollectionId(): void
+	{
+		$r = $this->svc->createAgent(self::UID, $this->createParams([
+			'scope' => 'collection', 'item_ids' => null, 'collection_id' => 7, 'views' => null,
+		]), '1.2.3.4');
+		$this->assertSame(7, $r['agent']->getCollectionId());
+	}
+
+	public function testItemGrantStoresNoCollectionId(): void
+	{
+		$this->items->method('findByUidAndItemId')->willReturn($this->makeItem());
+		$r = $this->svc->createAgent(self::UID, $this->createParams(), '1.2.3.4');
+		$this->assertNull($r['agent']->getCollectionId());
 	}
 
 	public function testRevokeOwned(): void
@@ -473,6 +595,49 @@ final class AgentServiceTest extends TestCase
 	public function testRevokeForeignIs404(): void
 	{
 		$this->storeAgent(['uid' => 'bob']);
+		$this->assertVaultError('not_found', 404, function (): void {
+			$this->svc->revoke(self::UID, self::AGENT_ID, '1.2.3.4');
+		});
+	}
+
+	/** Q1: a manager of the scoped collection may revoke someone else's grant. */
+	public function testCollectionManagerCanRevokeForeignGrant(): void
+	{
+		$this->storeAgent([
+			'uid' => 'bob',
+			'scope_json' => json_encode([
+				'scope' => 'collection', 'item_ids' => null, 'collection_id' => 7,
+				'fields' => [], 'inject_targets' => [], 'created_channel' => 'web',
+			]),
+		]);
+		$this->collections->expects($this->once())->method('assertActiveRole')
+			->with(self::UID, 7, 'manager');
+		$out = $this->svc->revoke(self::UID, self::AGENT_ID, '1.2.3.4');
+		$this->assertSame('revoked', $out['status']);
+	}
+
+	public function testNonManagerCannotRevokeForeignGrant(): void
+	{
+		$this->storeAgent([
+			'uid' => 'bob',
+			'scope_json' => json_encode([
+				'scope' => 'collection', 'item_ids' => null, 'collection_id' => 7,
+				'fields' => [], 'inject_targets' => [], 'created_channel' => 'web',
+			]),
+		]);
+		$this->collections->method('assertActiveRole')->willThrowException(
+			new VaultException('not_found', 'Collection not found', 404));
+		$this->assertVaultError('not_found', 404, function (): void {
+			$this->svc->revoke(self::UID, self::AGENT_ID, '1.2.3.4');
+		});
+	}
+
+	public function testItemGrantRevocableOnlyByIssuer(): void
+	{
+		// Item-scoped grants keep capability semantics: no collection to
+		// delegate revocation to, so a foreign caller stays at 404.
+		$this->storeAgent(['uid' => 'bob']);
+		$this->collections->expects($this->never())->method('assertActiveRole');
 		$this->assertVaultError('not_found', 404, function (): void {
 			$this->svc->revoke(self::UID, self::AGENT_ID, '1.2.3.4');
 		});

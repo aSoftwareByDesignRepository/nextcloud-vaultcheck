@@ -43,6 +43,7 @@ class RetentionPurgeJob extends TimedJob
 		private readonly CollectionService $collectionService,
 		private readonly ClaimMapper $claims,
 		private readonly \OCA\VaultCheck\Service\AgentService $agents,
+		private readonly \OCA\VaultCheck\Service\DmsNotificationService $dmsNotify,
 		private readonly LoggerInterface $logger,
 		private readonly ?\OCA\VaultCheck\Db\HandoverMapper $handovers = null,
 	) {
@@ -86,8 +87,10 @@ class RetentionPurgeJob extends TimedJob
 			$agentsDeleted = $this->agents->purgeExpired();
 			// VC-19: terminal trustee packages (revoked/claimed) purge at 90 d.
 			$handoversDeleted = $this->handovers?->deleteTerminalBefore($auditCutoff) ?? 0;
+			// DMS mail churn/budget keys are dead after their window.
+			$mailKeysDeleted = $this->dmsNotify->purgeChurnState();
 
-			$this->logger->info('VaultCheck retention purge: audit={audit} items={items} unlocks={unlocks} expired_members={members} removed_members_purged={removed} collections={collections} claims={claims} agents={agents} handovers={handovers}', [
+			$this->logger->info('VaultCheck retention purge: audit={audit} items={items} unlocks={unlocks} expired_members={members} removed_members_purged={removed} collections={collections} claims={claims} agents={agents} handovers={handovers} mail_keys={mail_keys}', [
 				'audit' => $auditDeleted,
 				'items' => $itemsDeleted,
 				'unlocks' => $unlocksDeleted,
@@ -97,6 +100,7 @@ class RetentionPurgeJob extends TimedJob
 				'claims' => $claimsDeleted,
 				'agents' => $agentsDeleted,
 				'handovers' => $handoversDeleted,
+				'mail_keys' => $mailKeysDeleted,
 			]);
 		} catch (\Throwable $e) {
 			$this->logger->error('VaultCheck retention purge failed: ' . $e->getMessage(), ['exception' => $e]);

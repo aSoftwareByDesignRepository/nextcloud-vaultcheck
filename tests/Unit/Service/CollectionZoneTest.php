@@ -401,6 +401,19 @@ final class CollectionZoneTest extends TestCase
 		$this->assertSame('manager', $this->svc->effectiveRole(7, 'bob'));
 	}
 
+	/** Manager-scoped visibility (agent grant listing) uses the effective role. */
+	public function testManagedCollectionIdsFiltersToEffectiveManagers(): void
+	{
+		$this->members->method('findActiveCollectionIds')->willReturn([7, 8, 9]);
+		$this->members->method('findMember')->willReturnCallback(
+			static fn (int $cid, string $uid): CollMemberEntity => match ($cid) {
+				7 => self::member($uid, 'manager'),
+				8 => self::member($uid, 'viewer'),
+				9 => self::member($uid, 'editor'),
+			});
+		$this->assertSame([7], $this->svc->managedCollectionIds('alice'));
+	}
+
 	public function testRotateIncompleteWraps422(): void
 	{
 		$this->collections->method('findById')->willReturn(self::coll());

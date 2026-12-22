@@ -18,6 +18,7 @@
  *   vaultcheck-agent ssh-agent [--sock PATH] [--item ID]
  *   vaultcheck-agent doctor [--home PATH] [--import] [--shred] [--yes]
  *   vaultcheck-agent audit-verify [--log PATH] [--token T]
+ *   vaultcheck-agent otp-parse   (internal: OTP parser parity harness, stdin JSON)
  *   vaultcheck-agent wipe
  *
  * State: $VAULTCHECK_AGENT_HOME or ~/.config/vaultcheck-agent (0700).
@@ -54,6 +55,349 @@ function base32enc(string $bytes): string {
 	}
 	if ($n > 0) $out .= B32_ALPHABET[($bits << (5 - $n)) & 31];
 	return strtolower($out);
+}
+
+// ── OTP payload parsing (AIM-01; mirrors _shared/vaultcheck-crypto) ─
+// Same limits, same normalization, same error codes as vaultcrypto.js.
+// Parity is enforced by tests/agent-e2e/otp-parity.mjs over the shared
+// crypto-vectors.json `otp` section.
+const OTP_LIMITS = [
+	'textBytes' => 16384, 'protoBytes' => 12288, 'entries' => 500,
+	'secretChars' => 128, 'labelChars' => 128, 'protoDepth' => 2,
+	'varintBytes' => 10, 'jsonDepth' => 8,
+];
+const OTP_WS = '\x{0009}-\x{000D}\x{0020}\x{00A0}\x{1680}\x{2000}-\x{200A}\x{2028}\x{2029}\x{202F}\x{205F}\x{3000}\x{FEFF}';
+const OTP_MAX_SAFE = 9007199254740991;
+
+final class OtpParseError extends RuntimeException {
+	public function __construct(public readonly string $otpCode, public readonly ?string $otpDetail = null) {
+		parent::__construct($otpDetail === null ? $otpCode : $otpCode . ': ' . $otpDetail);
+	}
+}
+function otp_fail(string $code, ?string $detail = null): never { throw new OtpParseError($code, $detail); }
+function otp_trim(string $s): string {
+	return preg_replace('/^[' . OTP_WS . ']+|[' . OTP_WS . ']+$/u', '', $s) ?? $s;
+}
+function otp_utf8_decode(string $bytes): string {
+	if (preg_match('//u', $bytes) === 1) return $bytes;
+	$prev = mb_substitute_character();
+	mb_substitute_character(0xFFFD);
+	$out = mb_convert_encoding($bytes, 'UTF-8', 'UTF-8');
+	mb_substitute_character($prev);
+	return $out;
+}
+/** NFC, strip C0/C1 controls + bidi overrides, trim, cap 128 code points. */
+function otp_sanitize_label(mixed $raw): string {
+	$s = $raw === null ? '' : (string)$raw;
+	if (strlen($s) > 512) {
+		$cut = ''; $used = 0;
+		foreach (mb_str_split($s, 1, 'UTF-8') as $ch) {
+			$used += strlen($ch);
+			if ($used > 512) break;
+			$cut .= $ch;
+		}
+		$s = $cut;
+	}
+	if (class_exists('Normalizer')) $s = Normalizer::normalize($s, Normalizer::FORM_C) ?: $s;
+	$kept = [];
+	foreach (mb_str_split($s, 1, 'UTF-8') as $ch) {
+		$cp = mb_ord($ch, 'UTF-8');
+		if ($cp <= 0x1f || ($cp >= 0x7f && $cp <= 0x9f)) continue;
+		if ($cp >= 0x202a && $cp <= 0x202e) continue;
+		if ($cp >= 0x2066 && $cp <= 0x2069) continue;
+		$kept[] = $ch;
+		if (count($kept) >= OTP_LIMITS['labelChars']) break;
+	}
+	return otp_trim(implode('', $kept));
+}
+function otp_normalize_secret(mixed $raw): string {
+	if (!is_string($raw)) otp_fail('otp_secret_invalid');
+	$s = preg_replace('/[' . OTP_WS . '\-]+/u', '', $raw) ?? '';
+	$s = strtoupper($s);
+	$s = preg_replace('/=+$/', '', $s) ?? '';
+	if ($s === '' || strlen($s) > OTP_LIMITS['secretChars']) otp_fail('otp_secret_invalid');
+	if (preg_match('/^[A-Z2-7]+$/', $s) !== 1) otp_fail('otp_secret_invalid');
+	$rem = strlen($s) % 8;
+	if ($rem === 1 || $rem === 3 || $rem === 6) otp_fail('otp_secret_invalid');
+	return $s;
+}
+function otp_base32_decode(string $input): string {
+	$s = preg_replace('/[' . OTP_WS . '\-]+/u', '', $input) ?? '';
+	$s = preg_replace('/=+$/', '', strtoupper($s)) ?? '';
+	$out = ''; $bits = 0; $value = 0;
+	foreach (str_split($s) as $ch) {
+		$idx = strpos(B32_ALPHABET, $ch);
+		if ($idx === false) otp_fail('otp_secret_invalid');
+		$value = (($value << 5) | $idx) & 0xffff;
+		$bits += 5;
+		if ($bits >= 8) { $out .= chr(($value >> ($bits - 8)) & 0xff); $bits -= 8; }
+	}
+	return $out;
+}
+function otp_decode_component(string $s, bool $plusAsSpace): string {
+	if ($plusAsSpace) $s = str_replace('+', ' ', $s);
+	/* reject invalid percent escapes exactly like decodeURIComponent */
+	if (preg_match('/%(?![0-9A-Fa-f]{2})/', $s) === 1) otp_fail('otp_uri_invalid');
+	return rawurldecode($s);
+}
+function otp_parse_query(string $q): array {
+	$params = [];
+	if ($q === '') return $params;
+	foreach (explode('&', $q) as $pair) {
+		if ($pair === '') continue;
+		$eq = strpos($pair, '=');
+		$k = otp_decode_component($eq === false ? $pair : substr($pair, 0, $eq), true);
+		$v = $eq === false ? '' : otp_decode_component(substr($pair, $eq + 1), true);
+		if (!array_key_exists($k, $params)) $params[$k] = $v;
+	}
+	return $params;
+}
+function otp_algo_name(mixed $raw): ?string {
+	$a = strtoupper(preg_replace('/[-_\s]/', '', $raw === null ? 'SHA1' : (string)$raw) ?? '');
+	return in_array($a, ['SHA1', 'SHA256', 'SHA512', 'MD5'], true) ? $a : null;
+}
+function otp_skip(string $reason, int $index): array {
+	return ['entries' => [], 'skipped' => [['index' => $index, 'reason' => $reason]], 'duplicates' => 0];
+}
+function otp_parse_digits(?string $raw): int {
+	if ($raw === null || $raw === '') return 6;
+	if (preg_match('/^\d+$/', $raw) !== 1) otp_fail('otp_uri_invalid');
+	return (int)$raw;
+}
+function otp_parse_auth(string $uri): array {
+	$text = otp_trim($uri);
+	if (strlen($text) > OTP_LIMITS['textBytes']) otp_fail('otp_payload_too_large');
+	if (preg_match('~^otpauth://([^/?#]*)([^?#]*)(?:\?([^#]*))?~i', $text, $m) !== 1) {
+		if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $text) === 1) otp_fail('otp_scheme_unknown');
+		otp_fail('otp_uri_invalid');
+	}
+	$kindRaw = strtolower($m[1]);
+	if (!in_array($kindRaw, ['totp', 'hotp', 'steam'], true)) otp_fail('otp_uri_invalid');
+	$params = otp_parse_query($m[3] ?? '');
+	$label = otp_decode_component(preg_replace('#^/#', '', $m[2]) ?? '', false);
+	$issuer = ''; $account = $label;
+	$colon = strpos($label, ':');
+	if ($colon !== false) { $issuer = substr($label, 0, $colon); $account = substr($label, $colon + 1); }
+	if (array_key_exists('issuer', $params)) $issuer = $params['issuer'];
+	$issuer = otp_sanitize_label($issuer);
+	$account = otp_sanitize_label($account);
+	if (!array_key_exists('secret', $params)) otp_fail('otp_secret_invalid');
+	$secret = otp_normalize_secret($params['secret']);
+	$steam = $kindRaw === 'steam' || strtolower((string)($params['encoder'] ?? '')) === 'steam';
+	$kind = $steam ? 'steam' : $kindRaw;
+	$digitsProvided = array_key_exists('digits', $params) && $params['digits'] !== '';
+	$digits = otp_parse_digits($params['digits'] ?? null);
+	if ($steam && !$digitsProvided) $digits = 5;
+	$period = 30;
+	if (array_key_exists('period', $params) && $params['period'] !== '') {
+		if (preg_match('/^\d+$/', $params['period']) !== 1) otp_fail('otp_uri_invalid');
+		$period = (int)$params['period'];
+	}
+	$algo = otp_algo_name($params['algorithm'] ?? null);
+	if ($algo === null || $algo === 'MD5') return otp_skip('algo_unsupported', 0);
+	if ($steam) {
+		if ($digits !== 5) return otp_skip('digits_unsupported', 0);
+		$digits = 5; $period = 30;
+	} elseif ($digits !== 6 && $digits !== 8) {
+		return otp_skip('digits_unsupported', 0);
+	}
+	if ($kind !== 'hotp' && !($period >= 15 && $period <= 60)) return otp_skip('period_unsupported', 0);
+	if ($kind === 'hotp') {
+		$counter = 0;
+		if (array_key_exists('counter', $params) && $params['counter'] !== '') {
+			if (preg_match('/^\d+$/', $params['counter']) !== 1) return otp_skip('counter_invalid', 0);
+			$counter = (int)$params['counter'];
+			if ($counter > OTP_MAX_SAFE) return otp_skip('counter_invalid', 0);
+		}
+		return ['entries' => [['kind' => 'hotp', 'secret' => $secret, 'algo' => $algo, 'digits' => $digits, 'period' => 30, 'counter' => $counter, 'issuer' => $issuer, 'account' => $account]], 'skipped' => [], 'duplicates' => 0];
+	}
+	$entry = ['kind' => $kind, 'secret' => $secret, 'algo' => $algo, 'digits' => $digits, 'period' => $period, 'issuer' => $issuer, 'account' => $account];
+	return ['entries' => [$entry], 'skipped' => [], 'duplicates' => 0];
+}
+function otp_b64_decode(string $input): string {
+	$s = preg_replace('/\s+/', '', $input) ?? '';
+	$s = strtr($s, '-_', '+/');
+	$s = preg_replace('/=+$/', '', $s) ?? '';
+	if ($s === '') return '';
+	if (preg_match('#^[A-Za-z0-9+/]+$#', $s) !== 1) otp_fail('otp_payload_invalid');
+	if (strlen($s) % 4 === 1) otp_fail('otp_payload_invalid');
+	$out = base64_decode($s, true);
+	if ($out === false) otp_fail('otp_payload_invalid');
+	return $out;
+}
+final class OtpProtoReader {
+	private int $pos = 0;
+	private int $len;
+	public function __construct(private readonly string $bytes) { $this->len = strlen($bytes); }
+	public function done(): bool { return $this->pos >= $this->len; }
+	public function remaining(): int { return $this->len - $this->pos; }
+	public function bytes(int $n): string {
+		if ($n > $this->remaining()) otp_fail('otp_payload_invalid');
+		$c = substr($this->bytes, $this->pos, $n); $this->pos += $n; return $c;
+	}
+	public function varint(): int {
+		$result = 0; $shift = 0; $count = 0;
+		for (;;) {
+			if ($this->pos >= $this->len) otp_fail('otp_payload_invalid');
+			$b = ord($this->bytes[$this->pos++]); $count++;
+			if ($count > OTP_LIMITS['varintBytes']) otp_fail('otp_payload_invalid');
+			if ($shift < 53) $result += ($b & 0x7f) * (2 ** $shift);
+			elseif (($b & 0x7f) !== 0) $result = OTP_MAX_SAFE + 1;
+			$shift += 7;
+			if (($b & 0x80) === 0) return (int)$result;
+		}
+	}
+}
+function otp_parse_otp_parameters(string $bytes): array {
+	$r = new OtpProtoReader($bytes);
+	$secretBytes = null; $name = ''; $issuer = '';
+	$algorithm = 0; $digitsEnum = 0; $typeEnum = 0; $counter = 0; $counterBig = false;
+	while (!$r->done()) {
+		$tag = $r->varint();
+		$field = intdiv($tag, 8); $wire = $tag % 8;
+		if ($field === 0) otp_fail('otp_payload_invalid');
+		if ($wire === 0) {
+			$v = $r->varint();
+			if ($field === 4) $algorithm = $v;
+			elseif ($field === 5) $digitsEnum = $v;
+			elseif ($field === 6) $typeEnum = $v;
+			elseif ($field === 7) { $counter = $v; $counterBig = $v > OTP_MAX_SAFE; }
+		} elseif ($wire === 2) {
+			$chunk = $r->bytes($r->varint());
+			if ($field === 1) $secretBytes = $chunk;
+			elseif ($field === 2) $name = otp_utf8_decode($chunk);
+			elseif ($field === 3) $issuer = otp_utf8_decode($chunk);
+		} elseif ($wire === 1) { $r->bytes(8); }
+		elseif ($wire === 5) { $r->bytes(4); }
+		else otp_fail('otp_payload_invalid');
+	}
+	if ($secretBytes === null || $secretBytes === '') return ['skip' => 'secret_invalid'];
+	$secret = base32enc($secretBytes);
+	$secret = strtoupper($secret);
+	if (strlen($secret) > OTP_LIMITS['secretChars']) return ['skip' => 'entry_oversize'];
+	$algo = ($algorithm === 0 || $algorithm === 1) ? 'SHA1'
+		: ($algorithm === 2 ? 'SHA256' : ($algorithm === 4 ? 'SHA512' : ($algorithm === 3 ? 'MD5' : null)));
+	if ($algo === null || $algo === 'MD5') return ['skip' => 'algo_unsupported'];
+	$digits = ($digitsEnum === 0 || $digitsEnum === 1) ? 6 : ($digitsEnum === 2 ? 8 : null);
+	if ($digits === null) return ['skip' => 'digits_unsupported'];
+	$iss = otp_sanitize_label($issuer);
+	$acc = otp_sanitize_label($name);
+	if ($typeEnum === 1) {
+		if ($counterBig) return ['skip' => 'counter_invalid'];
+		return ['entry' => ['kind' => 'hotp', 'secret' => $secret, 'algo' => $algo, 'digits' => $digits, 'period' => 30, 'counter' => $counter, 'issuer' => $iss, 'account' => $acc]];
+	}
+	return ['entry' => ['kind' => 'totp', 'secret' => $secret, 'algo' => $algo, 'digits' => $digits, 'period' => 30, 'issuer' => $iss, 'account' => $acc]];
+}
+function otp_parse_migration_bytes(string $bytes): array {
+	$r = new OtpProtoReader($bytes);
+	$raw = []; $version = 0; $batchSize = 0; $batchIndex = 0; $batchId = 0;
+	while (!$r->done()) {
+		$tag = $r->varint();
+		$field = intdiv($tag, 8); $wire = $tag % 8;
+		if ($field === 0) otp_fail('otp_payload_invalid');
+		if ($wire === 0) {
+			$v = $r->varint();
+			if ($field === 2) $version = $v;
+			elseif ($field === 3) $batchSize = $v;
+			elseif ($field === 4) $batchIndex = $v;
+			elseif ($field === 5) $batchId = $v;
+		} elseif ($wire === 2) {
+			$chunk = $r->bytes($r->varint());
+			if ($field === 1) $raw[] = otp_parse_otp_parameters($chunk);
+		} elseif ($wire === 1) { $r->bytes(8); }
+		elseif ($wire === 5) { $r->bytes(4); }
+		else otp_fail('otp_payload_invalid');
+	}
+	if ($version !== 1) otp_fail('otp_format_unsupported');
+	if ($batchSize > 0 && $batchIndex >= $batchSize) otp_fail('otp_batch_mismatch');
+	$entries = []; $skipped = [];
+	foreach ($raw as $e) {
+		if (isset($e['skip'])) $skipped[] = ['index' => count($entries) + count($skipped), 'reason' => $e['skip']];
+		else $entries[] = $e['entry'];
+	}
+	if (count($entries) > OTP_LIMITS['entries']) otp_fail('otp_payload_too_large');
+	$result = ['entries' => $entries, 'skipped' => $skipped, 'duplicates' => 0];
+	if ($batchSize > 0) $result['batch'] = ['id' => (string)$batchId, 'index' => $batchIndex, 'size' => $batchSize];
+	return $result;
+}
+function otp_parse_migration(string $text): array {
+	$t = otp_trim($text);
+	if (strlen($t) > OTP_LIMITS['textBytes']) otp_fail('otp_payload_too_large');
+	if (preg_match('~^otpauth-migration://[^?#]*(?:\?([^#]*))?~i', $t, $m) !== 1) {
+		if (preg_match('/^[a-z][a-z0-9+.-]*:/i', $t) === 1) otp_fail('otp_scheme_unknown');
+		otp_fail('otp_payload_invalid');
+	}
+	$params = otp_parse_query($m[1] ?? '');
+	if (!array_key_exists('data', $params)) otp_fail('otp_payload_invalid');
+	$bytes = otp_b64_decode($params['data']);
+	if (strlen($bytes) > OTP_LIMITS['protoBytes']) otp_fail('otp_payload_too_large');
+	$result = otp_parse_migration_bytes($bytes);
+	sodium_memzero($bytes);
+	return $result;
+}
+function otp_entry_key(array $e): string {
+	return implode("\0", [$e['kind'], $e['issuer'], $e['account'], $e['secret'], $e['algo'], (string)$e['digits'], $e['kind'] === 'hotp' ? 'c' . $e['counter'] : 'p' . $e['period']]);
+}
+function otp_merge_migration(array $payloads): array {
+	if ($payloads === []) otp_fail('otp_no_entries');
+	$parsed = [];
+	foreach ($payloads as $p) {
+		$r = is_string($p) ? otp_parse_migration($p) : $p;
+		if (!is_array($r) || !isset($r['entries'])) otp_fail('otp_payload_invalid');
+		$parsed[] = $r;
+	}
+	$batched = array_values(array_filter($parsed, fn ($r) => isset($r['batch'])));
+	$ordered = $parsed;
+	if ($batched !== []) {
+		if (count($batched) !== count($parsed)) otp_fail('otp_batch_mismatch');
+		$id = $batched[0]['batch']['id']; $size = $batched[0]['batch']['size'];
+		$seen = [];
+		foreach ($parsed as $r) {
+			if ($r['batch']['id'] !== $id || $r['batch']['size'] !== $size) otp_fail('otp_batch_mismatch');
+			if (isset($seen[$r['batch']['index']])) otp_fail('otp_batch_mismatch');
+			$seen[$r['batch']['index']] = $r;
+		}
+		$missing = [];
+		for ($i = 0; $i < $size; $i++) if (!isset($seen[$i])) $missing[] = $i;
+		if ($missing !== []) otp_fail('otp_batch_incomplete', 'missing ' . implode(',', $missing));
+		$ordered = [];
+		for ($i = 0; $i < $size; $i++) $ordered[] = $seen[$i];
+	}
+	$out = []; $keys = []; $duplicates = 0; $skipped = [];
+	foreach ($ordered as $r) {
+		$skipped = array_merge($skipped, $r['skipped']);
+		foreach ($r['entries'] as $e) {
+			$k = otp_entry_key($e);
+			if (isset($keys[$k])) { $duplicates++; continue; }
+			$keys[$k] = true; $out[] = $e;
+		}
+	}
+	if (count($out) > OTP_LIMITS['entries']) otp_fail('otp_payload_too_large');
+	if ($out === [] && $skipped === []) otp_fail('otp_no_entries');
+	$result = ['entries' => $out, 'skipped' => $skipped, 'duplicates' => $duplicates];
+	if ($batched !== []) $result['batch'] = ['id' => $batched[0]['batch']['id'], 'index' => $batched[0]['batch']['index'], 'size' => $batched[0]['batch']['size']];
+	return $result;
+}
+/** Internal parity harness: JSON cases on stdin → JSON results on stdout. */
+function cmd_otp_parse(): void {
+	$doc = json_decode((string)stream_get_contents(STDIN), true);
+	if (!is_array($doc) || !isset($doc['cases']) || !is_array($doc['cases'])) fail('otp-parse expects {"cases":[...]} on stdin', 2);
+	$results = [];
+	foreach ($doc['cases'] as $c) {
+		$op = (string)($c['op'] ?? '');
+		try {
+			if ($op === 'auth') $results[] = ['ok' => otp_parse_auth((string)($c['payload'] ?? ''))];
+			elseif ($op === 'migration') $results[] = ['ok' => otp_parse_migration((string)($c['payload'] ?? ''))];
+			elseif ($op === 'merge') $results[] = ['ok' => otp_merge_migration((array)($c['payload'] ?? []))];
+			elseif ($op === 'import-text') $results[] = ['ok' => import_parse_otp_text((string)($c['payload'] ?? ''))];
+			else $results[] = ['error' => 'otp_op_unknown'];
+		} catch (OtpParseError $e) {
+			$r = ['error' => $e->otpCode];
+			if ($e->otpDetail !== null) $r['detail'] = $e->otpDetail;
+			$results[] = $r;
+		}
+	}
+	out((string)json_encode(['results' => $results], JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE));
 }
 
 // ── crypto (mirrors js/vendor/vaultcrypto.js byte-for-byte) ─────────
@@ -1504,6 +1848,401 @@ function parse_totp($raw): ?array {
 }
 
 /**
+ * Authenticator payload text (AIM-02): one payload per line, blank lines
+ * and # comments ignored, GA batch lines merged. Every entry becomes a
+ * login item carrying OTP metadata; nothing is converted or guessed.
+ * Returns ['format'=>'otp-text','items'=>...,'skips'=>...,'summary'=>...].
+ */
+function import_parse_otp_text(string $raw): array {
+	$skips = []; $entries = []; $migrationLines = []; $migrationRows = [];
+	$lineNo = 0;
+	foreach (preg_split('/\r\n|\r|\n/', $raw) ?: [] as $ln) {
+		$lineNo++;
+		$t = otp_trim($ln);
+		if ($t === '' || str_starts_with($t, '#')) continue;
+		$lower = strtolower($t);
+		if (str_starts_with($lower, 'otpauth-migration://')) { $migrationLines[] = $t; $migrationRows[] = $lineNo; continue; }
+		if (!str_starts_with($lower, 'otpauth://')) { $skips[] = ['row' => $lineNo, 'reason' => 'not an OTP payload']; continue; }
+		try {
+			$r = otp_parse_auth($t);
+			foreach ($r['entries'] as $e) $entries[] = $e;
+			foreach ($r['skipped'] as $s) $skips[] = ['row' => $lineNo, 'reason' => $s['reason']];
+		} catch (OtpParseError $e) {
+			$skips[] = ['row' => $lineNo, 'reason' => $e->otpCode];
+		}
+	}
+	$duplicates = 0;
+	if ($migrationLines !== []) {
+		try {
+			$merged = otp_merge_migration($migrationLines);
+		} catch (OtpParseError $e) {
+			/* A wrong/partial batch set imports nothing, ever. */
+			fail('authenticator batch: ' . $e->getMessage(), 2);
+		}
+		foreach ($merged['entries'] as $e) $entries[] = $e;
+		foreach ($merged['skipped'] as $s) $skips[] = ['row' => $migrationRows[0] ?? 0, 'reason' => $s['reason']];
+		$duplicates += $merged['duplicates'];
+	}
+	return import_otp_assemble($entries, $skips, $duplicates, 'otp-text');
+}
+
+/**
+ * Shared tail for every authenticator source (text, third-party JSON):
+ * merge identical tuples like the parser, map each entry to a login item
+ * and summarize. Never prints or returns anything but normalized fields.
+ */
+function import_otp_assemble(array $entries, array $skips, int $duplicates, string $format): array {
+	$seen = []; $unique = [];
+	foreach ($entries as $e) {
+		$k = otp_entry_key($e);
+		if (isset($seen[$k])) { $duplicates++; continue; }
+		$seen[$k] = true; $unique[] = $e;
+	}
+	if (count($unique) > OTP_LIMITS['entries']) otp_fail('otp_payload_too_large');
+	$counts = ['totp' => 0, 'hotp' => 0, 'steam' => 0]; $algos = [];
+	$items = [];
+	foreach ($unique as $e) {
+		$counts[$e['kind']]++;
+		$algos[$e['algo']] = ($algos[$e['algo']] ?? 0) + 1;
+		$title = $e['issuer'] !== '' ? $e['issuer'] . ' (' . $e['account'] . ')' : $e['account'];
+		if ($title === '') $title = 'Authenticator';
+		$title = mb_substr($title, 0, 255, 'UTF-8');
+		/* login item with empty credentials (Q2); OTP lives in the
+		   encrypted payload like every other field. Algorithm stored
+		   lowercase because the crypto core consumes it that way. */
+		$item = ['schema' => 1, 'type' => 'login', 'title' => $title, 'username' => '', 'password' => ''];
+		if ($e['kind'] === 'hotp') {
+			$item['hotp'] = ['secret' => $e['secret'], 'algo' => strtolower($e['algo']), 'digits' => $e['digits'], 'counter' => $e['counter']];
+		} else {
+			$totp = ['secret' => $e['secret'], 'algo' => strtolower($e['algo']), 'digits' => $e['digits'], 'period' => $e['period']];
+			if ($e['kind'] === 'steam') { $totp['digits'] = 5; $totp['period'] = 30; $totp['encoding'] = 'steam'; }
+			$item['totp'] = $totp;
+		}
+		$items[] = $item;
+	}
+	return ['format' => $format, 'items' => $items, 'skips' => $skips,
+		'summary' => ['counts' => $counts, 'algos' => $algos, 'duplicates' => $duplicates]];
+}
+
+// ── third-party authenticator JSON exports (AIM-10) ──────────────────
+const OTP_JSON_MAX_BYTES = 5242880; // 5 MiB per export
+
+/** Strip prototype-pollution keys (AC-69); PHP arrays have no prototype,
+ *  but a hostile doc must not smuggle entries through those names either. */
+function json_clean(mixed $v): mixed {
+	if (!is_array($v)) return $v;
+	$out = [];
+	foreach ($v as $k => $vv) {
+		if ($k === '__proto__' || $k === 'constructor') continue;
+		$out[$k] = json_clean($vv);
+	}
+	return $out;
+}
+function json_max_depth(mixed $v): int {
+	if (!is_array($v)) return 1;
+	$max = 0;
+	foreach ($v as $vv) $max = max($max, json_max_depth($vv));
+	return $max + 1;
+}
+/** Normalize the many spellings of an OTP kind; unknown values stay as-is
+ *  so the entry is skipped with a reason instead of being converted. */
+function otp_kind_name(mixed $raw): string {
+	$k = strtolower(trim((string)$raw));
+	if ($k === '' || str_starts_with($k, 'totp')) return 'totp';
+	if (str_starts_with($k, 'hotp')) return 'hotp';
+	if (str_starts_with($k, 'steam')) return 'steam';
+	return $k;
+}
+
+/**
+ * Validate one raw authenticator entry (strings straight from an export)
+ * into a normalized OTP entry, or record a skip. Never converts a kind and
+ * never guesses missing metadata.
+ */
+function otp_candidate_entry(array $c, int $row, array &$skips): ?array {
+	$kind = otp_kind_name($c['kind'] ?? 'totp');
+	if (!in_array($kind, ['totp', 'hotp', 'steam'], true)) {
+		$skips[] = ['row' => $row, 'reason' => 'type_unsupported'];
+		return null;
+	}
+	try {
+		$secret = otp_normalize_secret($c['secret'] ?? null);
+	} catch (OtpParseError) {
+		$skips[] = ['row' => $row, 'reason' => 'secret_invalid'];
+		return null;
+	}
+	$algo = otp_algo_name($c['algo'] ?? null);
+	if ($algo === null || $algo === 'MD5') {
+		$skips[] = ['row' => $row, 'reason' => 'algo_unsupported'];
+		return null;
+	}
+	$digits = $kind === 'steam' ? 5 : 6;
+	$dRaw = $c['digits'] ?? null;
+	if ($dRaw !== null && $dRaw !== '') {
+		if (is_int($dRaw) || (is_string($dRaw) && preg_match('/^\d+$/', $dRaw) === 1)) $digits = (int)$dRaw;
+		else { $skips[] = ['row' => $row, 'reason' => 'digits_unsupported']; return null; }
+	}
+	if ($kind === 'steam') {
+		$digits = 5; $period = 30;
+	} elseif ($kind === 'hotp') {
+		if ($digits !== 6 && $digits !== 8) { $skips[] = ['row' => $row, 'reason' => 'digits_unsupported']; return null; }
+		$period = 30;
+	} else {
+		if ($digits !== 6 && $digits !== 8) { $skips[] = ['row' => $row, 'reason' => 'digits_unsupported']; return null; }
+		$pRaw = $c['period'] ?? null;
+		if ($pRaw === null || $pRaw === '') $period = 30;
+		elseif (is_int($pRaw) || (is_string($pRaw) && preg_match('/^\d+$/', $pRaw) === 1)) $period = (int)$pRaw;
+		else { $skips[] = ['row' => $row, 'reason' => 'period_unsupported']; return null; }
+		if ($period < 15 || $period > 60) { $skips[] = ['row' => $row, 'reason' => 'period_unsupported']; return null; }
+	}
+	$counter = 0;
+	if ($kind === 'hotp') {
+		$cRaw = $c['counter'] ?? 0;
+		if ($cRaw === null || $cRaw === '') $cRaw = 0;
+		if (!is_int($cRaw) && !(is_string($cRaw) && preg_match('/^\d+$/', $cRaw) === 1)) {
+			$skips[] = ['row' => $row, 'reason' => 'counter_invalid'];
+			return null;
+		}
+		$counter = (int)$cRaw;
+		if ($counter < 0 || $counter > OTP_MAX_SAFE) { $skips[] = ['row' => $row, 'reason' => 'counter_invalid']; return null; }
+	}
+	$entry = ['kind' => $kind, 'secret' => $secret, 'algo' => $algo, 'digits' => $digits,
+		'period' => $period, 'issuer' => otp_sanitize_label($c['issuer'] ?? ''),
+		'account' => otp_sanitize_label($c['account'] ?? '')];
+	if ($kind === 'hotp') $entry['counter'] = $counter;
+	return $entry;
+}
+
+/** Validate every candidate of one format and map to login items. */
+function otp_json_collect(string $format, array $candidates): array {
+	$entries = []; $skips = [];
+	foreach (array_values($candidates) as $i => $c) {
+		if (!is_array($c)) { $skips[] = ['row' => $i + 1, 'reason' => 'malformed row']; continue; }
+		$e = otp_candidate_entry($c, $i + 1, $skips);
+		if ($e !== null) $entries[] = $e;
+	}
+	$r = import_otp_assemble($entries, $skips, 0, $format);
+	if ($r['items'] === [] && $r['skips'] === []) fail('otp_no_entries: ' . $format . ' export contains no entries', 2);
+	return $r;
+}
+
+function otp_json_aegis(array $doc): array {
+	$cands = [];
+	foreach ($doc['entries'] as $e) {
+		if (!is_array($e)) { $cands[] = null; continue; }
+		$info = is_array($e['info'] ?? null) ? $e['info'] : [];
+		$cands[] = ['kind' => $e['type'] ?? 'totp', 'secret' => $info['secret'] ?? null,
+			'algo' => $info['algo'] ?? null, 'digits' => $info['digits'] ?? null,
+			'period' => $info['period'] ?? null, 'counter' => $info['counter'] ?? null,
+			'issuer' => $e['issuer'] ?? '', 'account' => $e['name'] ?? ''];
+	}
+	return otp_json_collect('aegis-json', $cands);
+}
+function otp_json_2fas(array $doc): array {
+	$cands = [];
+	foreach ($doc['services'] as $s) {
+		if (!is_array($s)) { $cands[] = null; continue; }
+		$otp = is_array($s['otp'] ?? null) ? $s['otp'] : [];
+		$cands[] = ['kind' => $otp['type'] ?? $s['type'] ?? 'totp',
+			'secret' => $s['secret'] ?? $otp['token'] ?? null,
+			'algo' => $otp['algorithm'] ?? null, 'digits' => $otp['digits'] ?? null,
+			'period' => $otp['period'] ?? null, 'counter' => $otp['counter'] ?? null,
+			'issuer' => $otp['issuer'] ?? $s['name'] ?? '',
+			'account' => $otp['account'] ?? $otp['label'] ?? $s['name'] ?? ''];
+	}
+	return otp_json_collect('2fas-json', $cands);
+}
+function otp_json_andotp(array $accounts): array {
+	$cands = [];
+	foreach ($accounts as $a) {
+		if (!is_array($a)) { $cands[] = null; continue; }
+		$cands[] = ['kind' => $a['type'] ?? 'totp', 'secret' => $a['secret'] ?? null,
+			'algo' => $a['algorithm'] ?? null, 'digits' => $a['digits'] ?? null,
+			'period' => $a['period'] ?? null, 'counter' => $a['counter'] ?? null,
+			'issuer' => $a['issuer'] ?? '', 'account' => $a['label'] ?? ''];
+	}
+	return otp_json_collect('andotp-json', $cands);
+}
+function otp_json_freeotp(array $doc): array {
+	$cands = [];
+	foreach ($doc['tokens'] as $t) {
+		if (!is_array($t)) { $cands[] = null; continue; }
+		$cands[] = ['kind' => $t['type'] ?? 'totp', 'secret' => $t['secret'] ?? null,
+			'algo' => $t['algorithm'] ?? null, 'digits' => $t['digits'] ?? null,
+			'period' => $t['period'] ?? null, 'counter' => $t['counter'] ?? null,
+			'issuer' => $t['issuer'] ?? '', 'account' => $t['label'] ?? ''];
+	}
+	return otp_json_collect('freeotp-json', $cands);
+}
+function otp_json_bitwarden_auth(array $doc): array {
+	$entries = []; $skips = []; $n = 0;
+	foreach ($doc['items'] as $it) {
+		$n++;
+		if (!is_array($it)) { $skips[] = ['row' => $n, 'reason' => 'malformed row']; continue; }
+		$raw = $it['totp'] ?? null;
+		if (!is_string($raw) || trim($raw) === '') { $skips[] = ['row' => $n, 'reason' => 'secret_invalid']; continue; }
+		$raw = trim($raw);
+		if (str_starts_with(strtolower($raw), 'otpauth://')) {
+			try {
+				$r = otp_parse_auth($raw);
+				foreach ($r['entries'] as $e) $entries[] = $e;
+				foreach ($r['skipped'] as $s) $skips[] = ['row' => $n, 'reason' => $s['reason']];
+			} catch (OtpParseError $e) {
+				$skips[] = ['row' => $n, 'reason' => $e->otpCode];
+			}
+			continue;
+		}
+		$e = otp_candidate_entry(['kind' => 'totp', 'secret' => $raw,
+			'issuer' => '', 'account' => (string)($it['name'] ?? '')], $n, $skips);
+		if ($e !== null) $entries[] = $e;
+	}
+	$r = import_otp_assemble($entries, $skips, 0, 'bitwarden-authenticator-json');
+	if ($r['items'] === [] && $r['skips'] === []) fail('otp_no_entries: bitwarden-authenticator-json export contains no entries', 2);
+	return $r;
+}
+
+/** andOTP's array form: every row is an account object with a secret. */
+function otp_json_andotp_rows(array $rows): bool {
+	if ($rows === []) return false;
+	foreach ($rows as $r) {
+		if (!is_array($r) || !array_key_exists('secret', $r)) return false;
+	}
+	return true;
+}
+
+/**
+ * Export password for encrypted third-party exports: terminal only.
+ * Never argv, env, file or the server API (NN-11); echo is turned off
+ * while the line is typed when the terminal allows it.
+ */
+function otp_password_from_tty(): string {
+	$tty = @fopen('/dev/tty', 'r+');
+	if ($tty === false) {
+		fail('This export is encrypted. Run the import in a terminal: the password is read from the terminal only, never from arguments or the environment.', 2);
+	}
+	fwrite($tty, 'Export password: ');
+	@shell_exec('stty -echo < /dev/tty 2>/dev/null');
+	$line = fgets($tty);
+	@shell_exec('stty echo < /dev/tty 2>/dev/null');
+	fwrite($tty, "\n");
+	fclose($tty);
+	if ($line === false) fail('No export password entered.', 2);
+	return rtrim($line, "\r\n");
+}
+
+/**
+ * Decrypt an Aegis encrypted export (VaultFile with a password slot).
+ * Layout from the vendor source: the master key is sealed in each slot with
+ * AES-256-GCM under scrypt(password, salt, n, r, p); the database is
+ * AES-256-GCM under the master key.
+ *
+ * PHP's libsodium exposes scrypt as ops/mem limits, not n/r/p. For the
+ * Aegis defaults (n=32768, r=8, p=1) opslimit=1048576 + memlimit=33554432
+ * was verified to derive the identical key as the reference scrypt;
+ * other parameters are refused rather than guessed.
+ */
+function otp_aegis_decrypt(array $doc, string $password): array {
+	$header = is_array($doc['header'] ?? null) ? $doc['header'] : [];
+	$slots = is_array($header['slots'] ?? null) ? $header['slots'] : [];
+	$params = is_array($header['params'] ?? null) ? $header['params'] : [];
+	$master = null;
+	foreach ($slots as $slot) {
+		if (!is_array($slot) || (int)($slot['type'] ?? 0) !== 1) continue; // password slot
+		$n = (int)($slot['n'] ?? 0); $r = (int)($slot['r'] ?? 0); $p = (int)($slot['p'] ?? 0);
+		if ($n !== 32768 || $r !== 8 || $p !== 1) {
+			fail('otp_format_unsupported: this Aegis export uses scrypt parameters n=' . $n . ' r=' . $r . ' p=' . $p . '; only the Aegis defaults (32768/8/1) are supported on this platform', 2);
+		}
+		$salt = hex2bin((string)($slot['salt'] ?? ''));
+		$ct = base64_decode((string)($slot['key'] ?? ''), true);
+		$kp = is_array($slot['key_params'] ?? null) ? $slot['key_params'] : [];
+		$nonce = base64_decode((string)($kp['nonce'] ?? ''), true);
+		$tag = base64_decode((string)($kp['tag'] ?? ''), true);
+		if ($salt === false || strlen($salt) !== 32 || $ct === false || $nonce === false || $tag === false) {
+			fail('otp_payload_invalid: Aegis export slot is malformed', 2);
+		}
+		$derived = sodium_crypto_pwhash_scryptsalsa208sha256(32, $password, $salt, 1048576, 33554432);
+		$mk = openssl_decrypt($ct, 'aes-256-gcm', $derived, OPENSSL_RAW_DATA, $nonce, $tag);
+		sodium_memzero($derived);
+		if (is_string($mk) && strlen($mk) === 32) { $master = $mk; break; }
+	}
+	if ($master === null) fail('Wrong password for this Aegis export.', 2);
+	$db = base64_decode((string)($doc['db'] ?? ''), true);
+	$nonce = base64_decode((string)($params['nonce'] ?? ''), true);
+	$tag = base64_decode((string)($params['tag'] ?? ''), true);
+	$plain = ($db === false || $nonce === false || $tag === false) ? false
+		: openssl_decrypt($db, 'aes-256-gcm', $master, OPENSSL_RAW_DATA, $nonce, $tag);
+	sodium_memzero($master);
+	if (!is_string($plain)) fail('otp_payload_invalid: Aegis export could not be decrypted (wrong password or damaged file)', 2);
+	$decoded = json_decode($plain, true);
+	if (!is_array($decoded)) fail('otp_payload_invalid: Aegis export content is not JSON', 2);
+	return $decoded;
+}
+
+/**
+ * Top-level shape detection (AIM-10). Returns the registry id or null when
+ * the document is not an authenticator export. Encrypted and ambiguous
+ * documents fail explicitly: a shape we cannot verify is never guessed.
+ */
+function otp_json_detect(array $doc): ?string {
+	if (array_is_list($doc)) return otp_json_andotp_rows($doc) ? 'andotp' : null;
+	if (array_key_exists('header', $doc) || array_key_exists('version', $doc)) {
+		$header = is_array($doc['header'] ?? null) ? $doc['header'] : [];
+		$slots = $header['slots'] ?? null; $params = $header['params'] ?? null;
+		$encrypted = (is_array($slots) && $slots !== []) || (is_array($params) && $params !== []);
+		if ($encrypted && is_string($doc['db'] ?? null)) return 'aegis-encrypted';
+		if (array_key_exists('entries', $doc) && is_array($doc['entries'])) return 'aegis';
+		if ($encrypted) fail('otp_format_unsupported: Aegis export is encrypted but its payload is unreadable', 2);
+	}
+	if (isset($doc['tokens']) && is_array($doc['tokens'])) return 'freeotp';
+	if (isset($doc['services']) && is_array($doc['services'])) return '2fas';
+	if (isset($doc['accounts']) && is_array($doc['accounts'])) return 'andotp';
+	if (isset($doc['items']) && is_array($doc['items'])) {
+		$auth = false; $regular = false;
+		foreach ($doc['items'] as $it) {
+			if (!is_array($it)) continue;
+			if (array_key_exists('totp', $it)) $auth = true;
+			if (isset($it['login']) || isset($it['card']) || isset($it['identity']) || array_key_exists('folderId', $it)) $regular = true;
+		}
+		if ($auth && $regular) {
+			fail('ambiguous JSON export: both Bitwarden (items[].login/card/identity/folderId) and Bitwarden Authenticator (items[].totp) shapes are present — export from one app only', 2);
+		}
+		if ($auth) return 'bitwarden-authenticator';
+	}
+	return null;
+}
+
+/**
+ * Registry dispatch + the JSON hard limits. Returns null for non-OTP JSON
+ * so import_parse can hand it to the Bitwarden branch.
+ */
+function import_authenticator_json(string $raw, mixed $doc): ?array {
+	if (!is_array($doc)) return null;
+	$doc = json_clean($doc);
+	$format = otp_json_detect($doc);
+	if ($format === null) return null;
+	if (strlen($raw) > OTP_JSON_MAX_BYTES) fail('otp_payload_too_large: authenticator JSON export exceeds 5 MiB', 2);
+	if ($format === 'aegis-encrypted') {
+		/* The password is read from the terminal only (NN-11) and never
+		   stored; the decrypted document replaces the envelope. */
+		$doc = json_clean(otp_aegis_decrypt($doc, otp_password_from_tty()));
+		$format = 'aegis';
+	}
+	if (json_max_depth($doc) > OTP_LIMITS['jsonDepth']) fail('otp_payload_too_large: JSON nesting exceeds 8 levels', 2);
+	try {
+		return match ($format) {
+			'aegis' => otp_json_aegis($doc),
+			'2fas' => otp_json_2fas($doc),
+			'andotp' => otp_json_andotp(isset($doc['accounts']) ? $doc['accounts'] : $doc),
+			'freeotp' => otp_json_freeotp($doc),
+			'bitwarden-authenticator' => otp_json_bitwarden_auth($doc),
+			default => fail('otp_format_unsupported', 2),
+		};
+	} catch (OtpParseError $e) {
+		fail($e->getMessage(), 2);
+	}
+}
+
+/**
  * Auto-detect + parse the export file. Returns
  * ['format'=>name, 'items'=>[item...], 'skips'=>[{row,reason}]].
  * Detection is extension+content — no format picker (spec VC-07).
@@ -1517,11 +2256,30 @@ function import_parse(string $file): array {
 	$items = []; $skips = [];
 	$skip = function ($row, $reason) use (&$skips) { $skips[] = ['row' => $row, 'reason' => $reason]; };
 
-	if ($ext === 'json' || str_starts_with(ltrim($head), '{')) {
-		// Bitwarden JSON export
+	// Authenticator payload text (otpauth / GA migration): content wins
+	// over the extension hint, same principle as every other format.
+	// Leading BOM, blank lines and # comments are not content.
+	$probe = ltrim(str_starts_with($head, "\xEF\xBB\xBF") ? substr($head, 3) : $head);
+	while ($probe !== '' && $probe[0] === '#') {
+		$nl = strpos($probe, "\n");
+		if ($nl === false) { $probe = ''; break; }
+		$probe = ltrim(substr($probe, $nl + 1));
+	}
+	if (str_starts_with(strtolower($probe), 'otpauth://') || str_starts_with(strtolower($probe), 'otpauth-migration://')) {
+		return import_parse_otp_text($raw);
+	}
+
+	if ($ext === 'json' || str_starts_with(ltrim($head), '{') || str_starts_with(ltrim($head), '[')) {
 		$doc = json_decode($raw, true);
+		if ($doc === null && json_last_error() === JSON_ERROR_DEPTH) fail('otp_payload_too_large: JSON nesting too deep', 2);
+		if ($doc === null && json_last_error() !== JSON_ERROR_NONE) fail('JSON export could not be decoded (invalid JSON)', 2);
+		// Third-party authenticator exports (AIM-10) are detected by shape
+		// before the Bitwarden branch; ambiguity is an explicit error.
+		$auth = import_authenticator_json($raw, $doc);
+		if ($auth !== null) return $auth;
+		// Bitwarden JSON export
 		if (!is_array($doc) || !isset($doc['items']) || !is_array($doc['items'])) {
-			fail("JSON file is not a Bitwarden export (no 'items' array)", 2);
+			fail('unrecognized JSON export — supported: Bitwarden, Bitwarden Authenticator, Aegis, 2FAS, andOTP, FreeOTP', 2);
 		}
 		$folders = [];
 		foreach (($doc['folders'] ?? []) as $f) {
@@ -1662,7 +2420,7 @@ function import_parse(string $file): array {
 		return ['format' => 'dotenv', 'items' => $items, 'skips' => $skips];
 	}
 
-	fail('unrecognized import format — supported: Bitwarden JSON, KeePassXC CSV, NC Passwords CSV, FileZilla XML, dotenv', 2);
+	fail('unrecognized import format — supported: Bitwarden JSON, authenticator JSON (Aegis, 2FAS, andOTP, FreeOTP, Bitwarden Authenticator), KeePassXC CSV, NC Passwords CSV, FileZilla XML, dotenv', 2);
 }
 
 /**
@@ -1670,14 +2428,15 @@ function import_parse(string $file): array {
  * encrypt client-side, POST per item, verify each decrypts back.
  * Returns [imported, skipped, verifyFailed].
  */
-function import_upload(array $items, string $server, string $auth, string $vmk): array {
+function import_upload(array $items, string $server, string $auth, string $vmk, ?int $collectionId = null): array {
 	$ok = 0; $skipped = 0; $uploaded = [];
 	foreach ($items as $it) {
 		$itemId = uuid4();
 		$env2 = encrypt_item(json_encode($it, JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_UNICODE), $vmk, $itemId, 1);
-		[$code] = http_json('POST', $server . '/api/v1/items', ['Authorization' => $auth],
-			json_encode(['item_id' => $itemId, 'ciphertext' => $env2['ciphertext'],
-				'wrapped_cek' => $env2['wrapped_cek']]));
+		$wire = ['item_id' => $itemId, 'ciphertext' => $env2['ciphertext'],
+			'wrapped_cek' => $env2['wrapped_cek']];
+		if ($collectionId !== null) $wire['collection_id'] = $collectionId;
+		[$code] = http_json('POST', $server . '/api/v1/items', ['Authorization' => $auth], json_encode($wire));
 		if (!in_array($code, [200, 201], true)) { $skipped++; err('  skip ' . ($it['title'] ?? $itemId) . " (HTTP $code)"); continue; }
 		$uploaded[$itemId] = $it;
 		$ok++;
@@ -1699,21 +2458,96 @@ function import_upload(array $items, string $server, string $auth, string $vmk):
 	return [$ok, $skipped, $vfail];
 }
 
-function cmd_import(array $opts): void {
-	$file = (string)($opts['file'] ?? '');
-	if ($file === '') fail('import needs --file <path>', 2);
-	$parsed = import_parse($file);
-	$items = $parsed['items']; $skips = $parsed['skips'];
-
-	out('import: ' . count($items) . ' found, ' . count($skips) . ' skipped (' . $parsed['format'] . ')');
-	foreach ($skips as $s) out('  skipped ' . $s['row'] . ' — ' . $s['reason']);
-	if (!$items) { out('nothing to import'); return; }
-
-	if (empty($opts['yes'])) {
-		$ans = prompt_line('import ' . count($items) . ' items into the vault? [y/N] ');
-		if (!in_array(strtolower($ans), ['y', 'j', 'yes', 'ja'], true)) { out('cancelled — file untouched'); return; }
+/**
+ * One OTP tuple from an item payload: [kind, secret, algo, digits, period,
+ * counter]. Missing metadata falls back to the crypto-core defaults so an
+ * imported entry compares equal to an item stored with explicit defaults.
+ */
+function otp_item_tuple(array $it): ?array {
+	$hotp = is_array($it['hotp'] ?? null) ? $it['hotp'] : null;
+	if ($hotp !== null && isset($hotp['secret'])) {
+		return ['hotp', (string)$hotp['secret'], (string)($hotp['algo'] ?? 'SHA1'),
+			(int)($hotp['digits'] ?? 0) ?: 6, 30, (int)($hotp['counter'] ?? 0)];
 	}
+	$totp = is_array($it['totp'] ?? null) ? $it['totp'] : null;
+	if ($totp !== null && isset($totp['secret'])) {
+		$steam = strtolower((string)($totp['encoding'] ?? '')) === 'steam';
+		if ($steam) return ['steam', (string)$totp['secret'], (string)($totp['algo'] ?? 'SHA1'), 5, 30, 0];
+		return ['totp', (string)$totp['secret'], (string)($totp['algo'] ?? 'SHA1'),
+			(int)($totp['digits'] ?? 0) ?: 6, (int)($totp['period'] ?? 0) ?: 30, 0];
+	}
+	return null;
+}
 
+/** Canonical tuple string, normalized the same way on both sides. */
+function otp_tuple_canonical(array $t): string {
+	[$kind, $secret, $algo, $digits, $period, $counter] = $t;
+	$sec = strtoupper(preg_replace('/[\s\-=]+/', '', $secret) ?? '');
+	$alg = strtoupper(preg_replace('/[-_\s]/', '', $algo) ?: 'SHA1');
+	$kind = strtolower($kind);
+	return $kind === 'hotp'
+		? implode("\0", [$kind, $sec, $alg, (string)$digits, 'c' . $counter])
+		: implode("\0", [$kind, $sec, $alg, (string)$digits, 'p' . $period]);
+}
+
+/**
+ * AIM-12 / AC-17 / AC-53: duplicate index over the vault's OTP items.
+ * Each tuple is indexed as HMAC-SHA256 under a random per-run session key
+ * (never a bare hash of the secret, never persisted); the key is wiped
+ * before returning. Exact tuple matches are skipped, a shared display name
+ * with a different secret is only a warning. Returns
+ * ['items'=>new, 'duplicates'=>[{import,existing}], 'warnings'=>[...], 'unreadable'=>n].
+ */
+function import_dedupe(array $items, string $server, string $auth, string $vmk, ?string $zoneKey): array {
+	[$code, $idx] = http_json('GET', $server . '/api/v1/items', ['Authorization' => $auth]);
+	if ($code !== 200 || !is_array($idx)) fail('could not fetch items for dedupe (HTTP ' . $code . ')', 3);
+	$sessionKey = random_bytes(32);
+	$exact = [];  // tuple HMAC => existing title
+	$byName = []; // lowercased title => [tuple HMAC, ...]
+	$unreadable = 0;
+	foreach (($idx['items'] ?? []) as $row) {
+		if (!is_array($row) || !empty($row['tombstone'])) continue;
+		$iid = (string)($row['item_id'] ?? '');
+		$args = [(string)($row['ciphertext'] ?? ''), (string)($row['wrapped_cek'] ?? ''),
+			$vmk, $iid, (int)($row['version'] ?? 1)];
+		$plain = decrypt_item(...$args);
+		if ($plain === null && is_string($zoneKey) && $zoneKey !== $vmk) {
+			$args[2] = $zoneKey;
+			$plain = decrypt_item(...$args);
+		}
+		if ($plain === null) { $unreadable++; continue; }
+		$obj = json_decode($plain, true);
+		if (!is_array($obj)) continue;
+		$tuple = otp_item_tuple($obj);
+		if ($tuple === null) continue;
+		$h = hash_hmac('sha256', otp_tuple_canonical($tuple), $sessionKey, true);
+		$title = (string)($obj['title'] ?? $iid);
+		$exact[$h] = $title;
+		$byName[mb_strtolower($title, 'UTF-8')][] = $h;
+	}
+	$new = []; $duplicates = []; $warnings = [];
+	foreach ($items as $it) {
+		$tuple = otp_item_tuple($it);
+		if ($tuple === null) { $new[] = $it; continue; }
+		$h = hash_hmac('sha256', otp_tuple_canonical($tuple), $sessionKey, true);
+		$title = (string)($it['title'] ?? '');
+		if (isset($exact[$h])) { $duplicates[] = ['import' => $title, 'existing' => $exact[$h]]; continue; }
+		$sameName = $byName[mb_strtolower($title, 'UTF-8')] ?? [];
+		if ($sameName !== [] && !in_array($h, $sameName, true)) {
+			$warnings[] = ['import' => $title, 'existing' => $exact[$sameName[0]] ?? $title];
+		}
+		$new[] = $it;
+	}
+	sodium_memzero($sessionKey);
+	return ['items' => $new, 'duplicates' => $duplicates, 'warnings' => $warnings, 'unreadable' => $unreadable];
+}
+
+/**
+ * Connect + unlock for `import`: fetch the vault, prompt the passphrase on
+ * the TTY, resolve the optional collection target. Returns
+ * [server, auth, unlocked, zoneKey, collectionId].
+ */
+function import_connect(array $opts): array {
 	$server = api_base($opts);
 	$user = (string)($opts['user'] ?? '');
 	$appPw = (string)($opts['app-password'] ?? (getenv('VAULTCHECK_APP_PASSWORD') ?: ''));
@@ -1729,7 +2563,96 @@ function cmd_import(array $opts): void {
 	$unlocked = unlock_vault($vault, $pass, false);
 	if ($unlocked === null) fail('unlock failed — wrong passphrase', 4);
 
-	[$ok, $skipped, $vfail] = import_upload($items, $server, $auth, $unlocked['vmk']);
+	/* Optional collection target (AC-74): the server owns authorization.
+	   We only unwrap the CK we were given a wrap for; an inaccessible id
+	   fails here exactly like the server's uniform 404 would. */
+	$collectionId = isset($opts['collection']) ? (int)$opts['collection'] : null;
+	$zoneKey = $unlocked['vmk'];
+	if ($collectionId !== null) {
+		[$cs, $colls] = http_json('GET', $server . '/api/v1/collections', ['Authorization' => $auth]);
+		if ($cs !== 200 || !is_array($colls)) fail('could not list collections (HTTP ' . $cs . ')', 3);
+		$target = null;
+		foreach (($colls['collections'] ?? []) as $c) {
+			if ((int)($c['collection_id'] ?? 0) === $collectionId) { $target = $c; break; }
+		}
+		$pub = unb64((string)($unlocked['pubkey'] ?? ''));
+		$ck = ($target && !empty($target['wrapped_ck']) && $pub !== false && isset($unlocked['secretKey']))
+			? unseal_from_pubkey((string)$target['wrapped_ck'], $pub, $unlocked['secretKey'])
+			: null;
+		if ($ck === null) fail('collection not found or not accessible', 3);
+		$zoneKey = $ck;
+	}
+	return [$server, $auth, $unlocked, $zoneKey, $collectionId];
+}
+
+function cmd_import(array $opts): void {
+	$file = (string)($opts['file'] ?? '');
+	if ($file === '') fail('import needs --file <path>', 2);
+	try {
+		$parsed = import_parse($file);
+	} catch (OtpParseError $e) {
+		fail($e->getMessage(), 2);
+	}
+	$items = $parsed['items']; $skips = $parsed['skips'];
+	if (!empty($opts['no-hotp'])) {
+		/* Explicit opt-out for clients that cannot render counter codes:
+		   HOTP entries are reported, never converted and never imported. */
+		$kept = [];
+		foreach ($items as $it) {
+			if (isset($it['hotp'])) { $skips[] = ['row' => $it['title'] ?? '?', 'reason' => 'hotp_unsupported']; continue; }
+			$kept[] = $it;
+		}
+		$items = $kept;
+		if (isset($parsed['summary']['counts'])) $parsed['summary']['counts']['hotp'] = 0;
+	}
+
+	out('import: ' . count($items) . ' found, ' . count($skips) . ' skipped (' . $parsed['format'] . ')');
+	if (isset($parsed['summary']['counts'])) {
+		$c = $parsed['summary']['counts'];
+		$algos = $parsed['summary']['algos'] ?? [];
+		$algoText = [];
+		foreach ($algos as $a => $n) $algoText[] = $a . ' ' . $n;
+		out('  OTP: ' . $c['totp'] . ' TOTP, ' . $c['hotp'] . ' HOTP, ' . $c['steam'] . ' Steam'
+			. ($algoText ? '; algorithms: ' . implode(', ', $algoText) : '')
+			. '; ' . (int)($parsed['summary']['duplicates'] ?? 0) . ' duplicates merged');
+	}
+	foreach ($skips as $s) out('  skipped ' . $s['row'] . ' — ' . $s['reason']);
+	if (!$items) { out('nothing to import'); return; }
+
+	$conn = null;
+	$hasOtp = false;
+	foreach ($items as $it) if (isset($it['totp']) || isset($it['hotp'])) { $hasOtp = true; break; }
+	if (empty($opts['no-dedupe']) && $hasOtp) {
+		/* The duplicate index only exists inside the unlocked vault, so
+		   with dedupe on the unlock happens before the write confirm. */
+		$conn = import_connect($opts);
+		[$dServer, $dAuth, $dUnlocked, $dZoneKey] = $conn;
+		$report = import_dedupe($items, $dServer, $dAuth, $dUnlocked['vmk'], $dZoneKey);
+		$items = $report['items'];
+		if ($report['unreadable'] > 0) {
+			out('  dedupe: ' . $report['unreadable'] . ' existing item(s) not readable with the available keys (not checked)');
+		}
+		foreach ($report['duplicates'] as $d) out('  duplicate skipped: ' . $d['import'] . ' — already in vault as "' . $d['existing'] . '"');
+		foreach ($report['warnings'] as $w) out('  warning: ' . $w['import'] . ' — same name as "' . $w['existing'] . '" but a different secret');
+		out('dedupe: ' . count($report['duplicates']) . ' already in the vault, '
+			. count($report['warnings']) . ' same-name warning(s), ' . count($items) . ' new');
+		if (!$items) { out('nothing to import (use --no-dedupe to import duplicates anyway)'); return; }
+	}
+
+	if (empty($opts['yes'])) {
+		$ans = prompt_line('import ' . count($items) . ' items into the vault? [y/N] ');
+		if (!in_array(strtolower($ans), ['y', 'j', 'yes', 'ja'], true)) {
+			/* drop the collection CK if dedupe already derived one */
+			if ($conn !== null && $conn[4] !== null && is_string($conn[3])) sodium_memzero($conn[3]);
+			out('cancelled — file untouched');
+			return;
+		}
+	}
+
+	if ($conn === null) $conn = import_connect($opts);
+	[$server, $auth, , $zoneKey, $collectionId] = $conn;
+	[$ok, $skipped, $vfail] = import_upload($items, $server, $auth, $zoneKey, $collectionId);
+	if ($collectionId !== null && is_string($zoneKey)) sodium_memzero($zoneKey);
 	out("import done: $ok imported" . ($skipped ? ", $skipped upload-skipped" : '')
 		. ($vfail ? ", $vfail failed verification" : '') . ', ' . count($skips) . ' parse-skipped');
 	if (is_file(state_file())) { $st = load_state(); audit_log($st, 'import', ['format' => $parsed['format'], 'imported' => $ok]); }
@@ -1885,7 +2808,7 @@ for ($i = 0; $i < count($argvCopy); $i++) {
 	if (!str_starts_with($a, '--')) { fail("unexpected argument: $a", 2); }
 	$name = substr($a, 2);
 	if (str_contains($name, '=')) { [$name, $val] = explode('=', $name, 2); }
-	elseif (in_array($name, ['once', 'askpass', 'import', 'shred', 'yes', 'help', 'stdout'], true)) { $val = true; }
+	elseif (in_array($name, ['once', 'askpass', 'import', 'shred', 'yes', 'help', 'stdout', 'no-hotp', 'no-dedupe'], true)) { $val = true; }
 	else { $val = $argvCopy[++$i] ?? null; }
 	if (in_array($name, $multi, true)) { $opts[$name] = array_merge($opts[$name] ?? [], is_array($val) ? $val : [$val]); }
 	else { $opts[$name] = $val; }
@@ -1902,6 +2825,7 @@ switch ($cmd) {
 	case 'doctor':      cmd_doctor($opts); break;
 	case 'import':      cmd_import($opts); break;
 	case 'health':      cmd_health($opts); break;
+	case 'otp-parse':   cmd_otp_parse(); break; // internal parity harness (tests/agent-e2e)
 	case 'audit-verify': cmd_audit_verify($opts); break;
 	case 'wipe':        cmd_wipe($opts); break;
 	default:

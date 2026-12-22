@@ -1,0 +1,32 @@
+[
+  {
+    "secret": "JBSWY3DPEHPK3PXP",
+    "issuer": "andOTP",
+    "label": "erin@example.com",
+    "digits": 6,
+    "type": "TOTP",
+    "algorithm": "SHA1",
+    "period": 30,
+    "counter": 0
+  },
+  {
+    "secret": "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ",
+    "issuer": "andOTP HOTP",
+    "label": "frank@example.com",
+    "digits": 6,
+    "type": "HOTP",
+    "algorithm": "SHA1",
+    "period": 30,
+    "counter": 2
+  },
+  {
+    "secret": "not-base32!",
+    "issuer": "andOTP Bad",
+    "label": "bad@example.com",
+    "digits": 6,
+    "type": "TOTP",
+    "algorithm": "SHA1",
+    "period": 30,
+    "counter": 0
+  }
+]

@@ -156,7 +156,10 @@
 		lockdownRetried: false,
 		collections: new Map(),
 		rotating: new Set(),
-		settings: null
+		settings: null,
+		/* AIM-04/AIM-12/AIM-16: import dialog handle, keyed dedupe index
+		   (session key + digest map) and the last import for Undo. */
+		otp: { importApi: null, dedupeKey: null, dedupeMap: null, lastImport: null }
 	};
 
 	/* ---------- DOM helpers (textContent only for user data) ---------- */
@@ -264,6 +267,7 @@
 		state.selectedId = null;
 		state.revealed.clear();
 		stopTotp();
+		wipeOtpSession();
 	}
 	function setKeys(res) {
 		state.vmk = res.vmk;
@@ -883,6 +887,20 @@
 		var stats = report.stats;
 		body.appendChild(el('p', { class: 'vc-auth__hint', text: Sf('%1$s logins, %2$s in shared vaults, %3$s with two-factor codes — %4$s findings',
 			[String(stats.logins), String(stats.shared), String(stats.totp), String(report.findings.length)]) }));
+		/* AIM-12/AC-54: duplicate OTP secrets are counted from the keyed
+		   in-memory index (HMAC digests only) and rebuilt on every open, so
+		   deleting one item drops the count on the next view. */
+		var dupesEl = el('p', { class: 'vc-auth__hint', role: 'status', text: S('Checking for duplicate one-time secrets…') });
+		body.appendChild(dupesEl);
+		buildOtpDedupeIndex().then(function (idx) {
+			if (!document.contains(dupesEl)) return;
+			if (!idx.available) { dupesEl.textContent = S('Duplicate check is not available in this browser.'); return; }
+			var groups = 0;
+			idx.map.forEach(function (arr) { if (arr.length > 1) groups++; });
+			dupesEl.textContent = N('Duplicate one-time secret: %n', groups);
+		}).catch(function () {
+			if (document.contains(dupesEl)) dupesEl.textContent = '';
+		});
 		if (!report.findings.length) {
 			body.appendChild(el('p', { class: 'vc-callout vc-callout--success', text: S('No issues found — your vault looks healthy.') }));
 		}
@@ -1713,7 +1731,7 @@
 		revealBtn.setAttribute('aria-pressed', 'false');
 		revealBtn.addEventListener('click', function () {
 			if (!revealed && opts.reauth) {
-				reauthThen(function () { setRevealed(true); });
+				reauthThen('Reveal private key', function () { setRevealed(true); });
 			} else {
 				setRevealed(!revealed);
 			}
@@ -1722,7 +1740,7 @@
 		var row = el('div', { class: 'vc-secret__row' }, [val, actions]);
 		return fieldNode(labelText, row);
 	}
-	function reauthThen(onOk) {
+	function reauthThen(titleMsgid, onOk) {
 		var input = el('input', {
 			class: 'vc-input', id: 'vc-reauth-pass', name: 'passphrase',
 			type: 'password', autocomplete: 'current-password', required: 'required'
@@ -1741,7 +1759,7 @@
 			])
 		]);
 		VC.openDialog({
-			title: S(optsTitleReauth),
+			title: S(titleMsgid || 'Reveal private key'),
 			body: body,
 			submitLabel: S('Reveal'),
 			cancelLabel: S('Cancel'),
@@ -1764,38 +1782,144 @@
 			}
 		});
 	}
-	var optsTitleReauth = 'Reveal private key';
+	/* Metadata line for OTP fields (AIM-07): parameters only, never the
+	   secret. Steam is named because its 5-character code is not a number. */
+	function otpMetaLabel(t) {
+		t = t || {};
+		if (t.encoding === 'steam') return S('Steam · 5 characters');
+		var algo = String(t.algo || 'sha256').toUpperCase();
+		var algoLabel = algo === 'SHA1' ? 'SHA-1' : (algo === 'SHA512' ? 'SHA-512' : 'SHA-256');
+		return Sf('%1$s · %2$s digits · %3$s s', [algoLabel, String(t.digits || 6), String(t.period || 30)]);
+	}
+	/* AIM-15 clock skew: a per-device preference, not vault data. Stored
+	   locally (never synced), applied to every TOTP computation, bounded
+	   to ±300 s. A wrong offset makes every code wrong, so the control
+	   carries a warning and a reset. */
+	var TOTP_SKEW_KEY = 'vaultcheck.totp_offset_seconds';
+	function totpOffsetSeconds() {
+		try {
+			var v = Number(window.localStorage.getItem(TOTP_SKEW_KEY));
+			return Number.isSafeInteger(v) && v >= -300 && v <= 300 ? v : 0;
+		} catch (e) { return 0; }
+	}
+	function setTotpOffsetSeconds(v) {
+		try {
+			if (v) window.localStorage.setItem(TOTP_SKEW_KEY, String(v));
+			else window.localStorage.removeItem(TOTP_SKEW_KEY);
+		} catch (e) { /* storage unavailable: the offset stays for this page only */ }
+	}
+	function skewControls(onChange) {
+		var input = el('input', {
+			class: 'vc-input', id: 'vc-totp-skew', type: 'number',
+			/* No min/max attributes on purpose: native constraint validation
+			   would inject a message above the buttons on blur and shift the
+			   button under the pointer. The range is enforced below with a
+			   visible, localized error instead. */
+			inputmode: 'numeric'
+		});
+		input.value = String(totpOffsetSeconds());
+		var errEl = el('p', { class: 'vc-field__error', role: 'alert', hidden: 'hidden' });
+		var warnEl = el('p', {
+			class: 'vc-auth__hint',
+			text: S('Only change this if your codes are consistently rejected. A wrong offset makes every code wrong.')
+		});
+		function apply(v, msg) {
+			setTotpOffsetSeconds(v);
+			input.value = String(v);
+			errEl.textContent = '';
+			errEl.hidden = true;
+			announce(msg);
+			if (onChange) onChange();
+		}
+		var applyBtn = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Apply')
+		});
+		applyBtn.addEventListener('click', function () {
+			var raw = input.value.trim();
+			var v = Number(raw);
+			if (raw === '' || !Number.isSafeInteger(v) || v < -300 || v > 300) {
+				errEl.textContent = S('Enter a whole number of seconds between -300 and 300.');
+				errEl.hidden = false;
+				input.focus();
+				return;
+			}
+			apply(v, Sf('Clock skew set to %s seconds.', [String(v)]));
+		});
+		var resetBtn = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Reset')
+		});
+		resetBtn.addEventListener('click', function () {
+			apply(0, S('Clock skew reset to 0.'));
+		});
+		return el('details', { class: 'vc-details vc-totp__skew' }, [
+			el('summary', { text: S('Clock skew') }),
+			el('div', { class: 'vc-form' }, [
+				el('div', { class: 'vc-field' }, [
+					el('label', { class: 'vc-label', 'for': 'vc-totp-skew', text: S('Seconds offset (-300 to 300)') }),
+					input, warnEl,
+					/* The error goes BELOW the buttons: inserted above them it
+					   shifts the button under the pointer mid-click. */
+					el('div', { class: 'vc-gen-row' }, [applyBtn, resetBtn]),
+					errEl
+				])
+			])
+		]);
+	}
 	function totpField(plain) {
 		var t = plain.totp || {};
 		var codeEl = el('div', { class: 'vc-totp__code', text: '------', 'aria-hidden': 'true' });
-		var wrap = el('div', { class: 'vc-totp', role: 'status',
-			'aria-label': Sf('Current one-time code: %s', ['------']) }, [
-			codeEl,
-			el('div', { class: 'vc-totp__countdown', text: '' })
+		var nextEl = el('div', { class: 'vc-totp__next', hidden: 'hidden', 'aria-hidden': 'true' });
+		var countdownEl = el('div', { class: 'vc-totp__countdown', text: '' });
+		/* One live region per code CHANGE: the countdown and the faded next
+		   code are visual only, so screen readers hear each code once. */
+		var liveEl = el('div', { class: 'vc-sr-only', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+		var wrap = el('div', { class: 'vc-totp' }, [
+			codeEl, nextEl, countdownEl, liveEl,
+			el('div', { class: 'vc-totp__meta', text: otpMetaLabel(t) })
 		]);
 		var secretBytes = decodeBase32(t.secret || '');
 		var opts = {
-			algo: t.algo || (CR.totpDefault ? CR.totpDefault().algo : 'sha256'),
+			/* Stored metadata may come from any client (CLI writes canonical
+			   uppercase); the crypto core only accepts lowercase names. */
+			algo: String(t.algo || (CR.totpDefault ? CR.totpDefault().algo : 'sha256')).toLowerCase(),
 			digits: t.digits || 6,
 			period: t.period || 30
 		};
+		if (t.encoding === 'steam') { opts.encoding = 'steam'; opts.digits = 5; }
 		var lastCode = null;
-		var busy = false;
-		function tick() {
-			if (busy || !secretBytes) return;
-			busy = true;
-			CR.totp(secretBytes, opts).then(function (res) {
-				busy = false;
+		var ticking = false;
+		function paramsAt(tSec) {
+			var o = { algo: opts.algo, digits: opts.digits, period: opts.period, t: tSec };
+			if (opts.encoding) o.encoding = opts.encoding;
+			return o;
+		}
+		async function tick() {
+			if (ticking || !secretBytes) return;
+			ticking = true;
+			try {
+				var now = Math.floor(Date.now() / 1000) + totpOffsetSeconds();
+				var res = await CR.totp(secretBytes, paramsAt(now));
 				if (!document.contains(codeEl)) { stopTotp(); return; }
 				codeEl.textContent = res.code;
-				wrap.setAttribute('aria-label', Sf('Current one-time code: %s', [res.code]));
-				var cd = wrap.querySelector('.vc-totp__countdown');
-				if (cd) cd.textContent = N('New code in %n second.', res.expiresIn);
+				countdownEl.textContent = N('New code in %n second.', res.expiresIn);
+				if (res.expiresIn < 5) {
+					var next = await CR.totp(secretBytes, paramsAt(now + res.expiresIn));
+					if (!document.contains(codeEl)) { stopTotp(); return; }
+					nextEl.textContent = Sf('Next code: %s', [next.code]);
+					nextEl.hidden = false;
+				} else {
+					nextEl.hidden = true;
+					nextEl.textContent = '';
+				}
 				if (lastCode !== res.code) {
 					lastCode = res.code;
-					announce(Sf('Current one-time code: %s', [res.code]));
+					liveEl.textContent = Sf('Current one-time code: %s', [res.code]);
 				}
-			}).catch(function () { busy = false; });
+			} catch (e) {
+				/* keep the last good code */
+			} finally {
+				ticking = false;
+			}
 		}
 		tick();
 		stopTotp();
@@ -1811,7 +1935,144 @@
 			wrap,
 			el('span', { class: 'vc-secret__actions' }, [copyTotp])
 		]);
-		return fieldNode(S('One-time code'), row);
+		var node = fieldNode(S('One-time code'), row);
+		node.appendChild(skewControls(tick));
+		return node;
+	}
+	/* AIM-11: HOTP is a read-only code for one stored counter. There is
+	   deliberately NO interval, countdown or auto-refresh: rendering,
+	   previewing or syncing must never move the counter (NN-08/AC-51).
+	   The explicit "Generate next code" action is the only increment; it
+	   writes with the item version as CAS base, and a 409 reads the server
+	   row and max-merges so no device loses a code. */
+	function hotpField(rec, plain) {
+		var h = plain.hotp || {};
+		var counter = Number.isSafeInteger(h.counter) && h.counter >= 0 ? h.counter : 0;
+		var algo = String(h.algo || 'sha256').toLowerCase();
+		var digits = h.digits || 6;
+		var secretBytes = decodeBase32(h.secret || '');
+		var codeEl = el('div', { class: 'vc-totp__code vc-hotp__code', text: '------', 'aria-hidden': 'true' });
+		var metaEl = el('div', { class: 'vc-totp__meta vc-hotp__meta', text: '' });
+		var liveEl = el('div', { class: 'vc-sr-only', role: 'status', 'aria-live': 'polite', 'aria-atomic': 'true' });
+		var hintEl = el('p', {
+			class: 'vc-auth__hint',
+			text: S('Each HOTP code works once. Copy it first: generating the next code retires it.')
+		});
+		var noticeEl = el('div', { class: 'vc-callout vc-callout--warning', role: 'alert', hidden: 'hidden' });
+		var genBtn = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Generate next code')
+		});
+		var copyBtn = iconAction('copy', Sf('Copy %s', [S('One-time code')]));
+		function renderMeta() {
+			metaEl.textContent = Sf('HOTP · counter %s', [String(counter)]);
+		}
+		var lastCode = null;
+		async function renderCode() {
+			if (!secretBytes) return;
+			try {
+				var res = await CR.hotp(secretBytes, { algo: algo, digits: digits, counter: counter });
+				if (!document.contains(codeEl)) return;
+				codeEl.textContent = res.code;
+				renderMeta();
+				if (lastCode !== res.code) {
+					lastCode = res.code;
+					liveEl.textContent = Sf('Current one-time code: %s', [res.code]);
+				}
+			} catch (e) { /* unsupported parameters: keep the dashes */ }
+		}
+		copyBtn.addEventListener('click', function () {
+			copyText(codeEl.textContent || '').catch(function (e) { reportError(e); });
+		});
+		function adopt(remoteRec) {
+			rec.version = remoteRec.version;
+			rec.ciphertext = remoteRec.ciphertext;
+			rec.wrappedCek = remoteRec.wrappedCek;
+			rec.plain = remoteRec.plain;
+			if (remoteRec.plain && remoteRec.plain.hotp) plain.hotp = remoteRec.plain.hotp;
+			counter = Number.isSafeInteger(plain.hotp && plain.hotp.counter) && plain.hotp.counter >= 0 ? plain.hotp.counter : 0;
+		}
+		async function writeCounter(nextCounter, baseRec, notice) {
+			var zoneKey = zoneKeyOf(rec);
+			if (!zoneKey) fail('session_expired');
+			var plainNext = JSON.parse(JSON.stringify(rec.plain || plain));
+			plainNext.hotp = Object.assign({}, plainNext.hotp || plain.hotp, { counter: nextCounter });
+			var newVersion = baseRec.version + 1;
+			var enc = await CR.encryptItem(JSON.stringify(plainNext), zoneKey, rec.itemId, newVersion);
+			var saved = await api('/items/' + encodeURIComponent(rec.itemId), {
+				method: 'PUT',
+				json: { base_version: baseRec.version, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek }
+			});
+			rec.version = Number((saved && saved.version) || newVersion);
+			rec.ciphertext = enc.ciphertext;
+			rec.wrappedCek = enc.wrappedCek;
+			rec.plain = plainNext;
+			plain.hotp = plainNext.hotp;
+			counter = nextCounter;
+			renderMeta();
+			if (notice) {
+				noticeEl.textContent = notice;
+				noticeEl.hidden = false;
+			}
+			await renderCode();
+		}
+		genBtn.addEventListener('click', async function () {
+			if (genBtn.disabled || !secretBytes) return;
+			genBtn.disabled = true;
+			noticeEl.hidden = true;
+			try {
+				var previous = counter;
+				var res = await CR.hotp(secretBytes, { algo: algo, digits: digits, counter: previous });
+				var localNext = previous + 1;
+				if (!Number.isSafeInteger(localNext)) fail('validation_failed');
+				try {
+					await writeCounter(localNext, rec, null);
+					var done = Sf('Code for counter %1$s: %2$s. The counter is now %3$s.',
+						[String(previous), res.code, String(counter)]);
+					hintEl.textContent = done;
+					liveEl.textContent = done;
+				} catch (e) {
+					if (!e || e.code !== 'version_conflict') throw e;
+					/* Another device wrote first: read the current row, decrypt
+					   it, and let the maximum counter win. The notice carries
+					   both values; the editor lets the user re-sync with the
+					   service by hand. */
+					var data = await api('/items');
+					var row = ((data && data.items) || []).filter(function (r) {
+						return (r.item_id || r.itemId) === rec.itemId;
+					})[0];
+					if (!row) fail('not_found');
+					var remoteRec = await decryptRow(row);
+					if (!remoteRec.plain) fail('decrypt_failed');
+					adopt(remoteRec);
+					var remoteCounter = counter;
+					var merge = CR.mergeHotpCounter(localNext, remoteCounter);
+					var notice = Sf('Counter conflict: this device had %1$s, the server had %2$s. Using %3$s.',
+						[String(localNext), String(remoteCounter), String(merge.counter)]);
+					try {
+						await writeCounter(merge.counter, rec, notice);
+					} catch (e2) {
+						/* A second writer won again: keep the max we know and the
+						   notice; the next attempt re-reads. */
+						counter = merge.counter;
+						renderMeta();
+						noticeEl.textContent = notice;
+						noticeEl.hidden = false;
+					}
+				}
+			} catch (e) {
+				reportError(e);
+			} finally {
+				genBtn.disabled = false;
+			}
+		});
+		renderCode();
+		var row = el('div', { class: 'vc-secret__row' }, [
+			el('div', { class: 'vc-totp vc-hotp' }, [codeEl, metaEl, liveEl, hintEl, noticeEl]),
+			el('span', { class: 'vc-secret__actions' }, [copyBtn])
+		]);
+		var node = fieldNode(S('One-time code'), row);
+		node.appendChild(el('div', { class: 'vc-gen-row' }, [genBtn]));
+		return node;
 	}
 	/* No selection = no detail dialog at all: closes the open dialog
 	   if any and drops the selection. Kept the historic name — every
@@ -1911,6 +2172,15 @@
 		if (rec.untrusted) {
 			menuItems.push({ id: 'trust', label: S('Trust this item'), onPick: function () { trustItem(rec); } });
 		}
+		/* AIM-14/AIM-17: OTP-only side actions. Backup-code notes need write
+		   access; the URI reveal is read-only but always re-auth gated. */
+		var hasOtp = !!(p.totp && p.totp.secret) || !!(p.hotp && p.hotp.secret);
+		if (hasOtp && canEdit) {
+			menuItems.push({ id: 'backup-codes', label: S('Add backup codes'), onPick: function () { openBackupCodesDialog(rec, p); } });
+		}
+		if (hasOtp) {
+			menuItems.push({ id: 'otpauth', label: S('Show otpauth URI'), onPick: function () { revealOtpAuthUri(rec, p); } });
+		}
 		if (rec.collectionId && canManage) {
 			menuItems.push({ id: 'manage', label: S('Manage members'), onPick: function () { openManageDialog(rec.collectionId); } });
 		}
@@ -1968,6 +2238,7 @@
 			fields.appendChild(secretField(S('Password'), p.password || ''));
 			if (p.website) fields.appendChild(plainField(S('Website'), p.website));
 			if (p.totp && p.totp.secret) fields.appendChild(totpField(p));
+			if (p.hotp && p.hotp.secret) fields.appendChild(hotpField(rec, p));
 			if (p.notes) fields.appendChild(plainField(S('Notes'), p.notes));
 		} else if (type === 'note') {
 			fields.appendChild(plainField(S('Body'), p.body || ''));
@@ -2023,6 +2294,249 @@
 			var search = $('vc-filter-q');
 			if (search) search.focus();
 		} catch (e) { reportError(e); }
+	}
+
+	/* ---------- AIM-14 backup codes as a linked secure note ---------- */
+	function backupNoteTitle(service) {
+		return Sf('Backup codes: %s', [String(service || '')]);
+	}
+	function findBackupCodeNote(service) {
+		var title = backupNoteTitle(service);
+		var found = null;
+		state.items.forEach(function (r) {
+			var np = plainOf(r);
+			if (!np || np.type !== 'note') return;
+			if ((np.tags || []).indexOf('backup-codes') < 0) return;
+			if (String(np.title || '') !== title) return;
+			if (!found) found = r;
+		});
+		return found;
+	}
+	function openBackupCodesDialog(rec, plain) {
+		var service = String(plain.title || '');
+		var area = el('textarea', {
+			class: 'vc-textarea', id: 'vc-backup-codes', rows: '6',
+			autocomplete: 'off', spellcheck: 'false',
+			'aria-describedby': 'vc-backup-codes-hint'
+		});
+		var hint = el('p', {
+			class: 'vc-auth__hint', id: 'vc-backup-codes-hint',
+			text: S('One code per line. Case is kept exactly as pasted.')
+		});
+		var status = el('p', { class: 'vc-auth__hint', role: 'status', 'aria-live': 'polite' });
+		var invalidList = el('ul', { class: 'vc-health-list', role: 'alert', hidden: 'hidden' });
+		var noneEl = el('p', {
+			class: 'vc-callout vc-callout--warning', role: 'alert', hidden: 'hidden',
+			text: S('No valid codes found. Nothing is saved.')
+		});
+		var existing = findBackupCodeNote(service);
+		if (existing) {
+			status.textContent = Sf('A note with backup codes for this item already exists: %s. New codes are added to it.', [backupNoteTitle(service)]);
+		}
+		function validLineCount(text) {
+			return String(text || '').split(/\r\n|\r|\n/).map(function (l) { return l.trim(); })
+				.filter(function (l) { return l !== '' && /^[A-Za-z0-9]{4,20}$/.test(l); }).length;
+		}
+		function parseNow() {
+			var res = CR.parseBackupCodes(area.value);
+			var dupes = Math.max(0, validLineCount(area.value) - res.codes.length);
+			while (invalidList.firstChild) invalidList.removeChild(invalidList.firstChild);
+			invalidList.hidden = res.invalid.length === 0;
+			if (res.invalid.length) {
+				invalidList.appendChild(el('li', {
+					class: 'vc-health-row',
+					text: Sf('Not valid codes: %s', [res.invalid.join(', ')])
+				}));
+			}
+			noneEl.hidden = res.codes.length > 0 || area.value.trim() === '';
+			status.textContent = res.codes.length
+				? Sf('%1$s codes ready.', [String(res.codes.length)]) + (dupes ? ' ' + Sf('Duplicates skipped: %s.', [String(dupes)]) : '')
+				: '';
+			return res;
+		}
+		area.addEventListener('input', parseNow);
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-dialog__text', text: Sf('The codes are saved in an encrypted note titled "%s".', [backupNoteTitle(service)]) }),
+			el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-backup-codes', text: S('Backup codes') }),
+				area, hint
+			]),
+			noneEl, invalidList, status
+		]);
+		VC.openDialog({
+			title: S('Add backup codes'),
+			body: body,
+			submitLabel: S('Save codes'),
+			cancelLabel: S('Cancel'),
+			onSubmit: async function () {
+				var res = parseNow();
+				if (!res.codes.length) {
+					noneEl.hidden = false;
+					area.focus();
+					return false;
+				}
+				if (res.invalid.length) {
+					var ok = await VC.confirmDialog(
+						S('Some lines are not valid codes'),
+						Sf('Save %1$s valid codes? These lines will not be saved: %2$s', [String(res.codes.length), res.invalid.join(', ')]),
+						{ confirmLabel: S('Save valid codes') }
+					);
+					if (!ok) return false;
+				}
+				var noteRec = findBackupCodeNote(service);
+				var merged = res.codes.slice();
+				var mergedDupes = Math.max(0, validLineCount(area.value) - res.codes.length);
+				var notePlain = null;
+				if (noteRec) {
+					notePlain = Object.assign({}, plainOf(noteRec) || {});
+					var old = CR.parseBackupCodes(String(notePlain.body || '')).codes;
+					/* Keep the note's existing order: new codes append, known
+					   ones are counted and never written twice. */
+					merged = old.slice();
+					res.codes.forEach(function (c) {
+						if (merged.indexOf(c) >= 0) mergedDupes++;
+						else merged.push(c);
+					});
+					notePlain.body = merged.join('\n');
+					notePlain.title = backupNoteTitle(service);
+					var tags = (notePlain.tags || []).slice();
+					if (tags.indexOf('backup-codes') < 0) tags.push('backup-codes');
+					notePlain.tags = tags;
+					var noteKey = zoneKeyOf(noteRec);
+					if (!noteKey) fail('session_expired');
+					var noteVersion = noteRec.version + 1;
+					var noteEnc = await CR.encryptItem(JSON.stringify(notePlain), noteKey, noteRec.itemId, noteVersion);
+					var savedNote = await api('/items/' + encodeURIComponent(noteRec.itemId), {
+						method: 'PUT',
+						json: { base_version: noteRec.version, ciphertext: noteEnc.ciphertext, wrapped_cek: noteEnc.wrappedCek }
+					});
+					noteRec.version = Number((savedNote && savedNote.version) || noteVersion);
+					noteRec.ciphertext = noteEnc.ciphertext;
+					noteRec.wrappedCek = noteEnc.wrappedCek;
+					noteRec.plain = notePlain;
+				} else {
+					notePlain = {
+						schema: 1, type: 'note', title: backupNoteTitle(service),
+						body: merged.join('\n'), tags: ['backup-codes'],
+						folder: plain.folder || '', favorite: false, notes: ''
+					};
+					var zoneKey = zoneKeyOf(rec);
+					if (!zoneKey) fail('session_expired');
+					var noteId = await newItemId();
+					var enc = await CR.encryptItem(JSON.stringify(notePlain), zoneKey, noteId, 1);
+					var payload = { item_id: noteId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek };
+					if (rec.collectionId) payload.collection_id = rec.collectionId;
+					var created = await api('/items', { method: 'POST', json: payload });
+					var savedNew = (created && created.item) || created || {};
+					state.items.set(noteId, {
+						itemId: noteId, collectionId: rec.collectionId || null,
+						version: Number(savedNew.version) || 1,
+						ciphertext: savedNew.ciphertext || enc.ciphertext,
+						wrappedCek: savedNew.wrapped_cek || savedNew.wrappedCek || enc.wrappedCek,
+						createdAt: savedNew.created_at || null, updatedAt: savedNew.updated_at || null,
+						plain: notePlain
+					});
+				}
+				refreshFilterOptions();
+				renderList();
+				var msg = Sf('Codes saved: %s.', [String(merged.length)]);
+				if (mergedDupes) msg += ' ' + Sf('Duplicates merged: %s.', [String(mergedDupes)]);
+				announce(msg);
+				/* Never echo the codes after save: the form is gone with the
+				   dialog, and the encrypted note is the only copy. */
+				return true;
+			}
+		});
+	}
+
+	/* ---------- AIM-17 per-item otpauth URI reveal (re-auth gated) ---------- */
+	function splitOtpIssuerAccount(title, username) {
+		var clean = String(title || '').trim();
+		var m = /^(.*) \(([^()]+)\)$/.exec(clean);
+		if (m) return { issuer: m[1].trim(), account: m[2].trim() };
+		var user = String(username || '').trim();
+		if (user) return { issuer: clean, account: user };
+		return { issuer: '', account: clean };
+	}
+	function otpEntryOfPlain(plain) {
+		var parts = splitOtpIssuerAccount(plain.title, plain.username);
+		if (plain.totp && plain.totp.secret) {
+			var steam = plain.totp.encoding === 'steam';
+			return {
+				kind: steam ? 'steam' : 'totp',
+				secret: plain.totp.secret,
+				algo: String(plain.totp.algo || 'sha256').toUpperCase(),
+				digits: steam ? 5 : (plain.totp.digits || 6),
+				period: steam ? 30 : (plain.totp.period || 30),
+				issuer: parts.issuer, account: parts.account
+			};
+		}
+		if (plain.hotp && plain.hotp.secret) {
+			return {
+				kind: 'hotp',
+				secret: plain.hotp.secret,
+				algo: String(plain.hotp.algo || 'sha256').toUpperCase(),
+				digits: plain.hotp.digits || 6,
+				period: 30,
+				counter: Number.isSafeInteger(plain.hotp.counter) && plain.hotp.counter >= 0 ? plain.hotp.counter : 0,
+				issuer: parts.issuer, account: parts.account
+			};
+		}
+		return null;
+	}
+	var otpUriApi = null;
+	function revealOtpAuthUri(rec, plain) {
+		var entry = otpEntryOfPlain(plain);
+		if (!entry || otpUriApi) return;
+		reauthThen('Authenticate to show the otpauth URI', function () {
+			var uri;
+			try { uri = CR.otpauthUri(entry); } catch (e) { reportError(e); return; }
+			openOtpUriDialog(uri);
+		});
+	}
+	function openOtpUriDialog(uri) {
+		var valueEl = el('input', {
+			class: 'vc-input', type: 'text', readonly: 'readonly',
+			'aria-label': S('otpauth URI'), id: 'vc-otpauth-uri'
+		});
+		valueEl.value = uri;
+		var copyBtn = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Copy URI')
+		});
+		copyBtn.addEventListener('click', function () {
+			copyText(valueEl.value, 'URI copied.').catch(function (e) { reportError(e); });
+		});
+		var copyRow = el('div', { class: 'vc-copy-row' }, [valueEl, copyBtn]);
+		var hiddenMsg = el('p', {
+			class: 'vc-auth__hint', role: 'status', hidden: 'hidden',
+			text: S('URI hidden. Open it again to show it.')
+		});
+		var body = el('div', { class: 'vc-form' }, [
+			el('p', { class: 'vc-callout vc-callout--warning', text: S('This URI is a permanent secret. Anyone who sees it can generate your codes. It hides after 30 seconds.') }),
+			copyRow, hiddenMsg
+		]);
+		var timer = null;
+		var api = VC.openDialog({
+			title: S('Show otpauth URI'), body: body,
+			hideSubmit: true, cancelLabel: S('Close'), noDirtyGuard: true
+		});
+		otpUriApi = api;
+		function hide() {
+			if (timer) { clearTimeout(timer); timer = null; }
+			valueEl.value = '';
+			copyRow.hidden = true;
+			hiddenMsg.hidden = false;
+		}
+		function onVisibility() {
+			if (document.visibilityState === 'hidden') hide();
+		}
+		timer = window.setTimeout(hide, 30000);
+		document.addEventListener('visibilitychange', onVisibility);
+		api.dialog.addEventListener('close', function () {
+			if (timer) { clearTimeout(timer); timer = null; }
+			document.removeEventListener('visibilitychange', onVisibility);
+			if (otpUriApi === api) otpUriApi = null;
+		});
 	}
 
 	/* ---------- editor (create/edit, F7 plaintext inside ciphertext) ---------- */
@@ -2314,8 +2828,93 @@
 			   would block scheme-less values before the forgiving https://
 			   prefix in onSubmit can run. */
 			keepAdv('website', textField('vc-ed-website', S('Website'), p.website || '', { inputmode: 'url' }));
-			keepAdv('totp', textField('vc-ed-totp', S('TOTP secret (Base32, optional)'),
+			var totpF = keepAdv('totp', textField('vc-ed-totp', S('TOTP secret (Base32, optional)'),
 				(p.totp && p.totp.secret) || '', { autocapitalize: 'characters', spellcheck: 'false' }));
+			/* Paste an otpauth URI / GA migration payload / authenticator JSON
+			   instead of decoding it by hand. The field keeps the normalized
+			   secret plus the payload's metadata in field-scoped state; the
+			   save path below prefers that metadata. Never shows the secret
+			   anywhere but the (already secret-bearing) input itself. */
+			var totpParsedMeta = null;   // {algo, digits, period, encoding?}
+			var totpInvalid = null;     // translated error while in an invalid parsed state
+			var totpLastFill = null;    // value the parser itself wrote (not a user edit)
+			var totpBadge = el('p', { class: 'vc-auth__hint vc-totp-badge', hidden: 'hidden' });
+			var totpErrEl = el('p', { class: 'vc-field__error', role: 'alert', hidden: 'hidden' });
+			totpF.node.appendChild(totpBadge);
+			totpF.node.appendChild(totpErrEl);
+			function setTotpState(meta, invalid, badgeText) {
+				totpParsedMeta = meta;
+				totpInvalid = invalid;
+				totpBadge.textContent = badgeText || '';
+				totpBadge.hidden = !badgeText;
+				totpErrEl.textContent = invalid || '';
+				totpErrEl.hidden = !invalid;
+			}
+			function handleTotpInput() {
+				var value = totpF.input.value;
+				if (totpLastFill !== null && value === totpLastFill) return;
+				totpLastFill = null;
+				var trimmed = value.trim();
+				var lower = trimmed.toLowerCase();
+				var looksJson = trimmed.charAt(0) === '{';
+				if (!(lower.indexOf('otpauth://') === 0 || lower.indexOf('otpauth-migration://') === 0 || looksJson)) {
+					setTotpState(null, null, null);
+					return;
+				}
+				if (trimmed.length > 16384) { setTotpState(null, errText('otp_payload_too_large'), null); return; }
+				var res;
+				try {
+					if (lower.indexOf('otpauth-migration://') === 0) res = CR.parseOtpMigration(trimmed);
+					else if (lower.indexOf('otpauth://') === 0) res = CR.parseOtpAuth(trimmed);
+					else res = CR.parseAuthenticatorJson(JSON.parse(trimmed));
+				} catch (e) {
+					var code = (e && e.code) || 'otp_uri_invalid';
+					setTotpState(null, errText(code), null);
+					return;
+				}
+				if (res.entries.length > 1) {
+					setTotpState(null, Sf('This payload holds %s accounts. Import them together with "Import from authenticator app" or the command-line import.', [String(res.entries.length)]), null);
+					return;
+				}
+				if (res.entries.length === 0) {
+					setTotpState(null, errText(res.skipped.length ? res.skipped[0].reason : 'otp_no_entries'), null);
+					return;
+				}
+				var entry = res.entries[0];
+				if (entry.kind === 'hotp') {
+					/* A HOTP URI belongs in the HOTP fields, not the TOTP one:
+					   saving it as TOTP would silently drop the counter. */
+					hotpF.input.value = entry.secret;
+					hotpCounterF.input.value = String(entry.counter);
+					totpF.input.value = '';
+					totpLastFill = null;
+					setTotpState(null, null, null);
+					hotpBadge.textContent = Sf('HOTP · counter %s', [String(entry.counter)]);
+					hotpBadge.hidden = false;
+					return;
+				}
+				hotpBadge.hidden = true;
+				var meta = { algo: entry.algo, digits: entry.digits, period: entry.period };
+				if (entry.kind === 'steam') meta.encoding = 'steam';
+				totpF.input.value = entry.secret;
+				totpLastFill = entry.secret;
+				var badge = otpMetaLabel(meta);
+				if (entry.algo === 'SHA1' && entry.kind !== 'steam') badge += ' · ' + S('SHA-1 is the legacy default; most authenticator apps still use it.');
+				setTotpState(meta, null, badge);
+			}
+			totpF.input.addEventListener('input', handleTotpInput);
+			totpF.input.addEventListener('paste', function () { window.setTimeout(handleTotpInput, 0); });
+			var hotpF = keepAdv('hotp_secret', textField('vc-ed-hotp', S('HOTP secret (Base32)'),
+				(p.hotp && p.hotp.secret) || '', { autocapitalize: 'characters', spellcheck: 'false' }));
+			var hotpCounterF = keepAdv('hotp_counter', textField('vc-ed-hotp-counter', S('HOTP counter'),
+				String((p.hotp && Number.isSafeInteger(p.hotp.counter) && p.hotp.counter >= 0) ? p.hotp.counter : 0),
+				{ inputmode: 'numeric' }));
+			hotpCounterF.node.appendChild(el('p', {
+				class: 'vc-auth__hint',
+				text: S('Set this to match the service if codes stop working.')
+			}));
+			var hotpBadge = el('p', { class: 'vc-auth__hint vc-hotp-badge', hidden: 'hidden' });
+			hotpF.node.appendChild(hotpBadge);
 			keepAdv('notes', areaField('vc-ed-notes', S('Notes'), p.notes || ''));
 		} else if (type === 'note') {
 			keep('body', areaField('vc-ed-body', S('Body'), p.body || ''));
@@ -2499,12 +3098,52 @@
 					if (website && !/^[a-z][a-z0-9+.-]*:\/\//i.test(website)) website = 'https://' + website;
 					plain.website = website;
 					plain.notes = val('notes');
-					var totpSecret = val('totp');
+					if (totpInvalid) {
+						if (VC.markFieldError) VC.markFieldError(totpF.input, totpInvalid);
+						totpF.input.focus();
+						fail('invalid_payload');
+					}
+					var totpSecret = val('totp').toUpperCase().replace(/[\s-]/g, '');
+					var prevTotp = p.totp || null;
 					if (totpSecret) {
-						var dflt = CR.totpDefault ? CR.totpDefault() : { algo: 'sha256', digits: 6, period: 30 };
-						plain.totp = { secret: totpSecret.toUpperCase().replace(/[\s-]/g, ''), algo: 'sha256', digits: dflt.digits, period: dflt.period };
+						/* Metadata round-trip (AIM-07/NN-05): parsed paste metadata
+						   wins; an unchanged secret keeps the stored parameters
+						   byte-for-byte; a new secret gets product defaults. */
+						if (totpParsedMeta) {
+							plain.totp = Object.assign({}, totpParsedMeta, { secret: totpSecret });
+						} else if (prevTotp && String(prevTotp.secret || '').toUpperCase() === totpSecret) {
+							plain.totp = Object.assign({}, prevTotp, { secret: totpSecret });
+						} else {
+							var dflt = CR.totpDefault ? CR.totpDefault() : { algo: 'sha256', digits: 6, period: 30 };
+							plain.totp = { secret: totpSecret, algo: dflt.algo, digits: dflt.digits, period: dflt.period };
+						}
 					} else {
 						delete plain.totp;
+					}
+					/* AIM-11/NN-12: HOTP has its own fields; an untouched
+					   edit keeps secret/algorithm/digits/counter byte-for-byte,
+					   and a TOTP-only edit never drops a stored HOTP. */
+					var hotpSecret = val('hotp_secret').toUpperCase().replace(/[\s-]/g, '');
+					var prevHotp = p.hotp || null;
+					if (hotpSecret) {
+						var counterRaw = val('hotp_counter');
+						var counterText = counterRaw === '' ? '0' : counterRaw;
+						var hotpCounter = Number(counterText);
+						if (!/^\d+$/.test(counterText) || !Number.isSafeInteger(hotpCounter)) {
+							if (VC.markFieldError) VC.markFieldError(hotpCounterF.input, S('The counter must be a whole number of 0 or more.'));
+							hotpCounterF.input.focus();
+							fail('invalid_payload');
+						}
+						var dfltH = CR.totpDefault ? CR.totpDefault() : { algo: 'sha256', digits: 6 };
+						var prevDigits = prevHotp && (prevHotp.digits === 6 || prevHotp.digits === 8) ? prevHotp.digits : 6;
+						plain.hotp = {
+							secret: hotpSecret,
+							algo: (prevHotp && prevHotp.algo) || dfltH.algo,
+							digits: prevDigits,
+							counter: hotpCounter
+						};
+					} else {
+						delete plain.hotp;
 					}
 				} else if (type === 'note') {
 					plain.body = fields.body.input.value;
@@ -3706,6 +4345,8 @@
 			// The primary CTA must always exist — an empty vault is exactly
 			// where "New item" matters most (no dead ends).
 			defs.push({ id: 'vc-page-new', label: S('New item'), primary: true, onClick: function () { openNewItem(); } });
+			// AIM-04: migration is a secondary journey next to item creation.
+			defs.push({ id: 'vc-page-import', label: S('Import from authenticator app'), onClick: function () { openImportDialog(); } });
 		}
 		if (unlocked) {
 			defs.push({ id: 'vc-page-lock', label: S('Lock vault'), onClick: function () { lockVault('manual'); } });
@@ -4248,6 +4889,25 @@
 			el('p', { class: 'vc-dialog__text', text: S('Anyone with this link can open it once. After that it stops working.') }),
 			el('div', { class: 'vc-copy-row' }, [input, copy])
 		];
+		/* AIM-13 (client-side, documented deviation): the claim URL's
+		   fragment never reaches the server, so a server-rendered QR could
+		   not contain the exact link. The QR is drawn here from the same
+		   string the input holds, on demand, and the URL stays as text. */
+		var qrBox = el('div', { class: 'vc-claim-qr', id: 'vc-claim-qr' });
+		var qrBtn = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
+			text: S('Show QR'), 'aria-expanded': 'false', 'aria-controls': 'vc-claim-qr'
+		});
+		var qrShown = false;
+		qrBtn.addEventListener('click', function () {
+			qrShown = !qrShown;
+			qrBtn.textContent = qrShown ? S('Hide QR') : S('Show QR');
+			qrBtn.setAttribute('aria-expanded', qrShown ? 'true' : 'false');
+			if (qrShown) renderClaimQr(url, qrBox);
+			else clearClaimQr(qrBox);
+		});
+		children.push(el('div', { class: 'vc-gen-row' }, [qrBtn]));
+		children.push(qrBox);
 		if (pass) {
 			var passInput = el('input', {
 				class: 'vc-input', type: 'text', readonly: 'readonly',
@@ -4264,11 +4924,12 @@
 			children.push(el('p', { class: 'vc-callout vc-callout--warning', text: S('Share the passphrase through a different channel than the link.') }));
 		}
 		children.push(el('p', { class: 'vc-callout vc-callout--warning', text: S('Send the whole link — including the part after #. Without it, the secret cannot be opened.') }));
-		VC.openDialog({
+		var dlgApi = VC.openDialog({
 			title: S('Link ready'), noDirtyGuard: true,
 			body: el('div', { class: 'vc-form' }, children),
 			hideSubmit: true, cancelLabel: S('Done')
 		});
+		dlgApi.dialog.addEventListener('close', function () { clearClaimQr(qrBox); });
 	}
 	async function createClaim(params, fragment, pass) {
 		var claimId = newClaimId();
@@ -4727,12 +5388,18 @@
 			listBox.appendChild(el('p', { class: 'vc-dialog__text', text: S('No agent access granted yet. Grant access from an item in your vault.') }));
 		} else {
 			agents.forEach(function (a) {
+				var sub = agentStatusLabel(a.status) + ' · ' + S('Expires') + ' ' + fmtDateTime(a.expires_at);
+				if (a.mine === false) {
+					var coll = a.collection_id ? state.collections.get(Number(a.collection_id)) : null;
+					if (coll && coll.name) sub += ' · ' + coll.name;
+					sub += ' · ' + Sf('Granted by %s', [a.owner_display_name || a.owner_uid || '']);
+				}
 				var kids = [
 					el('span', { class: 'vc-item-row__main' }, [
 						el('span', { class: 'vc-item-row__title', text: a.label }),
 						el('span', {
 							class: 'vc-item-row__sub',
-							text: agentStatusLabel(a.status) + ' · ' + S('Expires') + ' ' + fmtDateTime(a.expires_at)
+							text: sub
 						})
 					])
 				];
@@ -4877,6 +5544,954 @@
 				}).catch(function () { /* defaults stay */ });
 			}
 		});
+	}
+
+	/* ---------- authenticator import (AIM-04), dedupe (AIM-12), undo (AIM-16) ---------- */
+
+	var OTP_IMAGE_MAX_BYTES = 20 * 1024 * 1024;
+	var OTP_IMAGE_MAX_SIDE = 4096;
+	var OTP_EXPORT_MAX_BYTES = 5 * 1024 * 1024;
+	var zxingLoader = null;
+	/* AIM-13: the writer is a separate IIFE build with its own wasm. It is
+	   loaded only when the user asks for the claim-link QR, and the module
+	   reference is cached here because window.ZXingWASM is shared with the
+	   reader build and a later reader load overwrites the global. */
+	var zxingWriterLoader = null;
+	var zxingWriterModule = null;
+
+	function otpImportFail(code, msgid) {
+		var e = new Error(msgid ? S(msgid) : errText(code));
+		e.code = code;
+		return e;
+	}
+	function otpEntryKeyOf(e) {
+		/* Same tuple as the shared parser's dedupe rule: a re-pasted entry
+		   collapses, a renamed one does not. */
+		return [e.kind, e.issuer || '', e.account || '',
+			String(e.secret || '').toUpperCase(), e.algo || '',
+			String(e.digits || ''),
+			e.kind === 'hotp' ? 'c' + e.counter : 'p' + e.period].join('\u0000');
+	}
+	/* What makes two entries the same OTP secret for the vault index:
+	   parameters + secret. Issuer/account are deliberately excluded (a
+	   renamed item is still the same secret). */
+	function otpSecretKeyOf(e) {
+		return [String(e.secret || '').toUpperCase(), String(e.algo || '').toUpperCase(),
+			String(e.digits || ''),
+			e.kind === 'hotp' ? 'c' + e.counter : 'p' + e.period].join('|');
+	}
+	function otpEntriesOfPlain(p) {
+		var out = [];
+		if (p && p.totp && p.totp.secret) {
+			out.push({
+				kind: p.totp.encoding === 'steam' ? 'steam' : 'totp',
+				secret: p.totp.secret, algo: p.totp.algo || 'sha256',
+				digits: p.totp.digits || 6, period: p.totp.period || 30
+			});
+		}
+		if (p && p.hotp && p.hotp.secret) {
+			out.push({
+				kind: 'hotp', secret: p.hotp.secret, algo: p.hotp.algo || 'sha256',
+				digits: p.hotp.digits || 6, period: 30,
+				counter: Number(p.hotp.counter) || 0
+			});
+		}
+		return out;
+	}
+	function otpIdentityKey(issuer, account) {
+		return String(issuer || '').trim().toLowerCase()
+			+ '\u0000' + String(account || '').trim().toLowerCase();
+	}
+	function otpTitle(e) {
+		var issuer = String((e && e.issuer) || '').trim();
+		var account = String((e && e.account) || '').trim();
+		var title = issuer && account ? issuer + ' (' + account + ')'
+			: (issuer || account || S('Authenticator'));
+		return title.slice(0, 255);
+	}
+	function otpEntryMeta(e) {
+		if (e.kind === 'hotp') return Sf('HOTP · counter %s', [String(e.counter)]);
+		return otpMetaLabel({
+			algo: e.algo, digits: e.digits, period: e.period,
+			encoding: e.kind === 'steam' ? 'steam' : undefined
+		});
+	}
+
+	/* AIM-12: index OTP secrets under HMAC-SHA256 with a random
+	   per-session key. A bare hash of a Base32 secret is reversible by
+	   guessing, so the key is mandatory; only digests are stored and the
+	   whole index dies on lock (wipeOtpSession). */
+	async function otpSessionKey() {
+		if (state.otp.dedupeKey) return state.otp.dedupeKey;
+		if (!window.crypto || !window.crypto.subtle || !window.crypto.getRandomValues) return null;
+		var raw = window.crypto.getRandomValues(new Uint8Array(32));
+		try {
+			state.otp.dedupeKey = await window.crypto.subtle.importKey(
+				'raw', raw, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+		} catch (e) {
+			state.otp.dedupeKey = null;
+		} finally {
+			raw.fill(0);
+		}
+		return state.otp.dedupeKey;
+	}
+	async function otpIndexHash(e) {
+		var key = await otpSessionKey();
+		if (!key) return null;
+		var data = new TextEncoder().encode(otpSecretKeyOf(e));
+		try {
+			var sig = new Uint8Array(await window.crypto.subtle.sign('HMAC', key, data));
+			return Array.from(sig).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+		} finally {
+			data.fill(0);
+		}
+	}
+	async function buildOtpDedupeIndex() {
+		var map = new Map();
+		if (!(await otpSessionKey())) return { available: false, map: map };
+		var recs = Array.from(state.items.values());
+		for (var i = 0; i < recs.length; i++) {
+			var rec = recs[i];
+			var p = plainOf(rec);
+			if (!p) continue;
+			var title = String(p.title || rec.itemId);
+			var entries = otpEntriesOfPlain(p);
+			for (var j = 0; j < entries.length; j++) {
+				var h = await otpIndexHash(entries[j]);
+				if (!h) continue;
+				var arr = map.get(h) || [];
+				arr.push({ itemId: rec.itemId, title: title });
+				map.set(h, arr);
+			}
+		}
+		state.otp.dedupeMap = map;
+		return { available: true, map: map };
+	}
+	function wipeOtpSession() {
+		state.otp.dedupeKey = null;
+		state.otp.dedupeMap = null;
+		state.otp.lastImport = null;
+		hideUndoBanner();
+	}
+
+	function vendorAssetUrl(file) {
+		if (window.OC && typeof OC.filePath === 'function') {
+			return OC.filePath('vaultcheck', 'js', 'vendor/' + file);
+		}
+		var roots = window.OC && OC.appswebroots;
+		if (roots && roots.vaultcheck) return roots.vaultcheck + '/js/vendor/' + file;
+		return 'js/vendor/' + file;
+	}
+	function loadZxingReader() {
+		if (window.ZXingWASM) return Promise.resolve(window.ZXingWASM);
+		if (zxingLoader) return zxingLoader;
+		zxingLoader = new Promise(function (resolve, reject) {
+			var script = document.createElement('script');
+			script.src = vendorAssetUrl('zxing-reader.js');
+			script.async = true;
+			script.onload = function () {
+				if (window.ZXingWASM) resolve(window.ZXingWASM);
+				else reject(otpImportFail('qr_reader_unavailable', 'The QR reader could not be loaded. Paste the link text instead.'));
+			};
+			script.onerror = function () {
+				zxingLoader = null;
+				reject(otpImportFail('qr_reader_unavailable', 'The QR reader could not be loaded. Paste the link text instead.'));
+			};
+			document.head.appendChild(script);
+		});
+		return zxingLoader;
+	}
+	/* AIM-13 claim-link QR, drawn client-side (see showClaimLink): the
+	   fragment is never handed to the server, so no server endpoint could
+	   encode the exact URL. Loads the vendored zxing-wasm writer IIFE and
+	   its wasm from this app's static path only (no CDN). */
+	function loadZxingWriter() {
+		if (zxingWriterModule) return Promise.resolve(zxingWriterModule);
+		if (zxingWriterLoader) return zxingWriterLoader;
+		zxingWriterLoader = new Promise(function (resolve, reject) {
+			var script = document.createElement('script');
+			script.src = vendorAssetUrl('zxing-writer.js');
+			script.async = true;
+			script.onload = function () {
+				var mod = window.ZXingWASM;
+				if (mod && mod.writeBarcode) {
+					zxingWriterModule = mod;
+					resolve(mod);
+				} else {
+					zxingWriterLoader = null;
+					reject(new Error('qr_writer_unavailable'));
+				}
+			};
+			script.onerror = function () {
+				zxingWriterLoader = null;
+				reject(new Error('qr_writer_unavailable'));
+			};
+			document.head.appendChild(script);
+		});
+		return zxingWriterLoader;
+	}
+	function clearClaimQr(box) {
+		if (box._vcObjectUrl) {
+			try { URL.revokeObjectURL(box._vcObjectUrl); } catch (e) { /* already gone */ }
+			box._vcObjectUrl = null;
+		}
+		while (box.firstChild) box.removeChild(box.firstChild);
+	}
+	async function renderClaimQr(url, box) {
+		clearClaimQr(box);
+		box.appendChild(el('p', { class: 'vc-loading', role: 'status', text: S('Drawing the QR code…') }));
+		try {
+			var ZX = await loadZxingWriter();
+			var wasmUrl = vendorAssetUrl('zxing_writer.wasm');
+			await ZX.prepareZXingModule({
+				overrides: {
+					locateFile: function (path, prefix) {
+						return /\.wasm(\?|$)/.test(path) ? wasmUrl : prefix + path;
+					}
+				}
+			});
+			var res = await ZX.writeBarcode(url, { format: 'QRCode', scale: 4, addQuietZones: true });
+			if (res.error) throw new Error(res.error);
+			if (!res.image) throw new Error('qr_writer_unavailable');
+			clearClaimQr(box);
+			var objectUrl = URL.createObjectURL(res.image);
+			box._vcObjectUrl = objectUrl;
+			var img = el('img', {
+				class: 'vc-claim-qr__img',
+				alt: Sf('QR code for the one-time link: %s', [url])
+			});
+			img.src = objectUrl;
+			box.appendChild(img);
+		} catch (e) {
+			clearClaimQr(box);
+			box.appendChild(el('p', {
+				class: 'vc-auth__error', role: 'alert',
+				text: S('The QR code could not be drawn. Copy the link instead.')
+			}));
+		}
+	}
+	/* AIM-04/AC-26/AC-78: the image never leaves this function. Bounds are
+	   checked from the file and the bitmap BEFORE any barcode decode. */
+	async function decodeQrImage(file) {
+		if (!/^image\/(png|jpeg)$/.test(String(file.type || ''))) {
+			throw otpImportFail('image_type_unsupported', 'That image type is not supported. Use a PNG or JPG.');
+		}
+		if (file.size > OTP_IMAGE_MAX_BYTES) {
+			throw otpImportFail('image_too_large', 'That image is too large. Use one up to 4096 × 4096 pixels and 20 MB.');
+		}
+		var bitmap = null;
+		try {
+			bitmap = await createImageBitmap(file);
+		} catch (e) {
+			throw otpImportFail('image_invalid', 'That image could not be read. Use a PNG or JPG screenshot of the QR code.');
+		}
+		try {
+			if (bitmap.width > OTP_IMAGE_MAX_SIDE || bitmap.height > OTP_IMAGE_MAX_SIDE) {
+				throw otpImportFail('image_too_large', 'That image is too large. Use one up to 4096 × 4096 pixels and 20 MB.');
+			}
+			var text = null;
+			if ('BarcodeDetector' in window) {
+				try {
+					var formats = await window.BarcodeDetector.getSupportedFormats();
+					if (!formats || formats.indexOf('qr_code') >= 0) {
+						var detector = new window.BarcodeDetector({ formats: ['qr_code'] });
+						var codes = await detector.detect(bitmap);
+						if (codes && codes.length && codes[0].rawValue) text = codes[0].rawValue;
+					}
+				} catch (e) { text = null; }
+			}
+			if (!text) {
+				var ZXing = await loadZxingReader();
+				var wasmUrl = vendorAssetUrl('zxing_reader.wasm');
+				await ZXing.prepareZXingModule({
+					overrides: {
+						locateFile: function (path, prefix) {
+							return /\.wasm(\?|$)/.test(path) ? wasmUrl : prefix + path;
+						}
+					}
+				});
+				var results = await ZXing.readBarcodesFromImageFile(file, {
+					formats: ['QRCode'], tryHarder: true, maxNumberOfSymbols: 1
+				});
+				if (results && results.length && results[0].text) text = results[0].text;
+			}
+			if (!text) {
+				throw otpImportFail('qr_not_found', 'No QR code was found in that image. Try a sharper screenshot of the QR code.');
+			}
+			return text;
+		} finally {
+			if (bitmap && bitmap.close) bitmap.close();
+		}
+	}
+
+	/* One payload feeder: every source (paste, file, QR image) ends up as
+	   text, so parsing has exactly one path. Never logs the text. */
+	async function parseImportText(text) {
+		var out = { entries: [], skipped: [], errors: [], batches: null, duplicates: 0 };
+		if (new TextEncoder().encode(String(text || '')).length > OTP_EXPORT_MAX_BYTES) {
+			throw otpImportFail('otp_payload_too_large');
+		}
+		var rawText = String(text || '');
+		var lines = rawText.split(/\r\n|\r|\n/);
+		var migration = [];
+		var seen = Object.create(null);
+		function addResult(r, lineNo) {
+			((r && r.entries) || []).forEach(function (e) {
+				var k = otpEntryKeyOf(e);
+				if (seen[k]) { out.duplicates++; return; }
+				seen[k] = true;
+				out.entries.push(e);
+			});
+			((r && r.skipped) || []).forEach(function (s) {
+				out.skipped.push({ reason: s.reason, line: lineNo || 0 });
+			});
+		}
+		function pushError(code, lineNo, meta) {
+			/* Third-party registry errors carry the detected format and the
+			   KDF they would need (AC-47/AC-76); the review names the app
+			   instead of showing a generic sentence. */
+			out.errors.push({
+				code: code || 'otp_payload_invalid',
+				line: lineNo || 0,
+				format: (meta && meta.format) || null,
+				requires: (meta && meta.requires) || null
+			});
+		}
+		/* A whole JSON export (pretty-printed, multi-line) is one payload,
+		   not one payload per line. JSONL and mixed text still fall
+		   through to the line loop when the text is not valid JSON. */
+		var whole = rawText.trim();
+		if (whole.charAt(0) === '{' || whole.charAt(0) === '[') {
+			var wholeDoc = null;
+			try { wholeDoc = JSON.parse(whole); } catch (e) { wholeDoc = null; }
+			if (wholeDoc !== null) {
+				try {
+					addResult(CR.parseAuthenticatorJson(wholeDoc), 0);
+				} catch (e) {
+					pushError((e && e.code) || 'otp_payload_invalid', 0, e);
+				}
+				return out;
+			}
+		}
+		for (var i = 0; i < lines.length; i++) {
+			var line = lines[i].trim();
+			if (!line || line.charAt(0) === '#') continue;
+			var lower = line.toLowerCase();
+			try {
+				if (lower.indexOf('otpauth-migration://') === 0) {
+					migration.push(CR.parseOtpMigration(line));
+				} else if (lower.indexOf('otpauth://') === 0) {
+					addResult(CR.parseOtpAuth(line), i + 1);
+				} else if (line.charAt(0) === '{' || line.charAt(0) === '[') {
+					if (new TextEncoder().encode(line).length > OTP_EXPORT_MAX_BYTES) throw otpImportFail('otp_payload_too_large');
+					addResult(CR.parseAuthenticatorJson(JSON.parse(line)), i + 1);
+				} else {
+					throw otpImportFail('otp_uri_invalid');
+				}
+			} catch (e) {
+				pushError((e && e.code) || 'otp_payload_invalid', i + 1, e);
+			}
+		}
+		var batched = migration.filter(function (r) { return !!r.batch; });
+		if (migration.length && batched.length === migration.length) {
+			var size = migration[0].batch.size;
+			var batchId = migration[0].batch.id;
+			var byIndex = Object.create(null);
+			var mismatch = false;
+			migration.forEach(function (r) {
+				if (r.batch.id !== batchId || r.batch.size !== size) { mismatch = true; return; }
+				if (byIndex[r.batch.index]) return; // same QR pasted twice counts once
+				byIndex[r.batch.index] = r;
+			});
+			if (mismatch) {
+				pushError('otp_batch_mismatch', 0);
+			} else {
+				var have = Object.keys(byIndex).length;
+				var missing = [];
+				for (var b = 0; b < size; b++) if (!byIndex[b]) missing.push(b);
+				out.batches = { have: have, size: size, missing: missing };
+				if (!missing.length) {
+					var ordered = [];
+					for (var oi = 0; oi < size; oi++) ordered.push(byIndex[oi]);
+					try {
+						var merged = CR.mergeOtpMigration(ordered);
+						out.duplicates += merged.duplicates || 0;
+						addResult(merged, 0);
+					} catch (e) {
+						pushError((e && e.code) || 'otp_payload_invalid', 0);
+					}
+				}
+			}
+		} else {
+			migration.forEach(function (r) { addResult(r, 0); });
+		}
+		return out;
+	}
+
+	function openImportDialog() {
+		if (!state.vmk) { announce(errText('session_expired')); return; }
+		if (state.otp.importApi) return;
+
+		var entries = [];
+		var skipped = [];
+		var errors = [];
+		var sourceErrors = [];
+		var batches = null;
+		var rowSelected = [];
+		var rowOverride = [];
+		var rowMatches = [];
+		var rowCheckboxes = [];
+		var skipDupes = true;
+		var parseSeq = 0;
+		var parseTimer = null;
+		var importDone = false;
+		var dedupeIndex = null;
+		var submitBtn = null;
+		var cancelBtn = null;
+
+		var wrap = el('div', { class: 'vc-form vc-import' });
+		var textF = areaField('vc-import-text', S('Paste links or an export'), '', { rows: '6', spellcheck: 'false' });
+		wrap.appendChild(textF.node);
+		wrap.appendChild(el('p', { class: 'vc-auth__hint', text: S('One otpauth:// link per line, or an authenticator JSON export.') }));
+
+		var fileInput = el('input', {
+			type: 'file', class: 'vc-file-input', id: 'vc-import-file',
+			accept: '.json,.txt,application/json,text/plain'
+		});
+		wrap.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-import-file', text: S('Choose a file') }),
+			fileInput,
+			el('p', { class: 'vc-auth__hint', text: S('JSON or text export, read in this browser only.') })
+		]));
+
+		var imageInput = el('input', {
+			type: 'file', class: 'vc-file-input', id: 'vc-import-image',
+			accept: 'image/png,image/jpeg'
+		});
+		wrap.appendChild(el('div', { class: 'vc-field' }, [
+			el('label', { class: 'vc-label', 'for': 'vc-import-image', text: S('Choose a QR image') }),
+			imageInput,
+			el('p', { class: 'vc-auth__hint', text: S('PNG or JPG up to 20 MB and 4096 × 4096 pixels, decoded in this browser only.') })
+		]));
+
+		var zoneSelect = null;
+		var writable = Array.from(state.collections.values()).filter(function (c) {
+			return c.status === 'active' && c.ck && roleRank(c.role) >= 2;
+		});
+		if (writable.length) {
+			zoneSelect = el('select', { class: 'vc-select', id: 'vc-import-zone', name: 'vc-import-zone' });
+			zoneSelect.appendChild(el('option', { value: '', text: S('My Vault') }));
+			writable.forEach(function (c) {
+				zoneSelect.appendChild(el('option', { value: String(c.id), text: c.name || S('Shared vault') }));
+			});
+			if (typeof state.vaultScope === 'number' && writable.some(function (c) { return c.id === state.vaultScope; })) {
+				zoneSelect.value = String(state.vaultScope);
+			}
+			wrap.appendChild(el('div', { class: 'vc-field' }, [
+				el('label', { class: 'vc-label', 'for': 'vc-import-zone', text: S('Save to') }),
+				zoneSelect
+			]));
+		}
+
+		var statusEl = el('p', { class: 'vc-auth__hint', id: 'vc-import-status', role: 'status', 'aria-live': 'polite' });
+		var batchEl = el('p', { class: 'vc-callout vc-callout--warning', id: 'vc-import-batches', role: 'status', hidden: 'hidden' });
+		var errorList = el('ul', { class: 'vc-health-list vc-import-errors', id: 'vc-import-errors', hidden: 'hidden' });
+		var dupesBox = el('div', { class: 'vc-import-dupes', id: 'vc-import-dupes' });
+		var warnList = el('ul', { class: 'vc-health-list vc-import-warnings', id: 'vc-import-warnings', hidden: 'hidden' });
+		var reviewBox = el('div', { class: 'vc-import-review', id: 'vc-import-review' });
+		var reportBox = el('div', { class: 'vc-import-report', id: 'vc-import-report', role: 'status' });
+		wrap.appendChild(statusEl);
+		wrap.appendChild(batchEl);
+		wrap.appendChild(errorList);
+		wrap.appendChild(dupesBox);
+		wrap.appendChild(warnList);
+		wrap.appendChild(reviewBox);
+		wrap.appendChild(reportBox);
+
+		function readTextFile(file) {
+			if (file.text) return file.text();
+			return new Promise(function (resolve, reject) {
+				var fr = new FileReader();
+				fr.onload = function () { resolve(String(fr.result || '')); };
+				fr.onerror = function () { reject(fr.error || otpImportFail('otp_payload_invalid')); };
+				fr.readAsText(file);
+			});
+		}
+		function selectedCount() {
+			var n = 0;
+			rowSelected.forEach(function (v) { if (v) n++; });
+			return n;
+		}
+		function updateSelectionStatus() {
+			var selected = selectedCount();
+			if (textF.input.value.trim()) {
+				statusEl.textContent = Sf('%1$s accounts found, %2$s selected.',
+					[String(entries.length), String(selected)]);
+			}
+			if (!submitBtn) return;
+			var incomplete = !!(batches && batches.missing.length);
+			submitBtn.disabled = importDone || incomplete || selected === 0;
+			submitBtn.textContent = selected > 0
+				? N('Import %n account', selected)
+				: S('Import');
+		}
+		function applySkipDupes() {
+			rowMatches.forEach(function (m, i) {
+				if (!m.length) return;
+				var want = skipDupes ? !!rowOverride[i] : true;
+				rowSelected[i] = want;
+				if (rowCheckboxes[i]) rowCheckboxes[i].checked = want;
+			});
+			updateSelectionStatus();
+		}
+		function setAllRows(checked) {
+			rowSelected = rowSelected.map(function () { return checked; });
+			rowCheckboxes.forEach(function (cb) { if (cb) cb.checked = checked; });
+			updateSelectionStatus();
+		}
+		function importRow(en, i) {
+			var cbId = 'vc-import-row-' + i;
+			var cb = el('input', { type: 'checkbox', id: cbId });
+			cb.checked = !!rowSelected[i];
+			cb.addEventListener('change', function () {
+				rowSelected[i] = cb.checked;
+				if (cb.checked) rowOverride[i] = true;
+				updateSelectionStatus();
+			});
+			rowCheckboxes[i] = cb;
+			var labelBits = [
+				el('span', { class: 'vc-item-row__title', text: otpTitle(en) }),
+				el('span', { class: 'vc-item-row__sub', text: [en.account, otpEntryMeta(en)].filter(Boolean).join(' · ') })
+			];
+			if (rowMatches[i].length) {
+				labelBits.push(el('span', { class: 'vc-badge vc-badge--neutral' }, [
+					el('span', { class: 'vc-badge__label', text: Sf('Already in your vault: %s', [rowMatches[i][0].title]) })
+				]));
+			}
+			var rowKids = [
+				cb,
+				el('label', { class: 'vc-import-row__label', 'for': cbId }, labelBits)
+			];
+			if (rowMatches[i].length) {
+				var anyway = el('button', {
+					type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small',
+					text: S('Import anyway'), 'aria-label': Sf('Import anyway: %s', [otpTitle(en)])
+				});
+				anyway.addEventListener('click', function () {
+					rowSelected[i] = true;
+					rowOverride[i] = true;
+					if (rowCheckboxes[i]) rowCheckboxes[i].checked = true;
+					updateSelectionStatus();
+				});
+				rowKids.push(anyway);
+			}
+			return el('li', { class: 'vc-item-row vc-item-row--static vc-import-row' }, rowKids);
+		}
+		function buildWarnings() {
+			var ident = new Map();
+			state.items.forEach(function (rec) {
+				var p = plainOf(rec);
+				if (!p) return;
+				var title = String(p.title || rec.itemId);
+				var keys = [title.trim().toLowerCase()];
+				if (p.totp && (p.totp.issuer || p.totp.account)) {
+					keys.push(otpIdentityKey(p.totp.issuer, p.totp.account));
+				}
+				keys.forEach(function (k) {
+					if (!k) return;
+					var arr = ident.get(k) || [];
+					arr.push({ itemId: rec.itemId, title: title });
+					ident.set(k, arr);
+				});
+			});
+			var out = [];
+			entries.forEach(function (en, i) {
+				var hitIds = rowMatches[i].map(function (m) { return m.itemId; });
+				var seenWarn = Object.create(null);
+				[otpTitle(en).trim().toLowerCase(), otpIdentityKey(en.issuer, en.account)].forEach(function (k) {
+					if (!k) return;
+					(ident.get(k) || []).forEach(function (hit) {
+						if (hitIds.indexOf(hit.itemId) >= 0 || seenWarn[hit.itemId]) return;
+						seenWarn[hit.itemId] = true;
+						out.push({ label: otpTitle(en), title: hit.title });
+					});
+				});
+			});
+			return out;
+		}
+		function renderReview() {
+			var dupCount = rowMatches.filter(function (m) { return m.length > 0; }).length;
+			statusEl.textContent = !textF.input.value.trim()
+				? S('Paste an export or choose a file to start.')
+				: Sf('%1$s accounts found, %2$s selected.', [String(entries.length), String(selectedCount())]);
+			if (batches) {
+				batchEl.hidden = false;
+				batchEl.textContent = Sf('%1$s of %2$s batches', [String(batches.have), String(batches.size)])
+					+ (batches.missing.length
+						? ' · ' + N('%n batch is missing. Add every QR code or link of this export.', batches.missing.length)
+						: '');
+			} else {
+				batchEl.hidden = true;
+				batchEl.textContent = '';
+			}
+			while (errorList.firstChild) errorList.removeChild(errorList.firstChild);
+			errorList.hidden = !errors.length && !skipped.length && !sourceErrors.length;
+			sourceErrors.forEach(function (msg) {
+				errorList.appendChild(el('li', { class: 'vc-health-row' }, [
+					el('span', { class: 'vc-health-issue', text: msg })
+				]));
+			});
+			/* A registry error names the app it came from (AC-47/AC-76): the
+			   generic code sentence would leave the user guessing. */
+			function importErrorText(er) {
+				if (er.format) {
+					var name = { aegis: 'Aegis', '2fas': '2FAS', authy: 'Authy' }[er.format] || String(er.format);
+					return er.requires
+						? Sf('The %1$s export is encrypted. This app cannot decrypt it; re-export it without a password and import it again.', [name])
+						: Sf('The %1$s export format is not supported here.', [name]);
+				}
+				return errText(er.code);
+			}
+			errors.forEach(function (er) {
+				errorList.appendChild(el('li', { class: 'vc-health-row' }, [
+					el('span', { class: 'vc-health-issue', text: er.line
+						? Sf('Line %1$s: %2$s', [String(er.line), importErrorText(er)])
+						: importErrorText(er) })
+				]));
+			});
+			skipped.forEach(function (s) {
+				errorList.appendChild(el('li', { class: 'vc-health-row' }, [
+					el('span', { class: 'vc-health-issue', text: Sf('Skipped: %s', [errText(s.reason)]) })
+				]));
+			});
+			while (dupesBox.firstChild) dupesBox.removeChild(dupesBox.firstChild);
+			if (dupCount) {
+				var skipCb = el('input', { type: 'checkbox', id: 'vc-import-skip-dupes' });
+				skipCb.checked = skipDupes;
+				skipCb.addEventListener('change', function () {
+					skipDupes = skipCb.checked;
+					applySkipDupes();
+				});
+				dupesBox.appendChild(el('div', { class: 'vc-field vc-switch-field' }, [
+					el('label', { 'for': 'vc-import-skip-dupes' }, [
+						skipCb,
+						document.createTextNode(' ' + N('Skip %n account already in your vault', dupCount))
+					])
+				]));
+			}
+			var warnings = entries.length ? buildWarnings() : [];
+			while (warnList.firstChild) warnList.removeChild(warnList.firstChild);
+			warnList.hidden = !warnings.length;
+			warnings.forEach(function (w) {
+				warnList.appendChild(el('li', { class: 'vc-health-row' }, [
+					el('span', { class: 'vc-health-issue', text: Sf('A different secret for %1$s: your vault has "%2$s". Check which one is right.', [w.label, w.title]) })
+				]));
+			});
+			while (reviewBox.firstChild) reviewBox.removeChild(reviewBox.firstChild);
+			if (entries.length) {
+				var selectAll = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Select all') });
+				selectAll.addEventListener('click', function () { setAllRows(true); });
+				var selectNone = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Select none') });
+				selectNone.addEventListener('click', function () { setAllRows(false); });
+				reviewBox.appendChild(el('div', { class: 'vc-import-review__head' }, [
+					el('h3', { class: 'vc-dialog__subtitle', text: S('Accounts to import') }),
+					el('div', { class: 'vc-btn-row' }, [selectAll, selectNone])
+				]));
+				var list = el('ul', { class: 'vc-list vc-import-list' });
+				entries.forEach(function (en, i) { list.appendChild(importRow(en, i)); });
+				reviewBox.appendChild(list);
+			}
+			updateSelectionStatus();
+		}
+		async function parseNow() {
+			if (importDone) return;
+			var seq = ++parseSeq;
+			var text = textF.input.value;
+			statusEl.textContent = S('Reading…');
+			var result;
+			try {
+				result = await parseImportText(text);
+			} catch (e) {
+				result = { entries: [], skipped: [], errors: [{ code: (e && e.code) || 'otp_payload_invalid', line: 0 }], batches: null, duplicates: 0 };
+			}
+			if (seq !== parseSeq) { result.entries.forEach(function (e) { e.secret = ''; }); return; }
+			/* Hash matches into locals: a slower older parse must never
+			   overwrite (or wipe) the entries of a newer one. */
+			var localEntries = result.entries;
+			var localMatches = [];
+			var localSelected = [];
+			var localOverride = [];
+			if (localEntries.length) {
+				if (!dedupeIndex) dedupeIndex = await buildOtpDedupeIndex();
+				if (seq !== parseSeq) { localEntries.forEach(function (e) { e.secret = ''; }); return; }
+				for (var i = 0; i < localEntries.length; i++) {
+					var h = dedupeIndex.available ? await otpIndexHash(localEntries[i]) : null;
+					var hits = (h && dedupeIndex.map.get(h)) || [];
+					localMatches.push(hits);
+					localOverride.push(false);
+					localSelected.push(hits.length === 0 || !skipDupes);
+				}
+				if (seq !== parseSeq) { localEntries.forEach(function (e) { e.secret = ''; }); return; }
+			}
+			entries = localEntries;
+			skipped = result.skipped;
+			errors = result.errors;
+			sourceErrors = [];
+			batches = result.batches;
+			rowMatches = localMatches;
+			rowOverride = localOverride;
+			rowSelected = localSelected;
+			rowCheckboxes = [];
+			renderReview();
+			if (entries.length) announce(Sf('%s accounts found.', [String(entries.length)]));
+		}
+		function scheduleParse() {
+			window.clearTimeout(parseTimer);
+			parseTimer = window.setTimeout(function () { parseNow(); }, 250);
+		}
+		function showImportError(e) {
+			var msg = (e && e.message) ? e.message : errText('generic_fallback');
+			sourceErrors.push(msg);
+			renderReview();
+			announce(msg);
+		}
+
+		textF.input.addEventListener('input', scheduleParse);
+		fileInput.addEventListener('change', async function () {
+			var file = fileInput.files && fileInput.files[0];
+			fileInput.value = '';
+			if (!file) return;
+			try {
+				if (file.size > OTP_EXPORT_MAX_BYTES) throw otpImportFail('otp_payload_too_large', 'That file is too large. Use one up to 5 MB.');
+				textF.input.value = await readTextFile(file);
+				parseNow();
+			} catch (e) {
+				showImportError(e);
+			}
+		});
+		imageInput.addEventListener('change', async function () {
+			var file = imageInput.files && imageInput.files[0];
+			imageInput.value = '';
+			if (!file) return;
+			announce(S('Reading the QR code…'));
+			try {
+				var decoded = await decodeQrImage(file);
+				var prior = textF.input.value;
+				textF.input.value = (prior && !/\n$/.test(prior) ? prior + '\n' : prior) + decoded;
+				parseNow();
+			} catch (e) {
+				showImportError(e);
+			}
+		});
+
+		async function createOtpItem(en, targetCollId) {
+			var title = otpTitle(en);
+			var plain = {
+				schema: 1, type: 'login', title: title,
+				username: '', password: '', website: '', notes: '',
+				folder: '', tags: [], favorite: false
+			};
+			if (en.kind === 'hotp') {
+				plain.hotp = { secret: en.secret, algo: en.algo, digits: en.digits, counter: en.counter };
+			} else {
+				plain.totp = { secret: en.secret, algo: en.algo, digits: en.digits, period: en.period };
+				if (en.kind === 'steam') plain.totp.encoding = 'steam';
+			}
+			var zoneKey = targetCollId
+				? ((state.collections.get(targetCollId) || {}).ck) : state.vmk;
+			if (!zoneKey) fail('session_expired');
+			var itemId = await newItemId();
+			var enc = await CR.encryptItem(JSON.stringify(plain), zoneKey, itemId, 1);
+			var payload = { item_id: itemId, ciphertext: enc.ciphertext, wrapped_cek: enc.wrappedCek };
+			if (targetCollId) payload.collection_id = targetCollId;
+			var created = await api('/items', { method: 'POST', json: payload });
+			var saved = (created && created.item) || created || {};
+			var rec = {
+				itemId: itemId, collectionId: targetCollId,
+				version: Number(saved.version) || 1,
+				ciphertext: saved.ciphertext || enc.ciphertext,
+				wrappedCek: saved.wrapped_cek || saved.wrappedCek || enc.wrappedCek,
+				createdAt: saved.created_at || saved.createdAt || null,
+				updatedAt: saved.updated_at || saved.updatedAt || null,
+				plain: plain
+			};
+			state.items.set(itemId, rec);
+			return { itemId: itemId, version: rec.version, title: title };
+		}
+		function renderReport(report) {
+			while (reportBox.firstChild) reportBox.removeChild(reportBox.firstChild);
+			var okCount = report.filter(function (r) { return r.ok; }).length;
+			reportBox.appendChild(el('p', {
+				class: 'vc-callout ' + (okCount === report.length ? 'vc-callout--success' : 'vc-callout--warning'),
+				text: Sf('%1$s imported, %2$s failed.', [String(okCount), String(report.length - okCount)])
+			}));
+			var list = el('ul', { class: 'vc-health-list' });
+			report.forEach(function (r) {
+				list.appendChild(el('li', { class: 'vc-health-row' }, [
+					el('span', { class: 'vc-health-title', text: r.title }),
+					VC.badge(r.ok ? 'success' : 'danger', r.ok ? S('Imported') : S('Failed')),
+					r.error ? el('span', { class: 'vc-health-issue', text: r.error }) : null
+				]));
+			});
+			reportBox.appendChild(list);
+		}
+
+		var dialogApi = VC.openDialog({
+			title: S('Import from authenticator app'),
+			body: wrap,
+			submitLabel: S('Import'),
+			cancelLabel: S('Cancel'),
+			wide: true,
+			noDirtyGuard: true,
+			onSubmit: async function () {
+				if (importDone) return false;
+				if (batches && batches.missing.length) throw otpImportFail('otp_batch_incomplete');
+				var chosen = [];
+				entries.forEach(function (en, i) { if (rowSelected[i]) chosen.push(en); });
+				if (!chosen.length) throw otpImportFail('otp_no_entries');
+				if (!state.vmk) throw otpImportFail('session_expired');
+				var targetCollId = zoneSelect && zoneSelect.value ? Number(zoneSelect.value) : null;
+				/* A new import supersedes the previous Undo offer (AIM-16). */
+				state.otp.lastImport = null;
+				hideUndoBanner();
+				var report = [];
+				var createdItems = [];
+				for (var i = 0; i < chosen.length; i++) {
+					try {
+						var item = await createOtpItem(chosen[i], targetCollId);
+						createdItems.push(item);
+						report.push({ ok: true, title: item.title });
+						announce(Sf('Imported %1$s of %2$s accounts.', [String(createdItems.length), String(chosen.length)]));
+					} catch (e) {
+						report.push({
+							ok: false, title: otpTitle(chosen[i]),
+							error: normalizeError(e).message || errText('generic_fallback')
+						});
+					}
+				}
+				importDone = true;
+				refreshFilterOptions();
+				renderList();
+				if (createdItems.length) {
+					state.otp.lastImport = { items: createdItems };
+					showUndoBanner();
+				}
+				renderReport(report);
+				entries.forEach(function (en) { en.secret = ''; });
+				dedupeIndex = null;
+				dialogApi.markClean();
+				if (cancelBtn) cancelBtn.textContent = S('Done');
+				if (submitBtn) {
+					submitBtn.remove();
+					submitBtn = null;
+				}
+				return false;
+			}
+		});
+		state.otp.importApi = dialogApi;
+		submitBtn = dialogApi.dialog.querySelector('.vc-dialog__actions .vc-btn--primary');
+		cancelBtn = dialogApi.dialog.querySelector('.vc-dialog__actions .vc-btn--secondary');
+		dialogApi.dialog.addEventListener('close', function () {
+			if (state.otp.importApi === dialogApi) state.otp.importApi = null;
+			window.clearTimeout(parseTimer);
+			parseSeq++;
+			entries.forEach(function (en) { en.secret = ''; });
+			entries = [];
+			rowSelected = [];
+			rowMatches = [];
+			dedupeIndex = null;
+		});
+		renderReview();
+	}
+
+	/* AIM-16: the banner is a real element in the vault view and lives only
+	   as long as this session's last import. */
+	function hideUndoBanner() {
+		var node = $('vc-undo-banner');
+		if (node && node.parentNode) node.parentNode.removeChild(node);
+	}
+	function showUndoBanner() {
+		hideUndoBanner();
+		var last = state.otp.lastImport;
+		if (!last || !last.items.length) return;
+		var host = document.querySelector('.vc-list-pane');
+		if (!host) return;
+		var count = last.items.length;
+		var undoBtn = el('button', { type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Undo') });
+		undoBtn.addEventListener('click', function () {
+			undoLastImport().catch(function (e) { reportError(e); });
+		});
+		var banner = el('div', { class: 'vc-callout vc-undo-banner', id: 'vc-undo-banner', role: 'status' }, [
+			el('span', { class: 'vc-undo-banner__text', text: N('Imported %n item.', count) }),
+			undoBtn
+		]);
+		var anchor = $('vc-item-list');
+		if (anchor && anchor.parentNode === host) host.insertBefore(banner, anchor);
+		else host.appendChild(banner);
+	}
+	async function undoLastImport() {
+		var last = state.otp.lastImport;
+		if (!last || !last.items.length) { announce(S('Nothing to undo.')); return; }
+		var ok = await VC.confirmDialog(
+			S('Undo this import?'),
+			Sf('This deletes the %s items created by the last import. Items you changed since then are kept.', [String(last.items.length)]),
+			{ confirmLabel: S('Undo import') });
+		if (!ok) return;
+		var current = {};
+		var data = await api('/items');
+		((data && data.items) || []).forEach(function (row) {
+			if (!row || row.tombstone) return;
+			current[row.item_id || row.itemId] = Number(row.version) || 1;
+		});
+		var deleted = 0;
+		var kept = [];
+		var failed = [];
+		var selectedGone = false;
+		for (var i = 0; i < last.items.length; i++) {
+			var it = last.items[i];
+			var cur = current[it.itemId];
+			if (cur === undefined) continue;
+			/* The item may have been renamed since the import: report the
+			   title the user sees now, falling back to the import-time one. */
+			var recNow = state.items.get(it.itemId);
+			var nowTitle = (recNow && plainOf(recNow) && plainOf(recNow).title)
+				? String(plainOf(recNow).title) : it.title;
+			if (cur !== it.version) { kept.push(nowTitle); continue; }
+			try {
+				await api('/items/' + encodeURIComponent(it.itemId), { method: 'DELETE' });
+				state.items.delete(it.itemId);
+				if (state.selectedId === it.itemId) { state.selectedId = null; selectedGone = true; }
+				deleted++;
+			} catch (e) {
+				failed.push(nowTitle);
+			}
+		}
+		state.otp.lastImport = null;
+		hideUndoBanner();
+		if (selectedGone) renderDetailPlaceholder();
+		renderList();
+		announce(Sf('%1$s items deleted, %2$s kept because they changed since the import.',
+			[String(deleted), String(kept.length)]));
+		if (kept.length || failed.length) {
+			var body = el('div', {});
+			if (kept.length) {
+				body.appendChild(el('p', { class: 'vc-dialog__text', text: S('Kept because they changed since the import:') }));
+				body.appendChild(el('ul', { class: 'vc-health-list' }, kept.map(function (title) {
+					return el('li', { class: 'vc-health-row' }, [
+						el('span', { class: 'vc-health-title', text: title })
+					]);
+				})));
+			}
+			if (failed.length) {
+				body.appendChild(el('p', { class: 'vc-dialog__text', text: S('Could not be deleted:') }));
+				body.appendChild(el('ul', { class: 'vc-health-list' }, failed.map(function (title) {
+					return el('li', { class: 'vc-health-row' }, [
+						el('span', { class: 'vc-health-title', text: title })
+					]);
+				})));
+			}
+			VC.openDialog({ title: S('Undo import'), body: body, hideSubmit: true, cancelLabel: S('Done'), noDirtyGuard: true });
+		}
 	}
 
 	/* ---------- static bindings ---------- */

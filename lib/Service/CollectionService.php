@@ -168,6 +168,24 @@ class CollectionService
 		return $this->members->findActiveCollectionIds($uid, self::now());
 	}
 
+	/**
+	 * Collections where $uid currently holds an effective manager role
+	 * (direct or group-elevated). Used for manager-scoped visibility such as
+	 * agent-grant listing; every operation still re-asserts the role.
+	 *
+	 * @return list<int>
+	 */
+	public function managedCollectionIds(string $uid): array
+	{
+		$ids = [];
+		foreach ($this->activeCollectionIds($uid) as $id) {
+			if (self::roleRank($this->effectiveRole($id, $uid) ?? '') >= self::roleRank('manager')) {
+				$ids[] = $id;
+			}
+		}
+		return $ids;
+	}
+
 	/** Any-status membership (own pending leg: ack, list) or uniform 404. */
 	private function ownMembership(string $uid, int $collectionId): array
 	{

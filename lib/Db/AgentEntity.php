@@ -45,6 +45,8 @@ use OCP\AppFramework\Db\Entity;
  * @method void setLastUsedAt(?\DateTime $v)
  * @method string|null getIdemKey()
  * @method void setIdemKey(?string $v)
+ * @method int|null getCollectionId()
+ * @method void setCollectionId(?int $v)
  * @method \DateTime getCreatedAt()
  * @method void setCreatedAt(\DateTime $v)
  * @method \DateTime getUpdatedAt()
@@ -66,6 +68,8 @@ class AgentEntity extends Entity
 	protected $revokedAt;
 	protected $lastUsedAt;
 	protected $idemKey;
+	/** Scoped collection for collection grants; NULL for item-scoped grants. */
+	protected $collectionId;
 	protected $createdAt;
 	protected $updatedAt;
 
@@ -73,6 +77,7 @@ class AgentEntity extends Entity
 	{
 		$this->addType('id', 'integer');
 		$this->addType('scopeVersion', 'integer');
+		$this->addType('collectionId', 'integer');
 		$this->addType('claimedAt', 'datetime');
 		$this->addType('expiresAt', 'datetime');
 		$this->addType('revokedAt', 'datetime');

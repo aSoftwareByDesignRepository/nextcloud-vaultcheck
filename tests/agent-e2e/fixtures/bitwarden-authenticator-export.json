@@ -1,0 +1,12 @@
+{
+  "items": [
+    {
+      "name": "Bitwarden Auth TOTP",
+      "totp": "otpauth://totp/BwAuth:ivan@example.com?secret=MFRGGZDFMZTWQ2LK&issuer=BwAuth&algorithm=SHA1&digits=6&period=30"
+    },
+    {
+      "name": "Bitwarden Auth Raw",
+      "totp": "KRSXG5CTMVRXEZLU"
+    }
+  ]
+}

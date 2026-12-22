@@ -95,6 +95,30 @@ class AgentMapper extends QBMapper
 		return $this->findEntities($qb);
 	}
 
+	/**
+	 * Live (unrevoked, unexpired) grants scoped to any of $collectionIds,
+	 * newest first. Manager-visibility lookup only: the caller's authority
+	 * is revalidated per collection in the service, so this is never a gate.
+	 *
+	 * @param list<int> $collectionIds
+	 * @return list<AgentEntity>
+	 */
+	public function findForCollections(array $collectionIds, int $limit = 200): array
+	{
+		if ($collectionIds === []) {
+			return [];
+		}
+		$qb = $this->db->getQueryBuilder();
+		$qb->select('*')->from($this->getTableName())
+			->where($qb->expr()->in('collection_id', $qb->createParameter('vcAgentColls')))
+			->andWhere($qb->expr()->isNull('revoked_at'))
+			->andWhere($qb->expr()->gt('expires_at', $qb->createNamedParameter((new \DateTimeImmutable())->format('Y-m-d H:i:s'))))
+			->orderBy('created_at', 'DESC')->addOrderBy('id', 'DESC')
+			->setMaxResults($limit);
+		$qb->setParameter('vcAgentColls', $collectionIds, IQueryBuilder::PARAM_INT_ARRAY);
+		return $this->findEntities($qb);
+	}
+
 	/** @return list<AgentEntity> unclaimed rows matching a bootstrap credential */
 	public function findPendingByBootstrap(string $bootstrapHash): array
 	{
@@ -135,12 +159,16 @@ class AgentMapper extends QBMapper
 	}
 
 	/** Re-scope: bump scope_version AND replace the advisory scope_json atomically. */
-	public function rescoreScope(int $id, int $scopeVersion, string $scopeJson, \DateTime $now): bool
+	public function rescoreScope(int $id, int $scopeVersion, string $scopeJson, ?int $collectionId, \DateTime $now): bool
 	{
 		$qb = $this->db->getQueryBuilder();
 		$qb->update('vc_agent')
 			->set('scope_version', $qb->createNamedParameter($scopeVersion, IQueryBuilder::PARAM_INT))
 			->set('scope_json', $qb->createNamedParameter($scopeJson))
+			->set('collection_id', $qb->createNamedParameter(
+				$collectionId,
+				$collectionId === null ? IQueryBuilder::PARAM_NULL : IQueryBuilder::PARAM_INT,
+			))
 			->set('updated_at', $qb->createNamedParameter($now->format('Y-m-d H:i:s')))
 			->where($qb->expr()->eq('id', $qb->createNamedParameter($id, IQueryBuilder::PARAM_INT)))
 			->andWhere($qb->expr()->isNull('revoked_at'));

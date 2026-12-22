@@ -147,7 +147,14 @@ class ClaimController extends Controller
 		try {
 			return new JSONResponse($fn(), $okStatus);
 		} catch (VaultException $e) {
-			return new JSONResponse(['error' => $e->getErrorCode()], $e->getStatus());
+			$response = new JSONResponse(['error' => $e->getErrorCode()], $e->getStatus());
+			// A failed pass gate must actually feed #[BruteForceProtection]:
+			// the middleware only registers an attempt when the response is
+			// marked throttled (MOMOS 2026-12-21).
+			if ($e->getStatus() === 401) {
+				$response->throttle();
+			}
+			return $response;
 		}
 	}
 

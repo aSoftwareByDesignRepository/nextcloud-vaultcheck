@@ -518,6 +518,32 @@
 	font-variant-numeric: var(--vc-tab-num);
 }
 
+/* AIM-15: the next code is a preview only — faded, never a live region. */
+.vc-totp__next {
+	color: var(--vc-muted-on-tint);
+	font-family: var(--vc-mono);
+	font-size: var(--vc-fs-lg);
+	font-variant-numeric: var(--vc-tab-num);
+	letter-spacing: 0.12em;
+	opacity: 0.55;
+}
+
+.vc-totp__skew {
+	margin-top: var(--vc-space-3);
+}
+
+/* AIM-13 claim-link QR (the URL itself stays as selectable text). */
+.vc-claim-qr {
+	margin-top: var(--vc-space-3);
+}
+
+.vc-claim-qr__img {
+	display: block;
+	width: min(100%, 16rem);
+	height: auto;
+	image-rendering: pixelated;
+}
+
 /* ---------- editor dialog helpers ---------- */
 
 .vc-field-row {
@@ -1446,3 +1472,40 @@ span.vc-icon-btn__icon {
 	.vc-auth__icon { border: 1px solid ButtonBorder; }
 }
 
+
+/* ---------- authenticator import (AIM-04) + undo banner (AIM-16) ---------- */
+.vc-import-list {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+}
+.vc-import-row {
+	flex-wrap: wrap;
+}
+.vc-import-row__label {
+	display: flex;
+	flex-direction: column;
+	gap: var(--vc-space-1);
+	min-width: 0;
+	flex: 1 1 12rem;
+	cursor: pointer;
+}
+.vc-import-review__head {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vc-space-2);
+	flex-wrap: wrap;
+}
+.vc-import-errors,
+.vc-import-warnings {
+	margin-block: var(--vc-space-2);
+}
+.vc-undo-banner {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	gap: var(--vc-space-2);
+	flex-wrap: wrap;
+	margin-block: var(--vc-space-2);
+}

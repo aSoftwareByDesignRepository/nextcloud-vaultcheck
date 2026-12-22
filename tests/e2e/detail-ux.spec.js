@@ -75,7 +75,9 @@ test.describe.serial('detail dialog: competitor anatomy + aligned actions', () =
 		await expect(kebab).toHaveAttribute('aria-expanded', 'true')
 		const items = detail.getByRole('menuitem')
 		const labels = (await items.allTextContents()).map((t) => t.trim())
-		expect(labels).toEqual(['History', 'Share', 'Share via link', 'Agent access', 'Delete'])
+		// OTP-bearing items expose the per-item URI reveal and the backup-code
+		// note action in the same overflow (AIM-14/AIM-17).
+		expect(labels).toEqual(['History', 'Share', 'Share via link', 'Agent access', 'Add backup codes', 'Show otpauth URI', 'Delete'])
 
 		// Escape collapses the menu and returns focus to the trigger.
 		await page.keyboard.press('Escape')

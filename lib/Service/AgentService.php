@@ -18,6 +18,7 @@ use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Exception\VaultException;
 use OCA\VaultCheck\Support\UniqueConflict;
 use OCP\ICache;
+use OCP\IUserManager;
 
 /**
  * Agent access profiles (VC-11). Scoped machine grants: the bearer
@@ -54,6 +55,7 @@ class AgentService
 		private readonly ?VaultKeyService $vaultKeys = null,
 		private readonly ICache $cache,
 		private readonly ?LicenseService $license = null,
+		private readonly ?IUserManager $userManager = null,
 	) {
 	}
 
@@ -163,6 +165,9 @@ class AgentService
 		$agent->setSealedPackage($sealedPackage);
 		$agent->setScopeVersion(1);
 		$agent->setIdemKey($idemKey);
+		// Indexed identity of the scoped collection (manager listing); the
+		// authorization copy still lives in the sealed package + live role.
+		$agent->setCollectionId($scope === 'collection' ? (int)$collectionId : null);
 		$agent->setExpiresAt((clone $now)->modify('+' . $ttl . ' seconds'));
 		$agent->setCreatedAt($now);
 		$agent->setUpdatedAt($now);
@@ -273,7 +278,9 @@ class AgentService
 		$newVersion = (int)$agent->getScopeVersion() + 1;
 
 		$this->items->transaction(function () use ($agent, $newVersion, $scopeJson, $pkgRaw, $views, $now): void {
-			if (!$this->agents->rescoreScope((int)$agent->getId(), $newVersion, $scopeJson, $now)) {
+			$scope = json_decode($scopeJson, true) ?: [];
+			$collectionId = ($scope['scope'] ?? '') === 'collection' ? (int)($scope['collection_id'] ?? 0) : null;
+			if (!$this->agents->rescoreScope((int)$agent->getId(), $newVersion, $scopeJson, $collectionId, $now)) {
 				throw new VaultException('not_found', 'Agent grant not found', 404);
 			}
 			if (is_string($pkgRaw) && $pkgRaw !== '') {
@@ -308,16 +315,37 @@ class AgentService
 	/** @return list<array<string,mixed>> */
 	public function listAgents(string $uid): array
 	{
-		return array_map(
-			fn (AgentEntity $r): array => $this->serializeAgent($r),
-			$this->agents->findForUser($uid),
-		);
+		$out = [];
+		$seen = [];
+		foreach ($this->agents->findForUser($uid) as $r) {
+			$seen[$r->getAgentId()] = true;
+			$row = $this->serializeAgent($r);
+			$row['mine'] = $r->getUid() === $uid;
+			$out[] = $row;
+		}
+		// Manager visibility: collection-scoped grants covering collections
+		// the caller actively manages, so a grant left behind by a removed or
+		// hostile issuer is revocable without an API call. AuthZ is still
+		// revalidated per fetch and per revoke; this list is never a gate.
+		$managed = $this->collections->managedCollectionIds($uid);
+		if ($managed !== []) {
+			foreach ($this->agents->findForCollections($managed) as $r) {
+				if (isset($seen[$r->getAgentId()])) {
+					continue;
+				}
+				$seen[$r->getAgentId()] = true;
+				$row = $this->serializeAgent($r);
+				$row['mine'] = $r->getUid() === $uid;
+				$out[] = $row;
+			}
+		}
+		return $out;
 	}
 
 	/** Owner revoke: 404 unless owned; revoked reads back dead like expired. */
 	public function revoke(string $uid, string $agentId, ?string $ip): array
 	{
-		$agent = $this->ownedAgent($uid, $agentId);
+		$agent = $this->revocableAgent($uid, $agentId);
 		if ($agent->getRevokedAt() === null) {
 			$agent->setRevokedAt(self::now());
 			$agent->setUpdatedAt(self::now());
@@ -325,6 +353,32 @@ class AgentService
 			$this->audit->record($uid, 'agent_revoke', $agent->getAgentId(), $ip);
 		}
 		return $this->serializeAgent($agent);
+	}
+
+	/**
+	 * Revocation authority: the issuer, or any active manager of the
+	 * collection a collection-scoped grant covers. Everyone else gets the
+	 * same 404 as an unknown id (no existence oracle).
+	 */
+	private function revocableAgent(string $uid, string $agentId): AgentEntity
+	{
+		$agent = $this->agents->findByAgentId($agentId);
+		if ($agent === null) {
+			throw new VaultException('not_found', 'Agent grant not found', 404);
+		}
+		if ($agent->getUid() === $uid) {
+			return $agent;
+		}
+		$collId = $this->collectionIdOf($agent);
+		if ($collId > 0) {
+			try {
+				$this->collections->assertActiveRole($uid, $collId, 'manager');
+				return $agent;
+			} catch (VaultException) {
+				// Not a manager (or not a member, or gone) → uniform 404.
+			}
+		}
+		throw new VaultException('not_found', 'Agent grant not found', 404);
 	}
 
 	/** Persist mutable agent fields; immutable unique-key collisions are a stable 409. */
@@ -373,6 +427,17 @@ class AgentService
 		}
 		$out = [];
 		foreach ($this->agents->findPendingByBootstrap(self::hashToken($bootstrapSecret)) as $agent) {
+			// Same live-authority rule as fetch: never hand a collection key
+			// package to an agent whose issuer has already lost the collection
+			// (MOMOS 2026-12-21). Skipped silently; the package stays claimed=false.
+			$scope = json_decode($agent->getScopeJson(), true) ?: [];
+			if (($scope['scope'] ?? 'item') === 'collection') {
+				try {
+					$this->assertCollectionGrantLive($agent, $this->collectionIdOf($agent));
+				} catch (VaultException) {
+					continue;
+				}
+			}
 			if (!$this->agents->tryClaimPackage((int)$agent->getId(), self::now())) {
 				continue;
 			}
@@ -399,12 +464,15 @@ class AgentService
 	public function fetchAgentItems(string $rawToken, ?string $ip): array
 	{
 		$agent = $this->resolveToken($rawToken);
+		$scope = json_decode($agent->getScopeJson(), true) ?: [];
+		if (($scope['scope'] ?? 'item') === 'collection') {
+			$this->assertCollectionGrantLive($agent, $this->collectionIdOf($agent));
+		}
 		$this->assertFetchQuota($agent);
 
 		$this->agents->touchLastUsed((int)$agent->getId(), self::now());
 		$this->audit->record($agent->getUid(), 'agent_fetch', $agent->getAgentId(), $ip);
 
-		$scope = json_decode($agent->getScopeJson(), true) ?: [];
 		$out = [
 			'agent_id' => $agent->getAgentId(),
 			'scope' => $scope['scope'] ?? 'item',
@@ -414,7 +482,7 @@ class AgentService
 			'expires_at' => $agent->getExpiresAt()->format(DATE_ATOM),
 		];
 		if (($scope['scope'] ?? 'item') === 'collection') {
-			$collId = (int)($scope['collection_id'] ?? 0);
+			$collId = $this->collectionIdOf($agent);
 			$out['collection_id'] = $collId;
 			$out['items'] = array_map(
 				fn (ItemEntity $i): array => [
@@ -471,6 +539,41 @@ class AgentService
 		return $agent;
 	}
 
+	/**
+	 * Collection identity of a grant. The indexed column is canonical;
+	 * the advisory scope JSON is the fallback for rows written before the
+	 * 1007 migration. Both are display/identity copies — the enforced scope
+	 * lives in the sealed package and the live role check below.
+	 */
+	private function collectionIdOf(AgentEntity $agent): int
+	{
+		$id = (int)($agent->getCollectionId() ?? 0);
+		if ($id > 0) {
+			return $id;
+		}
+		$scope = json_decode($agent->getScopeJson(), true) ?: [];
+		return ($scope['scope'] ?? '') === 'collection' ? (int)($scope['collection_id'] ?? 0) : 0;
+	}
+
+	/**
+	 * A collection grant is only as live as the issuer's authority over
+	 * that collection: removal, demotion or a tombstoned collection kills
+	 * it at the next fetch (Q1, MOMOS 2026-12-21). Answered with the same
+	 * uniform dead-grant shape as an explicit revoke so the bearer cannot
+	 * distinguish "collection gone" from "issuer demoted".
+	 */
+	private function assertCollectionGrantLive(AgentEntity $agent, int $collectionId): void
+	{
+		if ($collectionId < 1) {
+			throw new VaultException('grant_revoked', 'This grant was revoked', 410);
+		}
+		try {
+			$this->collections->assertActiveRole($agent->getUid(), $collectionId, 'manager');
+		} catch (VaultException) {
+			throw new VaultException('grant_revoked', 'This grant was revoked', 410);
+		}
+	}
+
 	/** SEC-A04: per-uid 30/h, per-collection 10/h, per-item 5/h (cache counters). */
 	private function assertFetchQuota(AgentEntity $agent): void
 	{
@@ -506,10 +609,12 @@ class AgentService
 			'status' => $this->statusOf($r),
 			'scope' => $scope['scope'] ?? null,
 			'item_ids' => $scope['item_ids'] ?? [],
-			'collection_id' => $scope['collection_id'] ?? null,
+			'collection_id' => $r->getCollectionId(),
 			'fields' => $scope['fields'] ?? [],
 			'inject_targets' => $scope['inject_targets'] ?? [],
 			'scope_version' => (int)$r->getScopeVersion(),
+			'owner_uid' => $r->getUid(),
+			'owner_display_name' => $this->userManager?->get($r->getUid())?->getDisplayName() ?? $r->getUid(),
 			'claimed_at' => $fmt($r->getClaimedAt()),
 			'expires_at' => $fmt($r->getExpiresAt()),
 			'revoked_at' => $fmt($r->getRevokedAt()),

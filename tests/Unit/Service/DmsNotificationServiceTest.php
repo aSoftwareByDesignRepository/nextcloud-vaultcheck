@@ -44,6 +44,18 @@ final class DmsNotificationServiceTest extends TestCase
 		$config->method('setAppValue')->willReturnCallback(function (string $app, string $key, string $value): void {
 			$this->appValues[$app . '/' . $key] = $value;
 		});
+		$config->method('deleteAppValue')->willReturnCallback(function (string $app, string $key): void {
+			unset($this->appValues[$app . '/' . $key]);
+		});
+		$config->method('getAppKeys')->willReturnCallback(function (string $app): array {
+			$keys = [];
+			foreach (array_keys($this->appValues) as $flat) {
+				if (str_starts_with($flat, $app . '/')) {
+					$keys[] = substr($flat, strlen($app) + 1);
+				}
+			}
+			return $keys;
+		});
 
 		// No user/email → sendMail early-returns; the notification leg is
 		// the observable send in these tests.
@@ -84,5 +96,35 @@ final class DmsNotificationServiceTest extends TestCase
 		$this->notifications->expects($this->once())->method('notify');
 		$this->svc->rekeyRequired('owner');
 		$this->svc->rekeyRequired('owner');
+	}
+
+	/**
+	 * MOMOS 2026-12-21: per-pair dedupe alone is keyed on the victim the
+	 * attacker chooses, so rotating trustees mails unbounded victims. The
+	 * owner daily budget is the attacker-uncontrolled companion bound.
+	 */
+	public function testOwnerDailyCapBoundsVictimRotation(): void
+	{
+		$this->notifications->expects($this->exactly(DmsNotificationService::OWNER_DAILY_MAIL_CAP))
+			->method('notify');
+		for ($i = 0; $i < DmsNotificationService::OWNER_DAILY_MAIL_CAP + 5; $i++) {
+			$this->svc->trusteeAdded('victim' . $i, 'owner');
+		}
+	}
+
+	public function testPurgeChurnStateDropsOnlyExpiredKeys(): void
+	{
+		$old = (string)(time() - DmsNotificationService::CHURN_KEY_RETENTION_SECONDS - 60);
+		$this->appValues['vaultcheck/vc_ntfy_ta_deadbeef'] = $old;
+		$this->appValues['vaultcheck/vc_ntfy_tr_deadbeef'] = $old;
+		$this->appValues['vaultcheck/vc_ntfy_cap_' . sha1('owner') . '_20200101'] = '5';
+		$this->appValues['vaultcheck/vc_ntfy_ta_live'] = (string)time();
+		$this->appValues['vaultcheck/unrelated_setting'] = 'keep';
+
+		$this->assertSame(3, $this->svc->purgeChurnState());
+		$this->assertArrayNotHasKey('vaultcheck/vc_ntfy_ta_deadbeef', $this->appValues);
+		$this->assertArrayNotHasKey('vaultcheck/vc_ntfy_cap_' . sha1('owner') . '_20200101', $this->appValues);
+		$this->assertArrayHasKey('vaultcheck/vc_ntfy_ta_live', $this->appValues);
+		$this->assertArrayHasKey('vaultcheck/unrelated_setting', $this->appValues);
 	}
 }
