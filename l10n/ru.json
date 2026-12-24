@@ -1068,6 +1068,22 @@
 		"HOTP counter": "Счётчик HOTP",
 		"Set this to match the service if codes stop working.": "Исправьте это значение под сервис, если коды перестали работать.",
 		"The counter must be a whole number of 0 or more.": "Счётчик должен быть целым числом не меньше 0.",
-		"Code for counter %1$s: %2$s. The counter is now %3$s.": "Код для счётчика %1$s: %2$s. Теперь счётчик равен %3$s."
+		"Code for counter %1$s: %2$s. The counter is now %3$s.": "Код для счётчика %1$s: %2$s. Теперь счётчик равен %3$s.",
+		"Give a helper program (your AI assistant or a script) temporary access to this item only — never your whole vault. It can only use the fields you allow and can never change items; access ends automatically — or earlier if you revoke it.": "Give a helper program (your AI assistant or a script) temporary access to this item only — never your whole vault. It can only use the fields you allow and can never change items; access ends automatically — or earlier if you revoke it.",
+		"Run this on the agent device (needs curl and PHP)": "Run this on the agent device (needs curl and PHP)",
+		"Agent setup command": "Agent setup command",
+		"Copy command": "Copy command",
+		"Command copied.": "Command copied.",
+		"One-time pairing code from the agent device. It carries no secrets — VaultCheck uses it only to seal this access for that exact agent. Check the fingerprint matches the one the agent printed.": "One-time pairing code from the agent device. It carries no secrets — VaultCheck uses it only to seal this access for that exact agent. Check the fingerprint matches the one the agent printed.",
+		"Code settings": "Code settings",
+		"Algorithm": "Algorithm",
+		"Digits": "Digits",
+		"Period (seconds)": "Period (seconds)",
+		"SHA-1 (most apps)": "SHA-1 (most apps)",
+		"6 digits": "6 digits",
+		"8 digits": "8 digits",
+		"Only letters A–Z and digits 2–7 are allowed in a Base32 secret.": "Only letters A–Z and digits 2–7 are allowed in a Base32 secret.",
+		"This looks short for a setup key — paste the Base32 setup key the service shows, not the 6-digit code.": "This looks short for a setup key — paste the Base32 setup key the service shows, not the 6-digit code.",
+		"This is not a valid Base32 secret — only letters A–Z and digits 2–7 are allowed.": "This is not a valid Base32 secret — only letters A–Z and digits 2–7 are allowed."
 	}
 }

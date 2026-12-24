@@ -2136,6 +2136,9 @@ function otp_password_from_tty(): string {
  * AES-256-GCM under scrypt(password, salt, n, r, p); the database is
  * AES-256-GCM under the master key.
  *
+ * Encoding follows Aegis docs/vault.md: slot key/nonce/tag and the header
+ * params are hex strings, the database is base64.
+ *
  * PHP's libsodium exposes scrypt as ops/mem limits, not n/r/p. For the
  * Aegis defaults (n=32768, r=8, p=1) opslimit=1048576 + memlimit=33554432
  * was verified to derive the identical key as the reference scrypt;
@@ -2153,11 +2156,14 @@ function otp_aegis_decrypt(array $doc, string $password): array {
 			fail('otp_format_unsupported: this Aegis export uses scrypt parameters n=' . $n . ' r=' . $r . ' p=' . $p . '; only the Aegis defaults (32768/8/1) are supported on this platform', 2);
 		}
 		$salt = hex2bin((string)($slot['salt'] ?? ''));
-		$ct = base64_decode((string)($slot['key'] ?? ''), true);
+		$ct = hex2bin((string)($slot['key'] ?? ''));
 		$kp = is_array($slot['key_params'] ?? null) ? $slot['key_params'] : [];
-		$nonce = base64_decode((string)($kp['nonce'] ?? ''), true);
-		$tag = base64_decode((string)($kp['tag'] ?? ''), true);
-		if ($salt === false || strlen($salt) !== 32 || $ct === false || $nonce === false || $tag === false) {
+		$nonce = hex2bin((string)($kp['nonce'] ?? ''));
+		$tag = hex2bin((string)($kp['tag'] ?? ''));
+		if ($salt === false || strlen($salt) !== 32
+			|| $ct === false || strlen($ct) !== 32
+			|| $nonce === false || strlen($nonce) !== 12
+			|| $tag === false || strlen($tag) !== 16) {
 			fail('otp_payload_invalid: Aegis export slot is malformed', 2);
 		}
 		$derived = sodium_crypto_pwhash_scryptsalsa208sha256(32, $password, $salt, 1048576, 33554432);
@@ -2167,9 +2173,9 @@ function otp_aegis_decrypt(array $doc, string $password): array {
 	}
 	if ($master === null) fail('Wrong password for this Aegis export.', 2);
 	$db = base64_decode((string)($doc['db'] ?? ''), true);
-	$nonce = base64_decode((string)($params['nonce'] ?? ''), true);
-	$tag = base64_decode((string)($params['tag'] ?? ''), true);
-	$plain = ($db === false || $nonce === false || $tag === false) ? false
+	$nonce = hex2bin((string)($params['nonce'] ?? ''));
+	$tag = hex2bin((string)($params['tag'] ?? ''));
+	$plain = ($db === false || $nonce === false || strlen($nonce) !== 12 || $tag === false || strlen($tag) !== 16) ? false
 		: openssl_decrypt($db, 'aes-256-gcm', $master, OPENSSL_RAW_DATA, $nonce, $tag);
 	sodium_memzero($master);
 	if (!is_string($plain)) fail('otp_payload_invalid: Aegis export could not be decrypted (wrong password or damaged file)', 2);

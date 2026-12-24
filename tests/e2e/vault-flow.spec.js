@@ -58,7 +58,7 @@ test.describe.serial('vault lifecycle', () => {
 		expect(text).not.toContain(generatedPassword)
 		await page.getByRole('button', { name: /Reveal Password/i }).click() // i18n: fixture locale is explicitly pinned or this is test-created entity copy, not translated chrome
 		await expect(page.locator('#vc-detail')).toContainText(generatedPassword)
-		// TOTP code + countdown render (sha256 default, 6 digits).
+		// TOTP code + countdown render (SHA-1 manual-entry default, 6 digits).
 		await expect.poll(async () => page.locator('.vc-totp__code').innerText())
 			.toMatch(/^\d{6}$/)
 		await expect(page.locator('.vc-totp__countdown')).toContainText(/code in|Sekunde/)

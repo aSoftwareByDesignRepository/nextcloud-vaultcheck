@@ -23,6 +23,18 @@ VaultCheck stores credentials (logins, TOTP secrets, secure notes) as **client-s
 - **Collections, handover and document-management items** for team credential workflows
 - **Peppered, salted audit log** (90-day retention) — no content is ever logged
 - **Companion gate** for mobile clients (app-password and Basic credentials)
+- **Scoped agent access**: grant a helper program (AI assistant, script) temporary, field-scoped access to single items — inject-only secrets never leave the local broker
+
+## Local agent CLI
+
+`bin/vaultcheck-agent` brokers granted secrets into child processes (`exec`), an MCP stdio server (`mcp`), a scoped inject-proxy (`proxy`), or an `ssh-agent` socket. It ships inside the app; to run it on any device:
+
+```bash
+curl -fsSLO https://<your-instance>/apps/vaultcheck/agent/vaultcheck-agent \
+  && php vaultcheck-agent pair --server https://<your-instance>
+```
+
+The grant dialog in the app renders the same command with your server address filled in.
 
 ## Requirements
 

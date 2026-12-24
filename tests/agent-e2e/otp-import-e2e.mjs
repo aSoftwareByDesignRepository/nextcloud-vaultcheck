@@ -356,6 +356,23 @@ try {
 	const wrongOut = runImportTty(encFile, `wrong-password\n`);
 	ok(/Wrong password for this Aegis export/.test(wrongOut), 'AC-45 wrong password is a clear error');
 	ok((await itemCount()) === countEnc + 3, 'AC-45 wrong password imports nothing');
+
+	// ── AC-45 vendor interop: Aegis upstream encrypted test vault ──
+	// Provenance: beemdevelopment/Aegis (AGPL-3.0)
+	// app/src/test/resources/com/beemdevelopment/aegis/importers/aegis_encrypted.json
+	// The password "test" is documented by Aegis docs/decrypt.py and
+	// DatabaseImporterTest.java. Unlike the generated fixture, this one is the
+	// vendor's own file: it proves the real slot/params encoding (hex).
+	const countVendor = await itemCount();
+	const vendorFile = path.join(fixturesDir, 'aegis-encrypted-vendor.json');
+	const vendorOut = runImportTty(vendorFile, `test\ny\n${PASS}\n`, ['--no-dedupe']);
+	console.log(vendorOut.split('\n').map((l) => '    ' + l).join('\n'));
+	ok(/import: 5 found, 2 skipped/.test(vendorOut) && /aegis-json/.test(vendorOut), 'AC-45 vendor Aegis export decrypted and detected');
+	ok(/skipped 2 .*digits_unsupported/.test(vendorOut) && /skipped 5 .*digits_unsupported/.test(vendorOut), 'AC-45 vendor unsupported rows reported, not dropped');
+	ok((await itemCount()) === countVendor + 5, 'AC-45 vendor Aegis export created 5 items');
+	const vendorWrong = runImportTty(vendorFile, `wrong-password\n`);
+	ok(/Wrong password for this Aegis export/.test(vendorWrong), 'AC-45 vendor wrong password is a clear error');
+	ok((await itemCount()) === countVendor + 5, 'AC-45 vendor wrong password imports nothing');
 } finally {
 	try { occ(['user:delete', uid]); } catch { /* best effort */ }
 }

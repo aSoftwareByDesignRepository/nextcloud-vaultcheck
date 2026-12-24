@@ -381,5 +381,12 @@ const hl = await run('php', [AGENT, 'health', '--server', NC_URL, '--user', USER
 ok(hl.code === 0 && /health: \d+ logins/.test(hl.stdout),
 	'health report: ' + (hl.stdout.match(/health: .*/) || ['?'])[0]);
 
+// ── 11. public agent download: the grant dialog's bootstrap URL ────
+console.log('== agent binary download');
+const binRes = await fetch(NC_URL + '/apps/vaultcheck/agent/vaultcheck-agent');
+const binBody = Buffer.from(await binRes.arrayBuffer());
+ok(binRes.status === 200 && binBody.equals(fs.readFileSync(AGENT)),
+	'GET /agent/vaultcheck-agent serves the bundled CLI (HTTP ' + binRes.status + ')');
+
 console.log(`\n${pass} passed, ${failCt} failed`);
 process.exit(failCt ? 1 : 0);

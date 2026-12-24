@@ -17,6 +17,7 @@ use OCP\AppFramework\Http\Attribute\BruteForceProtection;
 use OCP\AppFramework\Http\Attribute\NoAdminRequired;
 use OCP\AppFramework\Http\Attribute\NoCSRFRequired;
 use OCP\AppFramework\Http\Attribute\PublicPage;
+use OCP\AppFramework\Http\DataDownloadResponse;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\IRequest;
 use OCP\ISession;
@@ -108,6 +109,24 @@ class AgentController extends Controller
 		return $this->respond(
 			fn () => $this->agents->fetchAgentItems($this->bearer(), $this->ip()),
 		);
+	}
+
+	/**
+	 * Public download of the bundled vaultcheck-agent CLI. The file ships
+	 * inside the signed app tarball (AGPL) and carries no secrets, so no
+	 * session is required — the grant dialog hands users a copyable
+	 * bootstrap command pointing here.
+	 */
+	#[PublicPage]
+	#[NoCSRFRequired]
+	#[AnonRateLimit(limit: 60, period: 3600)]
+	public function binary(): DataDownloadResponse
+	{
+		$data = file_get_contents(dirname(__DIR__, 2) . '/bin/vaultcheck-agent');
+		if ($data === false) {
+			return new DataDownloadResponse('agent binary not found', 'vaultcheck-agent.txt', 'text/plain', 404);
+		}
+		return new DataDownloadResponse($data, 'vaultcheck-agent', 'application/octet-stream');
 	}
 
 	// ── helpers ─────────────────────────────────────────────────────────────

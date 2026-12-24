@@ -18,6 +18,7 @@ use OCA\VaultCheck\Db\CollMemberMapper;
 use OCA\VaultCheck\Db\ItemMapper;
 use OCA\VaultCheck\Exception\VaultException;
 use OCA\VaultCheck\Support\UniqueConflict;
+use OCP\IConfig;
 use OCP\IGroupManager;
 use OCP\IUserManager;
 use Psr\Log\LoggerInterface;
@@ -44,6 +45,7 @@ class CollectionService
 		private readonly VaultKeyService $vaultKeys,
 		private readonly IUserManager $userManager,
 		private readonly IGroupManager $groupManager,
+		private readonly IConfig $config,
 		private readonly LoggerInterface $logger,
 		private readonly ?\Closure $dmsRekeyHook = null,
 	) {
@@ -448,8 +450,12 @@ class CollectionService
 
 	public function addMember(string $actor, int $collectionId, array $params, ?string $ip): array
 	{
+		// F-02 ordering: deny before validating the target — otherwise the
+		// 422-vs-403 split re-opens the existence oracle for non-managers.
+		// The locked re-check inside the transaction stays for CAS.
+		$this->assertActiveRole($actor, $collectionId, 'manager');
 		[, $target] = VaultKeyService::pickParam($params, 'uid');
-		if (!is_string($target) || $target === '' || $this->userManager->get($target) === null) {
+		if (!is_string($target) || $target === '' || !$this->targetVisibleTo($actor, $target)) {
 			throw new VaultException('validation_failed', 'Unknown user', 422);
 		}
 		$role = $this->parseRole($params['role'] ?? null, 'viewer');
@@ -695,13 +701,55 @@ class CollectionService
 		});
 	}
 
+	/**
+	 * MOMOS 2026-12-24 F-02: `userManager->get() !== null` alone made
+	 * addMember a uid-existence oracle even when the admin restricted
+	 * enumeration to own groups — every answer confirmed existence. Under
+	 * `shareapi_restrict_user_enumeration_to_group` a foreign uid answers
+	 * the same 'Unknown user' as a nonexistent one: nothing to learn.
+	 */
+	private function targetVisibleTo(string $actor, string $uid): bool
+	{
+		$target = $this->userManager->get($uid);
+		if ($target === null) {
+			return false;
+		}
+		if (!$this->config->getSystemValueBool('shareapi_restrict_user_enumeration_to_group', false)) {
+			return true;
+		}
+		$actorUser = $this->userManager->get($actor);
+		if ($actorUser === null) {
+			return false;
+		}
+		return array_intersect(
+			$this->groupManager->getUserGroupIds($actorUser),
+			$this->groupManager->getUserGroupIds($target),
+		) !== [];
+	}
+
+	/** Same restriction for group linkage: foreign gids are 'Unknown group'. */
+	private function groupVisibleTo(string $actor, string $gid): bool
+	{
+		if (!$this->groupManager->groupExists($gid)) {
+			return false;
+		}
+		if (!$this->config->getSystemValueBool('shareapi_restrict_user_enumeration_to_group', false)) {
+			return true;
+		}
+		$actorUser = $this->userManager->get($actor);
+		return $actorUser !== null
+			&& in_array($gid, $this->groupManager->getUserGroupIds($actorUser), true);
+	}
+
 	// ── group linkage (VC-09) ─────────────────────────────────────────────
 
 
 	public function linkGroup(string $actor, int $collectionId, array $params, ?string $ip): CollGroupEntity
 	{
+		// F-02 ordering: same deny-first gate as addMember.
+		$this->assertActiveRole($actor, $collectionId, 'manager');
 		[, $gid] = VaultKeyService::pickParam($params, 'gid');
-		if (!is_string($gid) || $gid === '' || !$this->groupManager->groupExists($gid)) {
+		if (!is_string($gid) || $gid === '' || !$this->groupVisibleTo($actor, $gid)) {
 			throw new VaultException('validation_failed', 'Unknown group', 422);
 		}
 		$role = $this->parseRole($params['role'] ?? null, 'viewer');

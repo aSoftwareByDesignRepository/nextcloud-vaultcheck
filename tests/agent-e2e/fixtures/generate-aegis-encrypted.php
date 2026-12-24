@@ -14,8 +14,12 @@ declare(strict_types=1);
  * AES-256-GCM; the database is AES-256-GCM under the master key.
  *
  * This is NOT a capture from the Aegis app: it proves our decrypt path
- * against the documented format, not vendor interop. A real export from
- * Aegis is still the stronger fixture.
+ * against the documented format, not vendor interop. The vendor interop
+ * fixture is tests/agent-e2e/fixtures/aegis-encrypted-vendor.json (Aegis
+ * upstream test data, password "test").
+ *
+ * Encoding follows Aegis docs/vault.md: slot key/nonce/tag and header
+ * params are hex strings; db is base64.
  *
  * Usage: php tests/agent-e2e/fixtures/generate-aegis-encrypted.php
  */
@@ -67,13 +71,13 @@ $doc = [
 		'slots' => [[
 			'type' => 1,
 			'uuid' => 'dddddddd-4444-4444-8444-444444444444',
-			'key' => $b64((string)$slotCt),
-			'key_params' => ['nonce' => $b64($slotNonce), 'tag' => $b64($slotTag)],
+			'key' => bin2hex((string)$slotCt),
+			'key_params' => ['nonce' => bin2hex($slotNonce), 'tag' => bin2hex($slotTag)],
 			'n' => 32768, 'r' => 8, 'p' => 1,
 			'salt' => bin2hex($salt),
 			'repaired' => false, 'is_backup' => false,
 		]],
-		'params' => ['nonce' => $b64($dbNonce), 'tag' => $b64($dbTag)],
+		'params' => ['nonce' => bin2hex($dbNonce), 'tag' => bin2hex($dbTag)],
 	],
 	'db' => $b64((string)$dbCt),
 ];

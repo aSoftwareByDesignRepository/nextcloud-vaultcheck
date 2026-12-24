@@ -20,6 +20,7 @@ use OCA\VaultCheck\Service\CollectionService;
 use OCA\VaultCheck\Service\CursorService;
 use OCA\VaultCheck\Service\ItemService;
 use OCA\VaultCheck\Service\VaultKeyService;
+use OCP\IConfig;
 use OCP\IGroup;
 use OCP\IGroupManager;
 use OCP\IUser;
@@ -40,8 +41,13 @@ final class CollectionZoneTest extends TestCase
 	private IUserManager&MockObject $userManager;
 	private IGroupManager&MockObject $groupManager;
 	private CollectionService $svc;
+	private IConfig&MockObject $config;
 	/** @var list<IGroup> */
 	private array $stubUserGroups = [];
+	/** MOMOS F-02: shareapi_restrict_user_enumeration_to_group switch. */
+	private bool $restrictToGroup = false;
+	/** @var array<string,list<string>> uid → gids for getUserGroupIds */
+	private array $groupIdsByUser = [];
 	/** Atlas Lens 1: simulate losing every member CAS race when true. */
 	private bool $memberCasLoses = false;
 
@@ -56,6 +62,14 @@ final class CollectionZoneTest extends TestCase
 		$this->groupManager = $this->createMock(IGroupManager::class);
 		$this->groupManager->method('getUserGroups')->willReturnCallback(
 			fn (): array => $this->stubUserGroups,
+		);
+		$this->groupManager->method('getUserGroupIds')->willReturnCallback(
+			fn (IUser $u): array => $this->groupIdsByUser[$u->getUID()] ?? [],
+		);
+		$this->config = $this->createMock(IConfig::class);
+		$this->config->method('getSystemValueBool')->willReturnCallback(
+			fn (string $key, bool $default): bool => $key === 'shareapi_restrict_user_enumeration_to_group'
+				? $this->restrictToGroup : $default,
 		);
 
 		$this->collections->method('insert')->willReturnCallback(
@@ -103,6 +117,7 @@ final class CollectionZoneTest extends TestCase
 			$this->vaultKeys,
 			$this->userManager,
 			$this->groupManager,
+			$this->config,
 			new NullLogger(),
 		);
 	}
@@ -225,6 +240,74 @@ final class CollectionZoneTest extends TestCase
 			fn () => $this->svc->addMember('alice', 7, ['uid' => 'bob'], null),
 			'member_exists',
 			409,
+		);
+	}
+
+	/**
+	 * MOMOS 2026-12-24 F-02: under shareapi_restrict_user_enumeration_to_group
+	 * a foreign uid must answer exactly like a nonexistent one — otherwise
+	 * addMember is a uid-existence oracle bypassing the privacy flag.
+	 */
+	public function testAddMemberForeignUidIsUniformUnknown(): void
+	{
+		$this->restrictToGroup = true;
+		$this->groupIdsByUser = ['alice' => ['g1'], 'carol' => ['g2']];
+		$this->collections->method('findById')->willReturn(self::coll());
+		$this->members->method('findMember')->willReturnMap([
+			[7, 'alice', self::member('alice', 'manager')],
+		]);
+		// 'carol' exists but shares no group with 'alice' → identical
+		// error_code + status as the nonexistent-uid path (single throw site).
+		$this->assertVaultError(
+			fn () => $this->svc->addMember('alice', 7, ['uid' => 'carol'], null),
+			'validation_failed',
+			422,
+		);
+	}
+
+	/**
+	 * F-02 ordering: a non-manager must be denied before the target is
+	 * validated, or the 422-vs-403 split re-opens the oracle.
+	 */
+	public function testAddMemberNonManagerGetsUniformNotFound(): void
+	{
+		$this->collections->method('findById')->willReturn(self::coll());
+		$this->members->method('findMember')->willReturn(null);
+		$this->assertVaultError(
+			fn () => $this->svc->addMember('mallory', 7, ['uid' => 'bob'], null),
+			'not_found',
+			404,
+		);
+	}
+
+	public function testAddMemberSameGroupStillWorksUnderRestriction(): void
+	{
+		$this->restrictToGroup = true;
+		$this->groupIdsByUser = ['alice' => ['g1'], 'bob' => ['g1']];
+		$this->collections->method('findById')->willReturn(self::coll());
+		$this->members->method('findMember')->willReturnMap([
+			[7, 'alice', self::member('alice', 'manager')],
+			[7, 'bob', null],
+		]);
+		$this->vaultKeys->method('pubkeyFor')->willReturn(base64_encode(random_bytes(32)));
+		$out = $this->svc->addMember('alice', 7, ['uid' => 'bob'], null);
+		$this->assertSame('pending', $out['status']);
+	}
+
+	/** MOMOS F-02: the group-link path gets the same uniform answer. */
+	public function testLinkGroupForeignGidIsUniformUnknown(): void
+	{
+		$this->restrictToGroup = true;
+		$this->groupIdsByUser = ['alice' => ['g1']];
+		$this->collections->method('findById')->willReturn(self::coll());
+		$this->members->method('findMember')->willReturnMap([
+			[7, 'alice', self::member('alice', 'manager')],
+		]);
+		$this->groupManager->method('groupExists')->willReturn(true);
+		$this->assertVaultError(
+			fn () => $this->svc->linkGroup('alice', 7, ['gid' => 'foreign-gid'], null),
+			'validation_failed',
+			422,
 		);
 	}
 

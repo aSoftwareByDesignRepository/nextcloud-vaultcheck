@@ -191,8 +191,8 @@ final class UniqueIndexRaceContractTest extends TestCase
 			$items,
 			$this->createMock(CollectionService::class),
 			$this->createMock(AuditService::class),
-			null,
 			$this->createMock(ICache::class),
+			null,
 		);
 
 		$result = $svc->createClaim('alice', [
@@ -262,6 +262,7 @@ final class UniqueIndexRaceContractTest extends TestCase
 			$vaultKeys,
 			$userManager,
 			$groupManager,
+			$this->createMock(IConfig::class),
 			new NullLogger(),
 		);
 		$out = $svc->addMember('alice', 7, ['uid' => 'bob', 'role' => 'viewer'], null);

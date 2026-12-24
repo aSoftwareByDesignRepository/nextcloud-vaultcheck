@@ -1,0 +1,10 @@
+{
+	"version": 1,
+	"_comment": "MOMOS 2026-12-24 F-01: durable counters on public failure paths are kill switches. Every abuse-budget counter-write reachable from a #[PublicPage]/#[NoCSRFRequired] controller must be justified here. A budget may only count what the attacker cannot fabricate; failure events are free to fabricate and must never be durable.",
+	"justified": [
+		{
+			"site": "Service/ClaimService.php::assertPass::notePassFailure",
+			"reason": "Pass-gate guessing bound — dispatches to a cache-only counter (vc_claim_pass_*_n) that arms exponential backoff on the CLAIM the attacker is already attacking; the counter bounds the guesser, and the durable submit_attempts column is untouched (that conflation was the F-01 kill switch)."
+		}
+	]
+}

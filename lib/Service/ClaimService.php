@@ -39,14 +39,14 @@ class ClaimService
 	public const CREATE_LIMIT_PER_HOUR = 30;
 	public const POW_BASE_BITS = 12;
 	public const POW_MAX_BITS = 20;
-	public const SUBMIT_MAX_ATTEMPTS = 10;
 	public const MAX_CLAIM_CIPHER_BYTES = 2097168;
 	/**
 	 * Pass-gate guessing bound (MOMOS 2026-12-21). The only active limit was
 	 * the per-IP anon rate limit; rotating source addresses reset it and the
 	 * declared NC bruteforce protection never registered an attempt because
 	 * the 401 responses were not marked throttled. Failures are counted per
-	 * CLAIM (an attacker-uncontrolled row) and arm an exponential lock.
+	 * CLAIM in the cache (an attacker-uncontrolled key, never the durable
+	 * row — MOMOS 2026-12-24 F-01) and arm an exponential lock.
 	 */
 	public const PASS_FREE_ATTEMPTS = 3;
 	public const PASS_BACKOFF_BASE_SECONDS = 30;
@@ -58,8 +58,8 @@ class ClaimService
 		private readonly ItemMapper $items,
 		private readonly CollectionService $collections,
 		private readonly AuditService $audit,
-		private readonly ?VaultKeyService $vaultKeys = null,
 		private readonly ICache $cache,
+		private readonly ?VaultKeyService $vaultKeys = null,
 	) {
 	}
 
@@ -340,8 +340,8 @@ class ClaimService
 			throw new VaultException('not_found', 'Claim not found', 404);
 		}
 		$this->assertUsable($row);
-		$this->assertPass($row, $passHash);
 		$this->assertIpQuota($ip);
+		$this->assertPass($row, $passHash);
 
 		$now = self::now();
 		if (!$this->claims->tryConsume((int)$row->getId(), $now)) {
@@ -366,8 +366,9 @@ class ClaimService
 	}
 
 	/**
-	 * Request-mode submit (SEC-B09): pass gate → PoW with attempt
-	 * backoff → quota pre-check → atomic single-use land. The sealed
+	 * Request-mode submit (SEC-B09): per-IP quota → PoW → pass gate →
+	 * quota pre-check → atomic single-use land. Failure paths mutate no
+	 * durable state (MOMOS 2026-12-24 F-01). The sealed
 	 * payload is a box_seal to the requester pubkey; the server sees
 	 * ciphertext only.
 	 *
@@ -381,20 +382,20 @@ class ClaimService
 			throw new VaultException('not_found', 'Claim not found', 404);
 		}
 		$this->assertUsable($row);
-		[, $passHash] = VaultKeyService::pickParam($params, 'claim_pass_hash', 'passHash');
-		$this->assertPass($row, is_string($passHash) ? $passHash : null);
 		$this->assertIpQuota($ip);
 
-		$attempts = (int)$row->getSubmitAttempts();
-		if ($attempts >= self::SUBMIT_MAX_ATTEMPTS) {
-			throw new VaultException('rate_limited', 'Too many failed attempts for this claim link. Ask the sender to re-issue it.', 429);
-		}
+		// MOMOS 2026-12-24 F-01: failed PoW must never consume a durable
+		// counter — a deliberately invalid nonce costs the attacker nothing,
+		// so counting failures made the anti-spam budget itself a kill
+		// switch (10 junk POSTs permanently 429'd a live link). PoW is
+		// checked BEFORE the pass gate so pass-guessing also costs work.
 		[, $nonceRaw] = VaultKeyService::pickParam($params, 'pow_nonce', 'powNonce');
-		$difficulty = self::powDifficulty($attempts);
+		$difficulty = self::powDifficulty((int)$row->getSubmitAttempts());
 		if (!is_int($nonceRaw) || !self::powValid($claimId, $nonceRaw, $difficulty)) {
-			$this->claims->bumpAttempts((int)$row->getId(), self::now());
 			throw new VaultException('pow_required', 'Proof of work required. Please retry.', 428);
 		}
+		[, $passHash] = VaultKeyService::pickParam($params, 'claim_pass_hash', 'passHash');
+		$this->assertPass($row, is_string($passHash) ? $passHash : null);
 
 		[, $sealed] = VaultKeyService::pickParam($params, 'sealed_payload', 'sealedPayload');
 		if (!is_string($sealed) || $sealed === '') {
@@ -586,7 +587,14 @@ class ClaimService
 			return;
 		}
 		$this->assertPassBackoff($row);
-		if ($passHash === null || !hash_equals($expected, $passHash)) {
+		// MOMOS 2026-12-24 F-01: an absent hash is a probe (the claim page
+		// loads /info before the user types anything) — only a presented,
+		// wrong hash is a guess and earns backoff. Probes still 401 and
+		// throttle via BruteForceProtection; they just can't burn budget.
+		if ($passHash === null) {
+			throw new VaultException('claim_pass_required', 'A passphrase is required for this claim link', 401);
+		}
+		if (!hash_equals($expected, $passHash)) {
 			$this->notePassFailure($row);
 			throw new VaultException('claim_pass_required', 'A passphrase is required for this claim link', 401);
 		}
@@ -607,8 +615,14 @@ class ClaimService
 
 	private function notePassFailure(ClaimEntity $row): void
 	{
-		$attempts = (int)$row->getSubmitAttempts() + 1;
-		$this->claims->bumpAttempts((int)$row->getId(), self::now());
+		// MOMOS 2026-12-24 F-01: pass guesses count in the cache, never in
+		// submit_attempts — that counter also drives PoW difficulty and the
+		// old SUBMIT_MAX_ATTEMPTS kill, so writing attacker-fabricated
+		// failures there let anyone burn a link (and escalate the honest
+		// submitter's work factor) for free.
+		$key = $this->passGuardKey($row) . '_n';
+		$attempts = (int)$this->cache->get($key) + 1;
+		$this->cache->set($key, (string)$attempts, self::PASS_GUARD_TTL);
 		if ($attempts <= self::PASS_FREE_ATTEMPTS) {
 			return;
 		}

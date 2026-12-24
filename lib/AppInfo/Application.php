@@ -168,6 +168,7 @@ class Application extends App implements IBootstrap
 				$c->get(VaultKeyService::class),
 				$c->get(IUserManager::class),
 				$c->get(IGroupManager::class),
+				$c->get(IConfig::class),
 				$c->get(LoggerInterface::class),
 				// VC-19 rekey flag, lazy (DmsService → CollectionService).
 				static fn (int $collectionId) => $c->get(DmsService::class)->flagRekeyRequired($collectionId),
@@ -218,8 +219,8 @@ class Application extends App implements IBootstrap
 				new ItemMapper($db),
 				$c->get(CollectionService::class),
 				$c->get(AuditService::class),
-				$c->get(VaultKeyService::class),
 				$c->get(ICacheFactory::class)->createDistributed(self::APP_ID),
+				$c->get(VaultKeyService::class),
 			);
 		});
 		$context->registerService(AgentService::class, function ($c): AgentService {

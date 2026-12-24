@@ -22,6 +22,7 @@
 	<summary lang="zh-hant">零知識憑證保管庫：用戶端加密的密碼、TOTP 與安全備註。</summary>
 	<summary lang="sv">Credentialvalv med nollkunskap: klientkrypterade lösenord, TOTP och anteckningar.</summary>
 	<summary lang="tr">Sıfır bilgi kimlik kasası: istemci tarafında şifreli parolalar, TOTP ve notlar</summary>
+	<summary lang="pt-br">Cofre de credenciais com conhecimento zero: senhas cifradas no cliente, TOTP e notas.</summary>
 	<description><![CDATA[
 # VaultCheck: zero-knowledge credential vault for Nextcloud
 
@@ -264,6 +265,22 @@ VaultCheck kimlik bilgilerini (girişler, TOTP sırları, güvenli notlar) **yal
 
 - Nextcloud 32–35 · PHP 8.2–8.5, sodium uzantısıyla birlikte
 	]]></description>
+	<description lang="pt-br"><![CDATA[# VaultCheck: cofre de credenciais de conhecimento zero para o Nextcloud
+
+O VaultCheck guarda credenciais (logins, segredos TOTP e notas seguras) apenas como **texto cifrado no lado do cliente**. O servidor nunca vê a chave mestra, a frase secreta nem um item em texto claro.
+
+**Aplicativo web gratuito sob AGPL.** A cifragem no cliente usa libsodium (Argon2id e XChaCha20-Poly1305). O servidor guarda envelopes de chave do cofre, itens e um registro de auditoria com pimenta. Nunca guarda nada que permita derivar a chave mestra do cofre.
+
+## Destaques
+
+- Cofre pessoal de verdadeiro conhecimento zero: frase secreta e chave de recuperação embrulhando a chave mestra
+- Modo de bloqueio com desbloqueio verificado por prova (desafio de nonce selado)
+- Sincronização idempotente de itens com cursores assinados por HMAC e versões CAS
+- Registro de auditoria com pimenta e sal (retenção de 90 dias), sem nunca registrar conteúdo
+
+## Requisitos
+
+- Nextcloud 32–35 · PHP 8.2–8.5 com a extensão sodium]]></description>
 	<version>1.5.2</version>
 	<licence>agpl</licence>
 	<author mail="info@software-by-design.de" homepage="https://nextcloud.software-by-design.de/">Alexander Mäule</author>
@@ -280,40 +297,33 @@ VaultCheck kimlik bilgilerini (girişler, TOTP sırları, güvenli notlar) **yal
 	<screenshot small-thumbnail="https://raw.githubusercontent.com/aSoftwareByDesignRepository/nextcloud-vaultcheck/main/screenshots/appstore/06.png">https://raw.githubusercontent.com/aSoftwareByDesignRepository/nextcloud-vaultcheck/main/screenshots/appstore/06.png</screenshot>
 	<dependencies>
 		<php min-version="8.2" max-version="8.5"/>
-		<nextcloud min-version="32" max-version="35"/>
 		<database>mysql</database>
 		<database>pgsql</database>
-	</dependencies>
+	<nextcloud min-version="32" max-version="35"/>
+		</dependencies>
 	<background-jobs>
 		<job>OCA\VaultCheck\BackgroundJob\RetentionPurgeJob</job>
 		<job>OCA\VaultCheck\BackgroundJob\DmsTransitionJob</job>
 	</background-jobs>
-	<keywords>
-		<keyword>vault</keyword>
-		<keyword>password-manager</keyword>
-		<keyword>encryption</keyword>
-		<keyword>zero-knowledge</keyword>
-		<keyword>totp</keyword>
-	</keywords>
-	<!-- No <navigation> here: the menu entry is registered conditionally via
-	     NavGate — a static entry would advertise the app to users the
-	     configurable access door denies. -->
 	<repair-steps>
 		<pre-migration>
 			<step>OCA\VaultCheck\Repair\VerifyDeployedTree</step>
 		</pre-migration>
-		<install>
-			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
-			<step>OCA\VaultCheck\Repair\EnsureVaultCheckDefaults</step>
-		</install>
 		<post-migration>
 			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
 			<step>OCA\VaultCheck\Repair\EnsureVaultCheckDefaults</step>
 		</post-migration>
+		<install>
+			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
+			<step>OCA\VaultCheck\Repair\EnsureVaultCheckDefaults</step>
+		</install>
 		<uninstall>
 			<step>OCA\VaultCheck\Repair\UninstallDropTables</step>
 		</uninstall>
 	</repair-steps>
+	<!-- No <navigation> here: the menu entry is registered conditionally via
+	     NavGate — a static entry would advertise the app to users the
+	     configurable access door denies. -->
 	<commands>
 		<command>OCA\VaultCheck\Command\RepairWrapsCommand</command>
 	</commands>

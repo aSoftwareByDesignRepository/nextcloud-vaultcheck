@@ -273,7 +273,7 @@ test.describe.serial('OTP web parity (AIM-11/13/14/15/17)', () => {
 		await editor.getByRole('button', { name: 'Save item' }).click()
 		await expect(editor).toBeHidden()
 		let stored = await readItemByTitle(page, 'HOTP editor fixture')
-		expect(stored.plain.hotp).toEqual({ secret: HOTP_SECRET, algo: 'sha256', digits: 6, counter: 3 })
+		expect(stored.plain.hotp).toEqual({ secret: HOTP_SECRET, algo: 'sha1', digits: 6, counter: 3 })
 
 		// A TOTP-only edit must carry the HOTP metadata forward untouched (AC-72).
 		await page.locator('#vc-detail').getByRole('button', { name: 'Edit' }).click()
@@ -282,7 +282,7 @@ test.describe.serial('OTP web parity (AIM-11/13/14/15/17)', () => {
 		await edit.getByRole('button', { name: 'Save item' }).click()
 		await expect(edit).toBeHidden()
 		stored = await readItemByTitle(page, 'HOTP editor fixture renamed')
-		expect(stored.plain.hotp).toEqual({ secret: HOTP_SECRET, algo: 'sha256', digits: 6, counter: 3 })
+		expect(stored.plain.hotp).toEqual({ secret: HOTP_SECRET, algo: 'sha1', digits: 6, counter: 3 })
 
 		// A pasted HOTP URI fills the HOTP fields, never the TOTP path.
 		await page.locator('#vc-detail').getByRole('button', { name: 'Edit' }).click()

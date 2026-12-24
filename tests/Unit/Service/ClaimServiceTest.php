@@ -102,7 +102,7 @@ final class ClaimServiceTest extends TestCase
 
 		$this->svc = new ClaimService(
 			$this->claims, $this->items, $this->collections,
-			$this->audit, $this->vaultKeys, $this->cache,
+			$this->audit, $this->cache, $this->vaultKeys,
 		);
 	}
 
@@ -220,7 +220,7 @@ final class ClaimServiceTest extends TestCase
 		$this->claims->method('findByIdemKey')->willReturn($existing);
 		$this->claims->method('countRecentByUid')->willReturn(0);
 		$svc = new ClaimService($this->claims, $this->items, $this->collections,
-			$this->audit, $this->vaultKeys, $this->cache);
+			$this->audit, $this->cache, $this->vaultKeys);
 		$res = $svc->createClaim(self::UID, [
 			'no_passphrase' => true,
 			'idempotency_key' => 'idem-1',
@@ -238,7 +238,7 @@ final class ClaimServiceTest extends TestCase
 		$claims = $this->createMock(ClaimMapper::class);
 		$claims->method('countRecentByUid')->willReturn(ClaimService::CREATE_LIMIT_PER_HOUR);
 		$svc = new ClaimService($claims, $this->items, $this->collections,
-			$this->audit, $this->vaultKeys, $this->cache);
+			$this->audit, $this->cache, $this->vaultKeys);
 		$this->assertVaultError('rate_limited', 429, fn () => $svc->createClaim(self::UID, [
 			'no_passphrase' => true,
 			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
@@ -292,7 +292,7 @@ final class ClaimServiceTest extends TestCase
 		$keys->method('getVault')->willReturn($vault);
 		$keys->method('isKeyVerified')->willReturn(false);
 		$svc = new ClaimService($this->claims, $this->items, $this->collections,
-			$this->audit, $keys, $this->cache);
+			$this->audit, $this->cache, $keys);
 		$this->assertVaultError('lockdown_active', 403, fn () => $svc->createClaim(self::UID, [
 			'no_passphrase' => true,
 			'payload_kind' => 'text', 'ciphertext' => self::envelope(64),
@@ -448,7 +448,7 @@ final class ClaimServiceTest extends TestCase
 		$cache = $this->createMock(ICache::class);
 		$cache->method('get')->willReturn(30);
 		$svc = new ClaimService($this->claims, $this->items, $this->collections,
-			$this->audit, $this->vaultKeys, $cache);
+			$this->audit, $cache, $this->vaultKeys);
 		$this->storeClaim();
 		$this->assertVaultError('rate_limited', 429,
 			fn () => $svc->fetchClaim(self::CLAIM_ID, null, '10.0.0.1'));
@@ -480,20 +480,105 @@ final class ClaimServiceTest extends TestCase
 		$this->assertTrue($out['ok']);
 	}
 
-	public function testSubmitBadPowBumpsAttempts(): void
+	/**
+	 * MOMOS 2026-12-24 F-01: a deliberately invalid nonce is free to
+	 * fabricate, so counting failures turned the anti-spam budget into a
+	 * kill switch — N junk POSTs permanently 429'd a live request link.
+	 * Failed PoW must mutate no durable state.
+	 */
+	public function testSubmitBadPowDoesNotBurnAttempts(): void
 	{
 		$this->storeClaim(['mode' => 'request', 'payload_kind' => 'request']);
-		$this->claims->expects($this->once())->method('bumpAttempts')->with(77);
+		$this->claims->expects($this->never())->method('bumpAttempts');
 		$this->assertVaultError('pow_required', 428, fn () => $this->svc->submitClaim(
 			self::CLAIM_ID, ['pow_nonce' => -1, 'sealed_payload' => self::sealEnvelope()], null));
+		$this->assertSame(0, (int)$this->rows[ClaimService::hashClaimId(self::CLAIM_ID)]->getSubmitAttempts());
 	}
 
-	public function testSubmitAttemptCap(): void
+	/**
+	 * MOMOS 2026-12-24 F-01: junk submits cannot kill the link — after far
+	 * more than the old SUBMIT_MAX_ATTEMPTS of bad nonces, a valid PoW +
+	 * payload still lands.
+	 */
+	public function testSubmitInvalidPowCannotKillLink(): void
 	{
 		$this->storeClaim(['mode' => 'request', 'payload_kind' => 'request',
-			'submit_attempts' => ClaimService::SUBMIT_MAX_ATTEMPTS]);
-		$this->assertVaultError('rate_limited', 429, fn () => $this->svc->submitClaim(
-			self::CLAIM_ID, ['pow_nonce' => 0, 'sealed_payload' => self::sealEnvelope()], null));
+			'sealed_to' => base64_encode(random_bytes(32))]);
+		for ($i = 0; $i < 15; $i++) {
+			$this->assertVaultError('pow_required', 428, fn () => $this->svc->submitClaim(
+				self::CLAIM_ID, ['pow_nonce' => 'junk', 'sealed_payload' => self::sealEnvelope()], '10.9.9.9'));
+		}
+		$nonce = $this->validNonce(self::CLAIM_ID, ClaimService::POW_BASE_BITS);
+		$out = $this->svc->submitClaim(self::CLAIM_ID, [
+			'pow_nonce' => $nonce, 'sealed_payload' => self::sealEnvelope()], '10.9.9.9');
+		$this->assertTrue($out['ok']);
+	}
+
+	/**
+	 * MOMOS 2026-12-24 F-01: pass guesses on a gated request link arm the
+	 * cache backoff but never the durable PoW budget — the legitimate
+	 * submitter's difficulty and liveness are unaffected.
+	 */
+	public function testSubmitPassFailuresDoNotConsumePowBudget(): void
+	{
+		$this->storeClaim(['mode' => 'request', 'payload_kind' => 'request',
+			'sealed_to' => base64_encode(random_bytes(32)),
+			'claim_pass_hash' => hash('sha256', 'right')]);
+		$row = $this->rows[ClaimService::hashClaimId(self::CLAIM_ID)];
+		for ($i = 0; $i < 12; $i++) {
+			$nonce = $this->validNonce(self::CLAIM_ID,
+				ClaimService::powDifficulty((int)$row->getSubmitAttempts()));
+			try {
+				$this->svc->submitClaim(self::CLAIM_ID, [
+					'pow_nonce' => $nonce, 'claim_pass_hash' => hash('sha256', 'wrong-' . $i),
+					'sealed_payload' => self::sealEnvelope()], '10.8.8.8');
+				$this->fail('submit with a wrong pass hash must never succeed');
+			} catch (VaultException $e) {
+				// 401 while free attempts remain, 429 once the cache
+				// backoff is armed — both prove the gate still works.
+				$this->assertContains($e->getErrorCode(), ['claim_pass_required', 'rate_limited']);
+			}
+		}
+		$this->assertSame(0, (int)$row->getSubmitAttempts(), 'pass failures must not touch submit_attempts');
+		// The cache lock IS armed — clear it to simulate the backoff expiry,
+		// then the honest submit lands.
+		unset($this->cacheStore['vc_claim_pass_' . ClaimService::hashClaimId(self::CLAIM_ID)]);
+		$nonce = $this->validNonce(self::CLAIM_ID, ClaimService::POW_BASE_BITS);
+		$out = $this->svc->submitClaim(self::CLAIM_ID, [
+			'pow_nonce' => $nonce, 'claim_pass_hash' => hash('sha256', 'right'),
+			'sealed_payload' => self::sealEnvelope()], '10.8.8.8');
+		$this->assertTrue($out['ok']);
+	}
+
+	/** PoW is checked before the pass gate: pass-guessing must cost work. */
+	public function testSubmitPowCheckedBeforePass(): void
+	{
+		$this->storeClaim(['mode' => 'request', 'payload_kind' => 'request',
+			'claim_pass_hash' => hash('sha256', 'right')]);
+		$this->assertVaultError('pow_required', 428, fn () => $this->svc->submitClaim(
+			self::CLAIM_ID, ['pow_nonce' => 'junk', 'claim_pass_hash' => hash('sha256', 'wrong'),
+				'sealed_payload' => self::sealEnvelope()], null));
+	}
+
+	/**
+	 * MOMOS 2026-12-24 F-01: the claim page probes /info before the user
+	 * ever types a passphrase — an absent hash is a probe, not a guess,
+	 * and must not record a failure (every page view used to burn one).
+	 */
+	public function testInfoProbeWithoutPassDoesNotRecordFailure(): void
+	{
+		$this->storeClaim(['mode' => 'request', 'payload_kind' => 'request',
+			'sealed_to' => base64_encode(random_bytes(32)),
+			'claim_pass_hash' => hash('sha256', 'right')]);
+		for ($i = 0; $i < 12; $i++) {
+			$this->assertVaultError('claim_pass_required', 401,
+				fn () => $this->svc->claimInfo(self::CLAIM_ID, null));
+		}
+		$row = $this->rows[ClaimService::hashClaimId(self::CLAIM_ID)];
+		$this->assertSame(0, (int)$row->getSubmitAttempts());
+		$this->assertArrayNotHasKey(
+			'vc_claim_pass_' . ClaimService::hashClaimId(self::CLAIM_ID) . '_n',
+			$this->cacheStore, 'a passless probe must not count as a guess');
 	}
 
 	public function testSubmitQuotaGate(): void
@@ -502,7 +587,7 @@ final class ClaimServiceTest extends TestCase
 		$items = $this->createMock(ItemMapper::class);
 		$items->method('countActiveByUid')->willReturn(ItemService::QUOTA_ITEMS);
 		$svc = new ClaimService($this->claims, $items, $this->collections,
-			$this->audit, $this->vaultKeys, $this->cache);
+			$this->audit, $this->cache, $this->vaultKeys);
 		$nonce = $this->validNonce(self::CLAIM_ID, ClaimService::POW_BASE_BITS);
 		$this->assertVaultError('quota_exceeded', 429, fn () => $svc->submitClaim(
 			self::CLAIM_ID, ['pow_nonce' => $nonce, 'sealed_payload' => self::sealEnvelope()], null));

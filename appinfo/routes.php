@@ -76,6 +76,9 @@ return [
 		// VC-11: agent bearer surface (Bearer token on /agent/* only)
 		['name' => 'agent#pending', 'url' => '/api/v1/agent/grants/pending', 'verb' => 'GET'],
 		['name' => 'agent#items', 'url' => '/api/v1/agent/items', 'verb' => 'GET'],
+		// VC-11: public agent CLI download — path ends in the filename so
+		// `curl -O` writes `vaultcheck-agent` without -J/content-disposition.
+		['name' => 'agent#binary', 'url' => '/agent/vaultcheck-agent', 'verb' => 'GET'],
 
 		// ── Encrypted export .vcx + web settings (VC-17) ────────────────
 		['name' => 'export#export', 'url' => '/api/v1/export', 'verb' => 'GET'],

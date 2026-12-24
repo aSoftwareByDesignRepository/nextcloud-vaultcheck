@@ -1787,7 +1787,7 @@
 	function otpMetaLabel(t) {
 		t = t || {};
 		if (t.encoding === 'steam') return S('Steam · 5 characters');
-		var algo = String(t.algo || 'sha256').toUpperCase();
+		var algo = String(t.algo || 'sha1').toUpperCase();
 		var algoLabel = algo === 'SHA1' ? 'SHA-1' : (algo === 'SHA512' ? 'SHA-512' : 'SHA-256');
 		return Sf('%1$s · %2$s digits · %3$s s', [algoLabel, String(t.digits || 6), String(t.period || 30)]);
 	}
@@ -1865,6 +1865,14 @@
 			])
 		]);
 	}
+	/* Interop default for a manually entered bare secret: a bare Base32
+	   secret carries no parameters, and the otpauth-spec default — what
+	   every consumer authenticator (Google Authenticator included) and
+	   nearly every issuer provisions — is SHA-1/6/30. SEC-B04's sha256 is
+	   the provisioning default (CR.totpDefault) and only ever arrives via
+	   parsed payload metadata; it can never be the guess for a secret an
+	   external service issued under its own algorithm choice. */
+	var TOTP_MANUAL_DEFAULT = { algo: 'sha1', digits: 6, period: 30 };
 	function totpField(plain) {
 		var t = plain.totp || {};
 		var codeEl = el('div', { class: 'vc-totp__code', text: '------', 'aria-hidden': 'true' });
@@ -1881,7 +1889,7 @@
 		var opts = {
 			/* Stored metadata may come from any client (CLI writes canonical
 			   uppercase); the crypto core only accepts lowercase names. */
-			algo: String(t.algo || (CR.totpDefault ? CR.totpDefault().algo : 'sha256')).toLowerCase(),
+			algo: String(t.algo || TOTP_MANUAL_DEFAULT.algo).toLowerCase(),
 			digits: t.digits || 6,
 			period: t.period || 30
 		};
@@ -1948,7 +1956,7 @@
 	function hotpField(rec, plain) {
 		var h = plain.hotp || {};
 		var counter = Number.isSafeInteger(h.counter) && h.counter >= 0 ? h.counter : 0;
-		var algo = String(h.algo || 'sha256').toLowerCase();
+		var algo = String(h.algo || 'sha1').toLowerCase();
 		var digits = h.digits || 6;
 		var secretBytes = decodeBase32(h.secret || '');
 		var codeEl = el('div', { class: 'vc-totp__code vc-hotp__code', text: '------', 'aria-hidden': 'true' });
@@ -2465,7 +2473,7 @@
 			return {
 				kind: steam ? 'steam' : 'totp',
 				secret: plain.totp.secret,
-				algo: String(plain.totp.algo || 'sha256').toUpperCase(),
+				algo: String(plain.totp.algo || 'sha1').toUpperCase(),
 				digits: steam ? 5 : (plain.totp.digits || 6),
 				period: steam ? 30 : (plain.totp.period || 30),
 				issuer: parts.issuer, account: parts.account
@@ -2475,7 +2483,7 @@
 			return {
 				kind: 'hotp',
 				secret: plain.hotp.secret,
-				algo: String(plain.hotp.algo || 'sha256').toUpperCase(),
+				algo: String(plain.hotp.algo || 'sha1').toUpperCase(),
 				digits: plain.hotp.digits || 6,
 				period: 30,
 				counter: Number.isSafeInteger(plain.hotp.counter) && plain.hotp.counter >= 0 ? plain.hotp.counter : 0,
@@ -2842,6 +2850,59 @@
 			var totpErrEl = el('p', { class: 'vc-field__error', role: 'alert', hidden: 'hidden' });
 			totpF.node.appendChild(totpBadge);
 			totpF.node.appendChild(totpErrEl);
+			/* Algorithm/digits/period are issuer-fixed parameters, not user
+			   preferences — but a stored entry can carry wrong metadata (a
+			   SHA-1 secret once saved under the sha256 product default shows
+			   codes no service accepts) and needs an in-place repair path.
+			   The row mirrors the effective parameters; an explicit change
+			   wins over parsed metadata and the unchanged-secret carry-forward. */
+			var prevTotpMeta = p.totp || null;
+			var totpMetaEdited = false;
+			var totpAlgoSel = el('select', { class: 'vc-select', id: 'vc-ed-totp-algo' });
+			[['sha1', S('SHA-1 (most apps)')], ['sha256', 'SHA-256'], ['sha512', 'SHA-512']]
+				.forEach(function (o) { totpAlgoSel.appendChild(el('option', { value: o[0], text: o[1] })); });
+			var totpDigitsSel = el('select', { class: 'vc-select', id: 'vc-ed-totp-digits' });
+			[['6', S('6 digits')], ['8', S('8 digits')]]
+				.forEach(function (o) { totpDigitsSel.appendChild(el('option', { value: o[0], text: o[1] })); });
+			var totpPeriodIn = el('input', {
+				class: 'vc-input', id: 'vc-ed-totp-period', type: 'number',
+				min: '15', max: '60', step: '1', inputmode: 'numeric'
+			});
+			var totpParamRow = el('div', { class: 'vc-field', id: 'vc-ed-totp-params', hidden: 'hidden' }, [
+				el('span', { class: 'vc-label', text: S('Code settings') }),
+				el('div', { class: 'vc-gen-row' }, [
+					el('label', { class: 'vc-detail-field__label', 'for': 'vc-ed-totp-algo', text: S('Algorithm') }),
+					totpAlgoSel,
+					el('label', { class: 'vc-detail-field__label', 'for': 'vc-ed-totp-digits', text: S('Digits') }),
+					totpDigitsSel,
+					el('label', { class: 'vc-detail-field__label', 'for': 'vc-ed-totp-period', text: S('Period (seconds)') }),
+					totpPeriodIn
+				])
+			]);
+			totpF.node.appendChild(totpParamRow);
+			[totpAlgoSel, totpDigitsSel, totpPeriodIn].forEach(function (ctl) {
+				ctl.addEventListener('change', function () { totpMetaEdited = true; });
+				ctl.addEventListener('input', function () { totpMetaEdited = true; });
+			});
+			function totpSelectValues() {
+				return { algo: totpAlgoSel.value, digits: Number(totpDigitsSel.value),
+					period: Math.min(60, Math.max(15, Number(totpPeriodIn.value) || 30)) };
+			}
+			function refreshTotpParamRow() {
+				var steamMeta = totpParsedMeta || prevTotpMeta;
+				var steam = !!(steamMeta && steamMeta.encoding === 'steam');
+				var secretNow = totpF.input.value.trim();
+				var show = secretNow !== '' && !steam;
+				totpParamRow.hidden = !show;
+				if (!show || totpMetaEdited) return;
+				var sameSecret = prevTotpMeta
+					&& String(prevTotpMeta.secret || '').toUpperCase() === secretNow.toUpperCase().replace(/[\s-]/g, '');
+				var meta = totpParsedMeta || (sameSecret ? prevTotpMeta : null) || TOTP_MANUAL_DEFAULT;
+				totpAlgoSel.value = String(meta.algo || 'sha1').toLowerCase();
+				if (!totpAlgoSel.value) totpAlgoSel.value = 'sha1';
+				totpDigitsSel.value = String(meta.digits || 6);
+				totpPeriodIn.value = String(meta.period || 30);
+			}
 			function setTotpState(meta, invalid, badgeText) {
 				totpParsedMeta = meta;
 				totpInvalid = invalid;
@@ -2852,13 +2913,24 @@
 			}
 			function handleTotpInput() {
 				var value = totpF.input.value;
-				if (totpLastFill !== null && value === totpLastFill) return;
+				if (totpLastFill !== null && value === totpLastFill) { refreshTotpParamRow(); return; }
 				totpLastFill = null;
 				var trimmed = value.trim();
 				var lower = trimmed.toLowerCase();
 				var looksJson = trimmed.charAt(0) === '{';
 				if (!(lower.indexOf('otpauth://') === 0 || lower.indexOf('otpauth-migration://') === 0 || looksJson)) {
-					setTotpState(null, null, null);
+					/* Plain Base32 secret: warn early about the two classic
+					   mistakes — invalid alphabet characters, and pasting the
+					   live 6-digit code instead of the setup key (short). */
+					var norm = trimmed.toUpperCase().replace(/[\s-]/g, '');
+					if (norm !== '' && !/^[A-Z2-7]+=*$/.test(norm)) {
+						setTotpState(null, null, S('Only letters A–Z and digits 2–7 are allowed in a Base32 secret.'));
+					} else if (norm !== '' && norm.length < 16) {
+						setTotpState(null, null, S('This looks short for a setup key — paste the Base32 setup key the service shows, not the 6-digit code.'));
+					} else {
+						setTotpState(null, null, null);
+					}
+					refreshTotpParamRow();
 					return;
 				}
 				if (trimmed.length > 16384) { setTotpState(null, errText('otp_payload_too_large'), null); return; }
@@ -2900,10 +2972,13 @@
 				totpLastFill = entry.secret;
 				var badge = otpMetaLabel(meta);
 				if (entry.algo === 'SHA1' && entry.kind !== 'steam') badge += ' · ' + S('SHA-1 is the legacy default; most authenticator apps still use it.');
+				totpMetaEdited = false;
 				setTotpState(meta, null, badge);
+				refreshTotpParamRow();
 			}
 			totpF.input.addEventListener('input', handleTotpInput);
 			totpF.input.addEventListener('paste', function () { window.setTimeout(handleTotpInput, 0); });
+			refreshTotpParamRow();
 			var hotpF = keepAdv('hotp_secret', textField('vc-ed-hotp', S('HOTP secret (Base32)'),
 				(p.hotp && p.hotp.secret) || '', { autocapitalize: 'characters', spellcheck: 'false' }));
 			var hotpCounterF = keepAdv('hotp_counter', textField('vc-ed-hotp-counter', S('HOTP counter'),
@@ -3105,17 +3180,28 @@
 					}
 					var totpSecret = val('totp').toUpperCase().replace(/[\s-]/g, '');
 					var prevTotp = p.totp || null;
+					if (totpSecret && !decodeBase32(totpSecret)) {
+						if (VC.markFieldError) VC.markFieldError(totpF.input, S('This is not a valid Base32 secret — only letters A–Z and digits 2–7 are allowed.'));
+						totpF.input.focus();
+						fail('invalid_payload');
+					}
 					if (totpSecret) {
-						/* Metadata round-trip (AIM-07/NN-05): parsed paste metadata
-						   wins; an unchanged secret keeps the stored parameters
-						   byte-for-byte; a new secret gets product defaults. */
-						if (totpParsedMeta) {
+						/* Metadata round-trip (AIM-07/NN-05) plus the repair path:
+						   an explicit params-row change wins; parsed paste metadata
+						   next; an unchanged secret keeps the stored parameters
+						   byte-for-byte; a new bare secret gets the interop
+						   default (SHA-1 — what issuers actually provision). */
+						var sameTotpSecret = prevTotp && String(prevTotp.secret || '').toUpperCase() === totpSecret;
+						if (totpMetaEdited) {
+							var sel = totpSelectValues();
+							plain.totp = { secret: totpSecret, algo: sel.algo, digits: sel.digits, period: sel.period };
+							if (sameTotpSecret && prevTotp.encoding === 'steam') plain.totp.encoding = 'steam';
+						} else if (totpParsedMeta) {
 							plain.totp = Object.assign({}, totpParsedMeta, { secret: totpSecret });
-						} else if (prevTotp && String(prevTotp.secret || '').toUpperCase() === totpSecret) {
+						} else if (sameTotpSecret) {
 							plain.totp = Object.assign({}, prevTotp, { secret: totpSecret });
 						} else {
-							var dflt = CR.totpDefault ? CR.totpDefault() : { algo: 'sha256', digits: 6, period: 30 };
-							plain.totp = { secret: totpSecret, algo: dflt.algo, digits: dflt.digits, period: dflt.period };
+							plain.totp = Object.assign({}, TOTP_MANUAL_DEFAULT, { secret: totpSecret });
 						}
 					} else {
 						delete plain.totp;
@@ -3134,7 +3220,7 @@
 							hotpCounterF.input.focus();
 							fail('invalid_payload');
 						}
-						var dfltH = CR.totpDefault ? CR.totpDefault() : { algo: 'sha256', digits: 6 };
+						var dfltH = TOTP_MANUAL_DEFAULT;
 						var prevDigits = prevHotp && (prevHotp.digits === 6 || prevHotp.digits === 8) ? prevHotp.digits : 6;
 						plain.hotp = {
 							secret: hotpSecret,
@@ -4818,6 +4904,21 @@
 	function claimUrl(claimId, fragment) {
 		return window.location.origin + VC.appBase() + '/claim/' + claimId + '#' + fragment;
 	}
+	/* Bootstrap one-liner shown in the grant dialog: fetch the bundled CLI
+	   straight from this instance and start pairing. --server is the
+	   instance root (origin + webroot); --app-path covers non-pretty-URL
+	   installs where the app lives under /index.php/apps/vaultcheck. */
+	function agentSetupCommand() {
+		var webroot = (window.OC && OC.getRootPath) ? OC.getRootPath() : '';
+		var server = window.location.origin + webroot;
+		var appPath = VC.appBase();
+		if (webroot && appPath.indexOf(webroot) === 0) {
+			appPath = appPath.slice(webroot.length);
+		}
+		return 'curl -fsSLO ' + server + appPath + '/agent/vaultcheck-agent'
+			+ ' && php vaultcheck-agent pair --server ' + server
+			+ ' --app-path ' + appPath;
+	}
 	function claimStatusLabel(status) {
 		if (status === 'pending') return S('Waiting');
 		if (status === 'landed') return S('Landed');
@@ -5290,11 +5391,27 @@
 			class: 'vc-textarea', id: 'vc-ag-inject', rows: '3', autocomplete: 'off',
 			placeholder: S('host header-name — one per line, e.g. internal.example.com x-vaultcheck')
 		});
+		var agentSetupCmd = agentSetupCommand();
+		var agentCmdInput = el('input', {
+			class: 'vc-input', type: 'text', readonly: 'readonly',
+			'aria-label': S('Agent setup command')
+		});
+		agentCmdInput.value = agentSetupCmd;
+		var agentCmdCopy = el('button', {
+			type: 'button', class: 'vc-btn vc-btn--secondary vc-btn--small', text: S('Copy command')
+		});
+		agentCmdCopy.addEventListener('click', function () {
+			copyText(agentSetupCmd, 'Command copied.').catch(function (e) { reportError(e); });
+		});
 		var body = el('div', { class: 'vc-form' }, [
-			el('p', { class: 'vc-dialog__text', text: S('Give a helper program (your AI assistant or a script) temporary access to this item only — never your whole vault. 1) On its device, run: vaultcheck-agent pair --server <your Nextcloud address> 2) Paste the pairing code it prints here and check the fingerprint matches the one shown there. 3) Choose what it may see and for how long, then grant. It can only use the fields you allow, it can never change items, and access ends automatically after the lifetime you pick — or earlier if you revoke it.') }),
+			el('p', { class: 'vc-dialog__text', text: S('Give a helper program (your AI assistant or a script) temporary access to this item only — never your whole vault. It can only use the fields you allow and can never change items; access ends automatically — or earlier if you revoke it.') }),
+			el('div', { class: 'vc-field' }, [
+				el('span', { class: 'vc-label', text: S('Run this on the agent device (needs curl and PHP)') }),
+				el('div', { class: 'vc-copy-row' }, [agentCmdInput, agentCmdCopy])
+			]),
 			el('div', { class: 'vc-field' }, [
 				el('label', { class: 'vc-label', 'for': 'vc-ag-code', text: S('Pairing code') }), codeInput,
-				el('p', { class: 'vc-dialog__text', text: S('One-time pairing code from the agent device. It carries no secrets — VaultCheck uses it only to seal this access for that exact agent.') }),
+				el('p', { class: 'vc-dialog__text', text: S('One-time pairing code from the agent device. It carries no secrets — VaultCheck uses it only to seal this access for that exact agent. Check the fingerprint matches the one the agent printed.') }),
 				fpRow
 			]),
 			el('div', { class: 'vc-field' }, [
@@ -5585,13 +5702,13 @@
 		if (p && p.totp && p.totp.secret) {
 			out.push({
 				kind: p.totp.encoding === 'steam' ? 'steam' : 'totp',
-				secret: p.totp.secret, algo: p.totp.algo || 'sha256',
+				secret: p.totp.secret, algo: p.totp.algo || 'sha1',
 				digits: p.totp.digits || 6, period: p.totp.period || 30
 			});
 		}
 		if (p && p.hotp && p.hotp.secret) {
 			out.push({
-				kind: 'hotp', secret: p.hotp.secret, algo: p.hotp.algo || 'sha256',
+				kind: 'hotp', secret: p.hotp.secret, algo: p.hotp.algo || 'sha1',
 				digits: p.hotp.digits || 6, period: 30,
 				counter: Number(p.hotp.counter) || 0
 			});

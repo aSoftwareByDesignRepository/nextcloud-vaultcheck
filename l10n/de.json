@@ -1056,6 +1056,22 @@
 		"HOTP counter": "HOTP-Zähler",
 		"Set this to match the service if codes stop working.": "Setzen Sie dies passend zum Dienst, wenn die Codes nicht mehr funktionieren.",
 		"The counter must be a whole number of 0 or more.": "Der Zähler muss eine ganze Zahl ab 0 sein.",
-		"Code for counter %1$s: %2$s. The counter is now %3$s.": "Code für Zähler %1$s: %2$s. Der Zähler steht jetzt auf %3$s."
+		"Code for counter %1$s: %2$s. The counter is now %3$s.": "Code für Zähler %1$s: %2$s. Der Zähler steht jetzt auf %3$s.",
+		"Give a helper program (your AI assistant or a script) temporary access to this item only — never your whole vault. It can only use the fields you allow and can never change items; access ends automatically — or earlier if you revoke it.": "Geben Sie einem Hilfsprogramm (Ihrem KI-Assistenten oder einem Skript) vorübergehend Zugriff nur auf dieses Element — nie auf Ihren gesamten Tresor. Es kann nur die erlaubten Felder verwenden und nichts ändern; der Zugriff endet automatisch — oder früher, wenn Sie ihn widerrufen.",
+		"Run this on the agent device (needs curl and PHP)": "Führen Sie dies auf dem Agenten-Gerät aus (benötigt curl und PHP)",
+		"Agent setup command": "Einrichtungsbefehl für den Agenten",
+		"Copy command": "Befehl kopieren",
+		"Command copied.": "Befehl kopiert.",
+		"One-time pairing code from the agent device. It carries no secrets — VaultCheck uses it only to seal this access for that exact agent. Check the fingerprint matches the one the agent printed.": "Einmaliger Kopplungscode vom Agenten-Gerät. Er enthält keine Geheimnisse – VaultCheck verwendet ihn nur, um diesen Zugriff für genau diesen Agenten zu versiegeln. Prüfen Sie, dass der Fingerabdruck mit dem übereinstimmt, den der Agent ausgegeben hat.",
+		"Code settings": "Code-Einstellungen",
+		"Algorithm": "Algorithmus",
+		"Digits": "Stellen",
+		"Period (seconds)": "Intervall (Sekunden)",
+		"SHA-1 (most apps)": "SHA-1 (die meisten Apps)",
+		"6 digits": "6 Stellen",
+		"8 digits": "8 Stellen",
+		"Only letters A–Z and digits 2–7 are allowed in a Base32 secret.": "In einem Base32-Geheimnis sind nur Buchstaben A–Z und Ziffern 2–7 erlaubt.",
+		"This looks short for a setup key — paste the Base32 setup key the service shows, not the 6-digit code.": "Das sieht für einen Einrichtungsschlüssel zu kurz aus — fügen Sie den Base32-Einrichtungsschlüssel ein, nicht den 6-stelligen Code.",
+		"This is not a valid Base32 secret — only letters A–Z and digits 2–7 are allowed.": "Das ist kein gültiges Base32-Geheimnis — erlaubt sind nur Buchstaben A–Z und Ziffern 2–7."
 	}
 }
