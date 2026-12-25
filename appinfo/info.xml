@@ -281,7 +281,7 @@ O VaultCheck guarda credenciais (logins, segredos TOTP e notas seguras) apenas c
 ## Requisitos
 
 - Nextcloud 32–35 · PHP 8.2–8.5 com a extensão sodium]]></description>
-	<version>1.5.2</version>
+	<version>1.6.0</version>
 	<licence>agpl</licence>
 	<author mail="info@software-by-design.de" homepage="https://nextcloud.software-by-design.de/">Alexander Mäule</author>
 	<namespace>VaultCheck</namespace>
