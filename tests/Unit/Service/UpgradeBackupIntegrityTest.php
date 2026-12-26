@@ -5,7 +5,6 @@ declare(strict_types=1);
 namespace OCA\VaultCheck\Tests\Unit\Service;
 
 use OCA\VaultCheck\Exception\UpgradeBackupException;
-use OCA\VaultCheck\Migration\VaultCheckTableCatalog;
 use OCA\VaultCheck\Service\UpgradeBackupCatalog;
 use OCA\VaultCheck\Service\UpgradeBackupIntegrity;
 use PHPUnit\Framework\TestCase;
