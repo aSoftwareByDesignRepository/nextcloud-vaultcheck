@@ -3,3 +3,4 @@ node_modules/
 /build/
 tests/E2E/test-results/
 tests/e2e/test-results/
+/vendor/

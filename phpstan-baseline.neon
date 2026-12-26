@@ -1,0 +1,295 @@
+parameters:
+	ignoreErrors:
+		-
+			message: '#^Parameter \#1 \$container of static method OCA\\VaultCheck\\Support\\NavGate\:\:register\(\) expects OCP\\AppFramework\\IAppContainer, Psr\\Container\\ContainerInterface given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/AppInfo/Application.php
+
+		-
+			message: '#^Parameter \#1 \$gids of method OCA\\VaultCheck\\Service\\AccessControlService\:\:setAccessGroups\(\) expects list\<string\>, array\<mixed, mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Controller/AccessSettingsController.php
+
+		-
+			message: '#^Parameter \#1 \$uids of method OCA\\VaultCheck\\Service\\AccessControlService\:\:setAccessUsers\(\) expects list\<string\>, array\<mixed, mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Controller/AccessSettingsController.php
+
+		-
+			message: '#^Parameter \#1 \$uids of method OCA\\VaultCheck\\Service\\AccessControlService\:\:setAppAdmins\(\) expects list\<string\>, array\<mixed, mixed\> given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Controller/AccessSettingsController.php
+
+		-
+			message: '#^Cannot call method addAllowedScriptDomain\(\) on OCP\\AppFramework\\Http\\EmptyContentSecurityPolicy\|null\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: lib/Controller/ClaimPageController.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Controller\\ClaimPageController\:\:show\(\) return type with generic class OCP\\AppFramework\\Http\\Template\\PublicTemplateResponse does not specify its types\: H, S$#'
+			identifier: missingType.generics
+			count: 1
+			path: lib/Controller/ClaimPageController.php
+
+		-
+			message: '#^Parameter \#1 \$csp of method OCP\\AppFramework\\Http\\Response\<int,array\<string, mixed\>\>\:\:setContentSecurityPolicy\(\) expects OCP\\AppFramework\\Http\\EmptyContentSecurityPolicy, OCP\\AppFramework\\Http\\EmptyContentSecurityPolicy\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Controller/ClaimPageController.php
+
+		-
+			message: '#^Offset ''seat'' does not exist on array\{items\: list\<OCA\\VaultCheck\\Db\\ItemEntity\>, next_cursor\: string\|null, sync_reset\: bool\}\.$#'
+			identifier: offsetAccess.notFound
+			count: 1
+			path: lib/Controller/ItemController.php
+
+		-
+			message: '#^Cannot access offset 0 on non\-empty\-list\<string\>\|false\.$#'
+			identifier: offsetAccess.nonOffsetAccessible
+			count: 1
+			path: lib/Controller/PageController.php
+
+		-
+			message: '#^Cannot call method addAllowedConnectDomain\(\) on OCP\\AppFramework\\Http\\EmptyContentSecurityPolicy\|null\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: lib/Controller/PageController.php
+
+		-
+			message: '#^Cannot call method addAllowedScriptDomain\(\) on OCP\\AppFramework\\Http\\EmptyContentSecurityPolicy\|null\.$#'
+			identifier: method.nonObject
+			count: 1
+			path: lib/Controller/PageController.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Controller\\PageController\:\:navGroups\(\) has parameter \$l with no type specified\.$#'
+			identifier: missingType.parameter
+			count: 1
+			path: lib/Controller/PageController.php
+
+		-
+			message: '#^Parameter \#1 \$csp of method OCP\\AppFramework\\Http\\Response\<int,array\<string, mixed\>\>\:\:setContentSecurityPolicy\(\) expects OCP\\AppFramework\\Http\\EmptyContentSecurityPolicy, OCP\\AppFramework\\Http\\EmptyContentSecurityPolicy\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Controller/PageController.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Db\\AgentItemMapper\:\:replaceForAgent\(\) has parameter \$rows with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Db/AgentItemMapper.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<int\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: lib/Db/DmsEntity.php
+
+		-
+			message: '#^Parameter \#3 \$public_key of function sodium_crypto_sign_verify_detached expects non\-empty\-string, string given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/License/Vck2Codec.php
+
+		-
+			message: '#^Dead catch \- OCP\\Authentication\\Exceptions\\InvalidTokenException is never thrown in the try block\.$#'
+			identifier: catch.neverThrown
+			count: 1
+			path: lib/Middleware/CompanionLicenseMiddleware.php
+
+		-
+			message: '#^Call to method getTable\(\) on an unknown class Doctrine\\DBAL\\Schema\\Schema\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Repair/EnsureVaultCheckSchema.php
+
+		-
+			message: '#^Call to method hasTable\(\) on an unknown class Doctrine\\DBAL\\Schema\\Schema\.$#'
+			identifier: class.notFound
+			count: 1
+			path: lib/Repair/EnsureVaultCheckSchema.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\AccessControlService\:\:groupsWithNames\(\) has parameter \$gids with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/AccessControlService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\AccessControlService\:\:usersWithNames\(\) has parameter \$uids with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/AccessControlService.php
+
+		-
+			message: '#^Parameter \#1 \$array \(list\<string\>\) of array_values is already a list, call has no effect\.$#'
+			identifier: arrayValues.list
+			count: 1
+			path: lib/Service/AccessControlService.php
+
+		-
+			message: '#^Deprecated in PHP 8\.1\: Required parameter \$cache follows optional parameter \$vaultKeys\.$#'
+			identifier: parameter.requiredAfterOptional
+			count: 1
+			path: lib/Service/AgentService.php
+
+		-
+			message: '#^Parameter \#1 \$hostname of function checkdnsrr expects string, string\|null given\.$#'
+			identifier: argument.type
+			count: 2
+			path: lib/Service/AgentService.php
+
+		-
+			message: '#^Parameter \#1 \$v of method OCA\\VaultCheck\\Db\\AgentEntity\:\:setScopeJson\(\) expects string, string\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Service/AgentService.php
+
+		-
+			message: '#^Parameter \#1 \$v of method OCA\\VaultCheck\\Db\\AgentEntity\:\:setTokenHash\(\) expects string, string\|null given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Service/AgentService.php
+
+		-
+			message: '#^Parameter \#3 \$scopeJson of method OCA\\VaultCheck\\Db\\AgentMapper\:\:rescoreScope\(\) expects string, string\|false given\.$#'
+			identifier: argument.type
+			count: 1
+			path: lib/Service/AgentService.php
+
+		-
+			message: '#^Variable \$unresolved on left side of \?\? always exists and is not nullable\.$#'
+			identifier: nullCoalesce.variable
+			count: 1
+			path: lib/Service/AgentService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\ClaimService\:\:fillSendPayload\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/ClaimService.php
+
+		-
+			message: '#^Anonymous function has an unused use \$ip\.$#'
+			identifier: closure.unusedUse
+			count: 1
+			path: lib/Service/CollectionService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\CollectionService\:\:addMember\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/CollectionService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\CollectionService\:\:linkGroup\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/CollectionService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\CollectionService\:\:rename\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/CollectionService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\CollectionService\:\:setMemberExpiry\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/CollectionService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\CollectionService\:\:setMemberRole\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/CollectionService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\CollectionService\:\:submitWrap\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/CollectionService.php
+
+		-
+			message: '#^Call to an undefined method OCP\\Mail\\IMessage\:\:setBody\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: lib/Service/DmsNotificationService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\DmsNotificationService\:\:send\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/DmsNotificationService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\DmsNotificationService\:\:sendMail\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/DmsNotificationService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\DmsNotificationService\:\:sendNotification\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/DmsNotificationService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\DmsService\:\:stringField\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/DmsService.php
+
+		-
+			message: '#^Call to an undefined method OCP\\Files\\Node\:\:get\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: lib/Service/ExportService.php
+
+		-
+			message: '#^Call to an undefined method OCP\\Files\\Node\:\:newFile\(\)\.$#'
+			identifier: method.notFound
+			count: 1
+			path: lib/Service/ExportService.php
+
+		-
+			message: '#^Call to function in_array\(\) with arguments string, array\{\} and true will always evaluate to false\.$#'
+			identifier: function.impossibleType
+			count: 2
+			path: lib/Service/UpgradeBackupService.php
+
+		-
+			message: '#^Empty array passed to foreach\.$#'
+			identifier: foreach.emptyArray
+			count: 2
+			path: lib/Service/UpgradeBackupService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\UpgradeBackupService\:\:copyFolderTree\(\) is unused\.$#'
+			identifier: method.unused
+			count: 1
+			path: lib/Service/UpgradeBackupService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\UpgradeBackupService\:\:restoreAppDataFolders\(\) returns void but does not have any side effects\.$#'
+			identifier: void.pure
+			count: 1
+			path: lib/Service/UpgradeBackupService.php
+
+		-
+			message: '#^Unreachable statement \- code above always terminates\.$#'
+			identifier: deadCode.unreachable
+			count: 2
+			path: lib/Service/UpgradeBackupService.php
+
+		-
+			message: '#^Method OCA\\VaultCheck\\Service\\VaultKeyService\:\:stringField\(\) has parameter \$params with no value type specified in iterable type array\.$#'
+			identifier: missingType.iterableValue
+			count: 1
+			path: lib/Service/VaultKeyService.php
