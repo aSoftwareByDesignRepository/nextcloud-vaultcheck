@@ -632,9 +632,9 @@ class DmsService
 		];
 		if ($row !== null) {
 			$lastAlive = $row->getLastAliveAt();
-			$deadline = $lastAlive === null ? null : (clone $lastAlive)->modify('+' . $row->getCheckinDays() . ' days');
+			$deadline = $lastAlive === null ? null : (clone $lastAlive)->add(new \DateInterval('P' . $row->getCheckinDays() . 'D'));
 			$pendingSince = $row->getPendingSince();
-			$vetoEnds = $pendingSince === null ? null : (clone $pendingSince)->modify('+' . $row->getVetoWindowDays() . ' days');
+			$vetoEnds = $pendingSince === null ? null : (clone $pendingSince)->add(new \DateInterval('P' . $row->getVetoWindowDays() . 'D'));
 			$out += [
 				'checkin_days' => (int)$row->getCheckinDays(),
 				'warn_days' => $row->warnDaysList(),
