@@ -308,6 +308,8 @@ O VaultCheck guarda credenciais (logins, segredos TOTP e notas seguras) apenas c
 	<repair-steps>
 		<pre-migration>
 			<step>OCA\VaultCheck\Repair\VerifyDeployedTree</step>
+
+			<step>OCA\VaultCheck\Repair\BackupBeforeUpdate</step>
 		</pre-migration>
 		<post-migration>
 			<step>OCA\VaultCheck\Repair\EnsureVaultCheckSchema</step>
@@ -325,6 +327,7 @@ O VaultCheck guarda credenciais (logins, segredos TOTP e notas seguras) apenas c
 	     NavGate — a static entry would advertise the app to users the
 	     configurable access door denies. -->
 	<commands>
+		<command>OCA\VaultCheck\Command\UpgradeBackupCommand</command>
 		<command>OCA\VaultCheck\Command\RepairWrapsCommand</command>
 	</commands>
 </info>

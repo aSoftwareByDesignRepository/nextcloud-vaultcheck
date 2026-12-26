@@ -9,6 +9,9 @@ declare(strict_types=1);
 
 namespace OCA\VaultCheck\AppInfo;
 
+use OCP\App\IAppManager;
+use OCA\VaultCheck\Service\UpgradeBackupService;
+use OCA\VaultCheck\Repair\BackupBeforeUpdate;
 use OCA\VaultCheck\BackgroundJob\DmsTransitionJob;
 use OCA\VaultCheck\BackgroundJob\RetentionPurgeJob;
 use OCA\VaultCheck\Controller\AccessSettingsController;
@@ -125,6 +128,23 @@ class Application extends App implements IBootstrap
 				$c->get(IRootFolder::class),
 			);
 		});
+		$context->registerService(UpgradeBackupService::class, function ($c): UpgradeBackupService {
+			return new UpgradeBackupService(
+				$c->get(\OCP\IDBConnection::class),
+				$c->get(\OCP\IConfig::class),
+				$c->get(IRootFolder::class),
+				$c->get(IAppManager::class),
+				$c->get(ILockingProvider::class),
+				$c->get(\Psr\Log\LoggerInterface::class),
+			);
+		});
+
+		$context->registerService(BackupBeforeUpdate::class, function ($c): BackupBeforeUpdate {
+			return new BackupBeforeUpdate(
+				$c->get(UpgradeBackupService::class),
+			);
+		});
+
 
 		// Core services (explicit factories so ISession/IConfig wiring is
 		// deterministic in every container path).
