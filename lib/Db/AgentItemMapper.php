@@ -97,4 +97,24 @@ class AgentItemMapper extends QBMapper
 			->where($qb->expr()->eq('agent_row_id', $qb->createNamedParameter($agentRowId, IQueryBuilder::PARAM_INT)));
 		$qb->executeStatement();
 	}
+
+	/**
+	 * Purge vc_agent_item rows whose agent_row_id references a grant that no
+	 * longer exists (e.g. expired grants purged by AgentService::purgeExpired).
+	 * Orphan view rows accumulate whenever an agent grant is deleted while its
+	 * item-scoped rows survive — this keeps the table bounded.
+	 */
+	public function deleteOrphans(): int
+	{
+		$qb = $this->db->getQueryBuilder();
+		$rows = $qb->select('id')->from('vc_agent')->executeQuery()->fetchAll();
+		$liveIds = array_map(fn (array $row): int => (int)$row['id'], $rows);
+
+		$qb2 = $this->db->getQueryBuilder();
+		$qb2->delete($this->getTableName());
+		if ($liveIds !== []) {
+			$qb2->where($qb2->expr()->notIn('agent_row_id', $liveIds));
+		}
+		return (int)$qb2->executeStatement();
+	}
 }

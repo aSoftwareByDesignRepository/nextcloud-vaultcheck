@@ -95,6 +95,19 @@ final class AgentServiceTest extends TestCase
 		);
 	}
 
+	public function testPurgeExpiredCleansOrphanViewRowsAfterGrantPurge(): void
+	{
+		// Regression for the 2026-12-26 production failure: retention purge died
+		// with "Call to undefined method deleteOrphans()" — AgentService::purgeExpired()
+		// must always call AgentItemMapper::deleteOrphans() after purging expired grants.
+		$this->agents->method('deleteExpiredBefore')->willReturn(3);
+		$this->agentItems->expects(self::once())->method('deleteOrphans')->willReturn(5);
+
+		$deleted = $this->svc->purgeExpired();
+
+		$this->assertSame(3, $deleted, 'purgeExpired returns the count of purged grants');
+	}
+
 	// ── helpers ──────────────────────────────────────────────────────────
 
 	private function rowBy(string $field, string $v): ?AgentEntity

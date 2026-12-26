@@ -53,27 +53,68 @@ class RetentionPurgeJob extends TimedJob
 
 	protected function run($argument): void
 	{
-		try {
-			$now = new \DateTime('now', new \DateTimeZone('UTC'));
-			$auditCutoff = (clone $now)->modify('-90 days');
-			$tombstoneCutoff = (clone $now)->modify('-90 days');
-			$challengeCutoff = (clone $now)->modify('-1 day');
-			$collectionCutoff = (clone $now)->modify('-30 days');
-			// VC-12: never-claimed (and claimed) entries purge at ttl+30 d.
-			$claimCutoff = (clone $now)->modify('-30 days');
+		$now = new \DateTime('now', new \DateTimeZone('UTC'));
+		$auditCutoff = (clone $now)->modify('-90 days');
+		$tombstoneCutoff = (clone $now)->modify('-90 days');
+		$challengeCutoff = (clone $now)->modify('-1 day');
+		$collectionCutoff = (clone $now)->modify('-30 days');
+		// VC-12: never-claimed (and claimed) entries purge at ttl+30 d.
+		$claimCutoff = (clone $now)->modify('-30 days');
 
+		$failures = [];
+
+		// VC-02 / SEC-B02: audit rows >90 d.
+		try {
 			$auditDeleted = $this->audit->deleteOlderThan($auditCutoff);
-			// Revisions purge with the parent item (no orphan ciphertext).
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: audit purge leg failed', ['exception' => $e]);
+			$failures[] = 'audit';
+			$auditDeleted = 0;
+		}
+
+		// Revisions purge with the parent item (no orphan ciphertext).
+		try {
 			foreach ($this->items->findTombstonesBefore($tombstoneCutoff) as $row) {
 				$this->revisions->deleteForItem($row['collection_id'], $row['item_id']);
 			}
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: item-revisions purge leg failed', ['exception' => $e]);
+			$failures[] = 'item-revisions';
+		}
+		try {
 			$itemsDeleted = $this->items->deleteTombstonesBefore($tombstoneCutoff);
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: item purge leg failed', ['exception' => $e]);
+			$failures[] = 'items';
+			$itemsDeleted = 0;
+		}
+
+		try {
 			$unlocksDeleted = $this->unlocks->deleteExpiredBefore($challengeCutoff);
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: unlock-challenge purge leg failed', ['exception' => $e]);
+			$failures[] = 'unlocks';
+			$unlocksDeleted = 0;
+		}
 
+		// Expired memberships flipped; removed member rows >90 d purged.
+		try {
 			$expiredMemberships = $this->collectionService->expireDueMemberships();
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: membership-expiry leg failed', ['exception' => $e]);
+			$failures[] = 'expired-memberships';
+			$expiredMemberships = 0;
+		}
+		try {
 			$membersDeleted = $this->members->deleteRemovedBefore($auditCutoff);
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: removed-member purge leg failed', ['exception' => $e]);
+			$failures[] = 'removed-members';
+			$membersDeleted = 0;
+		}
 
-			$collectionsDeleted = 0;
+		// Tombstoned collections >30 d (children purged first).
+		try {
 			foreach ($this->collections->findTombstonedBefore($collectionCutoff) as $coll) {
 				$collId = (int)$coll->getId();
 				$this->revisions->deleteByCollection($collId);
@@ -81,29 +122,81 @@ class RetentionPurgeJob extends TimedJob
 				$this->members->deleteByCollection($collId);
 				$this->groups->deleteByCollection($collId);
 			}
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: collection-child purge leg failed', ['exception' => $e]);
+			$failures[] = 'collection-children';
+		}
+		try {
 			$collectionsDeleted = $this->collections->deleteTombstonedBefore($collectionCutoff);
-			$claimsDeleted = $this->claims->deleteExpiredBefore($claimCutoff);
-			// VC-11: grants expire at ttl+30 d; orphan view rows die with them.
-			$agentsDeleted = $this->agents->purgeExpired();
-			// VC-19: terminal trustee packages (revoked/claimed) purge at 90 d.
-			$handoversDeleted = $this->handovers?->deleteTerminalBefore($auditCutoff) ?? 0;
-			// DMS mail churn/budget keys are dead after their window.
-			$mailKeysDeleted = $this->dmsNotify->purgeChurnState();
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: collection purge leg failed', ['exception' => $e]);
+			$failures[] = 'collections';
+			$collectionsDeleted = 0;
+		}
 
-			$this->logger->info('VaultCheck retention purge: audit={audit} items={items} unlocks={unlocks} expired_members={members} removed_members_purged={removed} collections={collections} claims={claims} agents={agents} handovers={handovers} mail_keys={mail_keys}', [
+		try {
+			$claimsDeleted = $this->claims->deleteExpiredBefore($claimCutoff);
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: claim purge leg failed', ['exception' => $e]);
+			$failures[] = 'claims';
+			$claimsDeleted = 0;
+		}
+
+		// VC-11: grants expire at ttl+30 d; orphan view rows die with them.
+		try {
+			$agentsDeleted = $this->agents->purgeExpired();
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: agent grant purge leg failed', ['exception' => $e]);
+			$failures[] = 'agents';
+			$agentsDeleted = 0;
+		}
+
+		// VC-19: terminal trustee packages (revoked/claimed) purge at 90 d.
+		try {
+			$handoversDeleted = $this->handovers?->deleteTerminalBefore($auditCutoff) ?? 0;
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: handover purge leg failed', ['exception' => $e]);
+			$failures[] = 'handovers';
+			$handoversDeleted = 0;
+		}
+
+		// DMS mail churn/budget keys are dead after their window.
+		try {
+			$mailKeysDeleted = $this->dmsNotify->purgeChurnState();
+		} catch (\Throwable $e) {
+			$this->logger->warning('VaultCheck retention purge: DMS mail-key purge leg failed', ['exception' => $e]);
+			$failures[] = 'mail-keys';
+			$mailKeysDeleted = 0;
+		}
+
+		if ($failures !== []) {
+			$this->logger->error('VaultCheck retention purge: partial sweep — aborted legs: ' . implode(',', $failures), [
 				'audit' => $auditDeleted,
 				'items' => $itemsDeleted,
 				'unlocks' => $unlocksDeleted,
-				'members' => $expiredMemberships,
-				'removed' => $membersDeleted,
+				'expired_members' => $expiredMemberships,
+				'removed_members_purged' => $membersDeleted,
 				'collections' => $collectionsDeleted,
 				'claims' => $claimsDeleted,
 				'agents' => $agentsDeleted,
 				'handovers' => $handoversDeleted,
 				'mail_keys' => $mailKeysDeleted,
+				'failed_legs' => $failures,
 			]);
-		} catch (\Throwable $e) {
-			$this->logger->error('VaultCheck retention purge failed: ' . $e->getMessage(), ['exception' => $e]);
+			return;
 		}
+
+		$this->logger->info('VaultCheck retention purge: audit={audit} items={items} unlocks={unlocks} expired_members={members} removed_members_purged={removed} collections={collections} claims={claims} agents={agents} handovers={handovers} mail_keys={mail_keys}', [
+			'audit' => $auditDeleted,
+			'items' => $itemsDeleted,
+			'unlocks' => $unlocksDeleted,
+			'members' => $expiredMemberships,
+			'removed' => $membersDeleted,
+			'collections' => $collectionsDeleted,
+			'claims' => $claimsDeleted,
+			'agents' => $agentsDeleted,
+			'handovers' => $handoversDeleted,
+			'mail_keys' => $mailKeysDeleted,
+		]);
 	}
 }
