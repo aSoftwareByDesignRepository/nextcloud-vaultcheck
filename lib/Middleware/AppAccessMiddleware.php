@@ -12,6 +12,7 @@ namespace OCA\VaultCheck\Middleware;
 use OCA\VaultCheck\Exception\AppAccessDeniedException;
 use OCA\VaultCheck\Service\AccessControlService;
 use OCA\VaultCheck\Service\IconCatalog;
+use OCA\VaultCheck\Service\InstanceBrandService;
 use OCP\AppFramework\Http;
 use OCP\AppFramework\Http\JSONResponse;
 use OCP\AppFramework\Http\TemplateResponse;
@@ -44,7 +45,13 @@ class AppAccessMiddleware extends Middleware
 		private readonly IRequest $request,
 		private readonly IURLGenerator $urlGenerator,
 		private readonly IFactory $l10nFactory,
+		private readonly ?InstanceBrandService $instanceBrand = null,
 	) {
+	}
+
+	private function brandName(): string
+	{
+		return $this->instanceBrand?->name() ?? InstanceBrandService::FALLBACK_NAME;
 	}
 
 	public function beforeController($controller, $methodName): void
@@ -84,6 +91,8 @@ class AppAccessMiddleware extends Middleware
 			'message' => $l->t('You are not allowed to use VaultCheck right now.'),
 			'hint' => $l->t('If your organisation restricts VaultCheck, ask an administrator to add you to the allowed users or groups.'),
 			'homeUrl' => $this->urlGenerator->linkToDefaultPageUrl(),
+			'homeLabel' => $l->t('Back to %s', [$this->brandName()]),
+			'instanceName' => $this->brandName(),
 			'lockIcon' => IconCatalog::render('lock', 'vc-page-header__icon-svg'),
 		]);
 		$response->setStatus(Http::STATUS_FORBIDDEN);

@@ -19,6 +19,8 @@ foreach ([
 $message = (string)($_['message'] ?? $l->t('You are not allowed to use VaultCheck right now.'));
 $hint = (string)($_['hint'] ?? $l->t('If your organisation restricts VaultCheck, ask an administrator to add you to the allowed users or groups.'));
 $homeUrl = (string)($_['homeUrl'] ?? '/');
+$instanceName = trim((string)($_['instanceName'] ?? '')) !== '' ? (string)$_['instanceName'] : 'Nextcloud';
+$homeLabel = (string)($_['homeLabel'] ?? $l->t('Back to %s', [$instanceName]));
 $lockIcon = (string)($_['lockIcon'] ?? '');
 ?>
 <div id="app-content" class="vc-app vc-app--access-denied">
@@ -33,7 +35,7 @@ $lockIcon = (string)($_['lockIcon'] ?? '');
 				<p><?php p($message); ?></p>
 				<p class="vc-denied__hint"><?php p($hint); ?></p>
 				<a class="vc-btn vc-btn--primary" href="<?php p($homeUrl); ?>">
-					<?php p($l->t('Back to Nextcloud')); ?>
+					<?php p($homeLabel); ?>
 				</a>
 			</section>
 		</main>
