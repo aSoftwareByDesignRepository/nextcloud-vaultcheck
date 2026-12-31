@@ -124,7 +124,7 @@
 	"Assigned %1$d, skipped %2$d, failed %3$d." : "Assigned %1$d, skipped %2$d, failed %3$d.",
 	"Automatic backups" : "Automatic backups",
 	"Back to list" : "Back to list",
-	"Back to Nextcloud" : "Back to Nextcloud",
+	"Back to %s" : "Back to %s",
 	"Back up every (hours)" : "Back up every (hours)",
 	"Back up now" : "Back up now",
 	"Back up vault" : "Back up vault",

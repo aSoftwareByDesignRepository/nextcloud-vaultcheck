@@ -152,7 +152,7 @@
 		"Assigned %1$d, skipped %2$d, failed %3$d.": "Назначено: %1$d, пропущено: %2$d, ошибок: %3$d.",
 		"Automatic backups": "Автоматические резервные копии",
 		"Back to list": "Назад к списку",
-		"Back to Nextcloud": "Назад в Nextcloud",
+		"Back to %s": "Назад в %s",
 		"Back up every (hours)": "Резервное копирование каждые (часы)",
 		"Back up now": "Создать копию сейчас",
 		"Back up vault": "Резервная копия хранилища",

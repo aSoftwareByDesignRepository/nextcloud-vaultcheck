@@ -124,7 +124,7 @@
 	"Assigned %1$d, skipped %2$d, failed %3$d." : "Przypisano %1$d, pominięto %2$d, niepowodzenie: %3$d.",
 	"Automatic backups" : "Automatyczne kopie zapasowe",
 	"Back to list" : "Powrót do listy",
-	"Back to Nextcloud" : "Powrót do Nextcloud",
+	"Back to %s" : "Powrót do %s",
 	"Back up every (hours)" : "Kopia zapasowa co (godziny)",
 	"Back up now" : "Utwórz kopię teraz",
 	"Back up vault" : "Kopia zapasowa sejfu",

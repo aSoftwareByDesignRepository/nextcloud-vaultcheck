@@ -124,7 +124,7 @@
 	"Assigned %1$d, skipped %2$d, failed %3$d." : "已指派 %1$d 個，略過 %2$d 個，失敗 %3$d 個。",
 	"Automatic backups" : "自動備份",
 	"Back to list" : "返回列表",
-	"Back to Nextcloud" : "返回 Nextcloud",
+	"Back to %s" : "返回 %s",
 	"Back up every (hours)" : "每隔（小時）備份一次",
 	"Back up now" : "立即備份",
 	"Back up vault" : "備份保險庫",

@@ -124,7 +124,7 @@
 	"Assigned %1$d, skipped %2$d, failed %3$d." : "%1$d toegewezen, %2$d overgeslagen, %3$d mislukt.",
 	"Automatic backups" : "Automatische back-ups",
 	"Back to list" : "Terug naar lijst",
-	"Back to Nextcloud" : "Terug naar Nextcloud",
+	"Back to %s" : "Terug naar %s",
 	"Back up every (hours)" : "Back-up elke (uur)",
 	"Back up now" : "Nu back-up maken",
 	"Back up vault" : "Back-up kluis",

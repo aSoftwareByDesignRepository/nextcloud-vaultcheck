@@ -124,7 +124,7 @@
 	"Assigned %1$d, skipped %2$d, failed %3$d." : "%1$d tilldelade, %2$d överhoppade, %3$d misslyckade.",
 	"Automatic backups" : "Automatiska säkerhetskopior",
 	"Back to list" : "Tillbaka till listan",
-	"Back to Nextcloud" : "Tillbaka till Nextcloud",
+	"Back to %s" : "Tillbaka till %s",
 	"Back up every (hours)" : "Säkerhetskopiera var (timmar)",
 	"Back up now" : "Säkerhetskopiera nu",
 	"Back up vault" : "Säkerhetskopiera valv",

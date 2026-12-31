@@ -124,7 +124,7 @@
 	"Assigned %1$d, skipped %2$d, failed %3$d." : "Atanan: %1$d, atlanan: %2$d, başarısız: %3$d.",
 	"Automatic backups" : "Otomatik yedeklemeler",
 	"Back to list" : "Listeye dön",
-	"Back to Nextcloud" : "Nextcloud'a dön",
+	"Back to %s" : "%s'a dön",
 	"Back up every (hours)" : "Şu sıklıkta yedekle (saat)",
 	"Back up now" : "Şimdi yedekle",
 	"Back up vault" : "Kasayı yedekle",

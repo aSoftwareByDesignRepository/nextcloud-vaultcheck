@@ -145,7 +145,7 @@
 		"Assigned %1$d, skipped %2$d, failed %3$d.": "%1$d assegnati, %2$d saltati, %3$d non riusciti.",
 		"Automatic backups": "Backup automatici",
 		"Back to list": "Torna all'elenco",
-		"Back to Nextcloud": "Torniamo a Nextcloud",
+		"Back to %s": "Torniamo a %s",
 		"Back up every (hours)": "Backup ogni (ore)",
 		"Back up now": "Esegui backup ora",
 		"Back up vault": "Backup cassaforte",

@@ -54,6 +54,7 @@ use OCA\VaultCheck\Repair\EnsureVaultCheckSchema;
 use OCA\VaultCheck\Repair\UninstallDropTables;
 use OCA\VaultCheck\Service\AccessControlService;
 use OCA\VaultCheck\Service\AgentService;
+use OCA\VaultCheck\Service\InstanceBrandService;
 use OCA\VaultCheck\Service\AuditService;
 use OCA\VaultCheck\Service\ClaimService;
 use OCA\VaultCheck\Service\CollectionSeatGate;
@@ -462,6 +463,9 @@ class Application extends App implements IBootstrap
 				$c->get(IURLGenerator::class),
 			);
 		});
+		$context->registerService(InstanceBrandService::class, function ($c): InstanceBrandService {
+			return new InstanceBrandService($c->get(\OCP\IConfig::class));
+		});
 		$context->registerService(AppAccessMiddleware::class, function ($c): AppAccessMiddleware {
 			return new AppAccessMiddleware(
 				$c->get(IUserSession::class),
@@ -469,6 +473,7 @@ class Application extends App implements IBootstrap
 				$c->get(IRequest::class),
 				$c->get(IURLGenerator::class),
 				$c->get(IFactory::class),
+				$c->get(InstanceBrandService::class),
 			);
 		});
 		$context->registerMiddleware(AppAccessMiddleware::class);

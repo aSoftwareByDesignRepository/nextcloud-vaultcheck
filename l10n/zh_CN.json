@@ -138,7 +138,7 @@
 		"Assigned %1$d, skipped %2$d, failed %3$d.": "已指派 %1$d 个，跳过 %2$d 个，失败 %3$d 个。",
 		"Automatic backups": "自动备份",
 		"Back to list": "返回列表",
-		"Back to Nextcloud": "返回 Nextcloud",
+		"Back to %s": "返回 %s",
 		"Back up every (hours)": "每隔（小时）备份一次",
 		"Back up now": "立即备份",
 		"Back up vault": "备份保险库",
